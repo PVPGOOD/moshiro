@@ -1,0 +1,49 @@
+<Solution>
+  <Folder Name="/fleet/src/">
+    <Project Path="fleet/src/Fleet.Core/Fleet.Core.csproj" />
+    <Project Path="fleet/src/Fleet.Enrollment.Client/Fleet.Enrollment.Client.csproj" />
+    <Project Path="fleet/src/Fleet.Hosting/Fleet.Hosting.csproj" />
+    <Project Path="fleet/src/Fleet.Identity/Fleet.Identity.csproj" />
+    <Project Path="fleet/src/Fleet.Link/Fleet.Link.csproj" />
+    <Project Path="fleet/src/Fleet.Rpc/Fleet.Rpc.csproj" />
+    <Project Path="fleet/src/Fleet.Server.Abstractions/Fleet.Server.Abstractions.csproj" />
+    <Project Path="fleet/src/Fleet.Server.Enrollment/Fleet.Server.Enrollment.csproj" />
+    <Project Path="fleet/src/Fleet.Server.Link/Fleet.Server.Link.csproj" />
+  </Folder>
+  <Folder Name="/fleet/tests/">
+    <Project Path="fleet/tests/Fleet.Tests/Fleet.Tests.csproj" />
+  </Folder>
+  <Folder Name="/fleet/tools/">
+    <Project Path="fleet/tools/fleet-enroll/fleet-enroll.csproj" />
+  </Folder>
+  <Folder Name="/shared/">
+    <Project Path="shared/Monitor.Measurement/Monitor.Measurement.csproj" />
+    <Project Path="shared/Monitor.Protocol/Monitor.Protocol.csproj" />
+  </Folder>
+  <Folder Name="/shared/tests/">
+    <Project Path="shared/tests/Monitor.Measurement.Tests/Monitor.Measurement.Tests.csproj" />
+    <Project Path="shared/tests/Monitor.Protocol.Tests/Monitor.Protocol.Tests.csproj" />
+  </Folder>
+  <Folder Name="/agent/src/">
+    <Project Path="agent/src/Monitor.Agent/Monitor.Agent.csproj" />
+  </Folder>
+  <Folder Name="/probe/src/">
+    <Project Path="probe/src/Monitor.Probe/Monitor.Probe.csproj" />
+  </Folder>
+  <Folder Name="/probe/tests/">
+    <Project Path="probe/tests/Monitor.Probe.Tests/Monitor.Probe.Tests.csproj" />
+  </Folder>
+  <Folder Name="/backend/src/">
+    <Project Path="src/Monitor.Backend.Analysis/Monitor.Backend.Analysis.csproj" />
+    <Project Path="src/Monitor.Backend.Api/Monitor.Backend.Api.csproj" />
+    <Project Path="src/Monitor.Backend.Application/Monitor.Backend.Application.csproj" />
+    <Project Path="src/Monitor.Backend.Gateway/Monitor.Backend.Gateway.csproj" />
+    <Project Path="src/Monitor.Backend.Storage.Sqlite/Monitor.Backend.Storage.Sqlite.csproj" />
+    <Project Path="src/Monitor.Backend/Monitor.Backend.csproj" />
+  </Folder>
+  <Folder Name="/backend/tests/">
+    <Project Path="tests/Monitor.Backend.Analysis.Tests/Monitor.Backend.Analysis.Tests.csproj" />
+    <Project Path="tests/Monitor.Backend.Tests/Monitor.Backend.Tests.csproj" />
+    <Project Path="tests/Monitor.TestSupport/Monitor.TestSupport.csproj" />
+  </Folder>
+</Solution>

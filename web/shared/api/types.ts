@@ -1,0 +1,47 @@
+import type { components } from './schema'
+
+type S = components['schemas']
+
+/** 生成的类型把整数写成 number | string（后端的 JSON 序列化允许字符串）：这里统一成 number。 */
+type NarrowValue<V> = unknown extends V ? string : number extends V ? Exclude<V, string> : V extends readonly (infer U)[] ? NarrowValue<U>[] : V extends object ? Narrow<V> : V
+type Narrow<T> = { [K in keyof T]: NarrowValue<T[K]> }
+
+export type AgentDto = Narrow<S['AgentDto']>
+export type ConnectedProbeDto = Narrow<S['ConnectedProbeDto']>
+export type ProbeDto = Narrow<S['ProbeDto']>
+export type ProbeConnectionDto = Narrow<S['ProbeConnectionDto']>
+export type ProbeIdentityDto = Narrow<S['ProbeIdentityDto']>
+export type LineDto = Narrow<S['LineDto']>
+export type OverviewDto = Narrow<S['OverviewDto']>
+export type OverviewLineDto = Narrow<S['OverviewLineDto']>
+export type SeriesDto = Narrow<S['SeriesDto']>
+export type CompareDto = Narrow<S['CompareDto']>
+export type SummaryDto = Narrow<S['SummaryDto']>
+export type TaskDto = Narrow<S['TaskDto']>
+export type TestDto = Narrow<S['TestDto']>
+export type TestResultDto = Narrow<S['TestResultDto']>
+export type ScoreDto = Narrow<S['ScoreDto']>
+export type PlanDto = Narrow<S['PlanDto']>
+export type KindDto = Narrow<S['KindDto']>
+export type ParamDto = Narrow<S['ParamDto']>
+export type MetricDto = Narrow<S['MetricDto']>
+export type JoinTokenDto = Narrow<S['JoinTokenDto']>
+export type CreatedJoinTokenDto = Narrow<S['CreatedJoinTokenDto']>
+export type ApiTokenDto = Narrow<S['ApiTokenDto']>
+export type CreatedApiTokenDto = Narrow<S['CreatedApiTokenDto']>
+export type SettingDto = Narrow<S['SettingDto']>
+export type UserDto = Narrow<S['UserDto']>
+export type EventDto = Narrow<S['EventDto']>
+export type GapDto = Narrow<S['GapDto']>
+export type RecomputeDto = Narrow<S['RecomputeDto']>
+export type RawChunkMetaDto = Narrow<S['RawChunkMetaDto']>
+export type LoginResponse = Narrow<S['LoginResponse']>
+export type MeDto = Narrow<S['MeDto']>
+
+export interface Page<T> {
+  items: T[]
+  next_cursor?: string | null
+}
+
+/** 后端数字有时按 integer|string 声明：统一成 number。 */
+export const n = (v: number | string | null | undefined): number => (v === null || v === undefined ? 0 : Number(v))

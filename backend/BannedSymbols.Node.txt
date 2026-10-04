@@ -1,0 +1,9 @@
+T:System.Diagnostics.Process;节点是纯采集器，禁止启动进程
+M:System.Reflection.Assembly.Load(System.String);禁止加载外部代码
+M:System.Reflection.Assembly.LoadFrom(System.String);禁止加载外部代码
+M:System.Reflection.Assembly.LoadFile(System.String);禁止加载外部代码
+M:System.Runtime.InteropServices.NativeLibrary.Load(System.String);禁止加载本机库
+M:System.IO.File.WriteAllText(System.String,System.String);只有 ConfigStore 可以写文件
+M:System.IO.File.WriteAllBytes(System.String,System.Byte[]);只有 ConfigStore 可以写文件
+M:System.IO.File.Create(System.String);只有 ConfigStore 可以写文件
+T:System.Net.Http.HttpClient;常驻节点进程不使用 HttpClient（注册由 fleet-enroll 完成）

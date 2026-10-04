@@ -1,0 +1,62 @@
+using Fleet.Core;
+using Fleet.Server;
+
+namespace Monitor.Backend.Application;
+
+public sealed record AgentRecord(
+    NodeId Id,
+    string Name,
+    NodeStatus Status,
+    byte[] PublicKey,
+    byte[] TlsSpki,
+    string PublicHost,
+    int ProbeTcpPort,
+    IReadOnlyList<int> ProbeUdpPorts,
+    IReadOnlyList<string> Labels,
+    bool PublicVisible,
+    IReadOnlyList<string> Kinds,
+    string? AgentVersion,
+    string? LocalLimitsJson,
+    long TaskVersion,
+    long AppliedTaskVersion,
+    string? RejectedJson,
+    long CreatedAtMs,
+    long? LastSeenAtMs,
+    long RowVersion);
+
+/// <summary>管理员可以修改的字段（merge-patch 语义：为 null 的字段不改）。</summary>
+public sealed class AgentPatch
+{
+    public string? Name { get; init; }
+
+    public IReadOnlyList<string>? Labels { get; init; }
+
+    public string? PublicHost { get; init; }
+
+    public bool? PublicVisible { get; init; }
+}
+
+/// <summary>来自 <c>fleet.hello</c> 的信息。</summary>
+public sealed record AgentHello(
+    IReadOnlyList<string> Kinds,
+    string? AgentVersion,
+    string? LocalLimitsJson,
+    byte[]? TlsSpki,
+    int? ProbeTcpPort,
+    IReadOnlyList<int>? ProbeUdpPorts);
+
+/// <summary>注册之后 Monitor 的补充：公开地址和端口。</summary>
+public sealed record AgentEnrollment(string PublicHost, int ProbeTcpPort, IReadOnlyList<int> ProbeUdpPorts, IReadOnlyList<string> Kinds);
+
+public sealed record JoinTokenInfo(
+    string Id,
+    string? Note,
+    IReadOnlyList<string> Labels,
+    bool AutoApprove,
+    int MaxUses,
+    int Uses,
+    long ExpiresAtMs,
+    long? RevokedAtMs,
+    long CreatedAtMs);
+
+public sealed record ProbeRecord(string Id, string Name, byte[] PublicKey, long CreatedAtMs, long? RevokedAtMs);

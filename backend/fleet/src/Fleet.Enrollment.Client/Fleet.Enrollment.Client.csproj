@@ -1,0 +1,10 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <IsAotCompatible>true</IsAotCompatible>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\Fleet.Core\Fleet.Core.csproj" />
+    <ProjectReference Include="..\Fleet.Identity\Fleet.Identity.csproj" />
+    <ProjectReference Include="..\Fleet.Hosting\Fleet.Hosting.csproj" />
+  </ItemGroup>
+</Project>

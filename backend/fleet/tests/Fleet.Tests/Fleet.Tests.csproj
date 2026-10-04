@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="xunit.v3" />
+    <ProjectReference Include="..\..\src\Fleet.Core\Fleet.Core.csproj" />
+    <ProjectReference Include="..\..\src\Fleet.Identity\Fleet.Identity.csproj" />
+    <ProjectReference Include="..\..\src\Fleet.Rpc\Fleet.Rpc.csproj" />
+    <ProjectReference Include="..\..\src\Fleet.Link\Fleet.Link.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <Using Include="Xunit" />
+  </ItemGroup>
+</Project>
