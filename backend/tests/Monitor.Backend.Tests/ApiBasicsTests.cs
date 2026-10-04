@@ -199,3 +199,6 @@ public sealed class ApiBasicsTests
 
 [CollectionDefinition("backend")]
 public sealed class BackendCollection : ICollectionFixture<BackendFixture>;
+
+[CollectionDefinition("probe-e2e")]
+public sealed class ProbeEndToEndCollection : ICollectionFixture<BackendFixture>;
