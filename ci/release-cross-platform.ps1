@@ -59,6 +59,7 @@ try {
         -r $RuntimeIdentifier `
         --self-contained true `
         -p:PublishAot=true `
+        -p:UseAotAnywhere=true `
         -p:StripSymbols=true `
         -p:DebugType=none `
         -p:DebugSymbols=false `
