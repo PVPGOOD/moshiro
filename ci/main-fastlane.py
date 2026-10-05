@@ -39,7 +39,9 @@ def read_changed_files() -> list[str]:
         try:
             value = json.loads(raw)
             if isinstance(value, list):
-                return [str(path).replace("\\", "/") for path in value]
+                changed = [str(path).replace("\\", "/") for path in value]
+                if changed:
+                    return changed
         except json.JSONDecodeError:
             return [path.strip().replace("\\", "/") for path in raw.split(",") if path.strip()]
 
