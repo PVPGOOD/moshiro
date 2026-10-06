@@ -11,21 +11,15 @@ clone:
 when:
   - event: push
     branch: main
-  - event: pull_request_closed
-    branch: main
+    evaluate: 'CI_COMMIT_MESSAGE contains "[CI]"'
 
 concurrency: 1
 
 steps:
-  - name: publish-affected-amd64-images
+  - name: build-linux-amd64-images
     image: bash
     environment:
       NUGET_PACKAGES: /home/justme/.nuget/packages
-      GITEA_BASE: http://127.0.0.1:3100
-      ZOT_REGISTRY: registry.oeo.one
-      ZOT_USERNAME: justme
-      ZOT_SECRET:
-        from_secret: zot_secret
     commands:
-      - bash ci/release-main-images.sh
+      - bash ci/build-main-amd64.sh
     depends_on: []
