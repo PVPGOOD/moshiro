@@ -1,17 +1,6 @@
-# Agent：配置和身份都放在同目录的 .data/（挂载到容器的 /etc/monitor）。
-#
-# 第一次使用：
-#   mkdir -p .data && sudo chown 1654:1654 .data        # 容器以 UID/GID 1654 运行
-#   MONITOR_JOIN_TOKEN=<加入令牌> MONITOR_SERVER=https://<backend> MONITOR_AGENT_NAME=<名字> \
-#     docker compose run --rm --entrypoint /usr/local/bin/fleet-enroll agent \
-#     --server "$MONITOR_SERVER" --join "$MONITOR_JOIN_TOKEN" --name "$MONITOR_AGENT_NAME" --identity-dir /etc/monitor/agent-id
-#   再在 .data/agent.json 里写（fleet.identity_dir 要和上面一致）：
-#   {"fleet":{"server":"https://<backend>","identity_dir":"/etc/monitor/agent-id"},"listen":{"bind":"0.0.0.0"},"limits":{"max_total_mbps":100,"max_total_pps":10000}}
-#   sudo chown -R 1654:1654 .data
-#   sudo podman compose up -d          # Linux rootful Podman；也可用 docker compose
-#
-# 更新：改 MONITOR_VERSION（或 MONITOR_IMAGE），再 docker compose pull && docker compose up -d。
-# 这种方式没有宿主机更新器：管理端的「更新」按钮对它不起作用；要自动更新请用 podman + systemd（docs/deployment.md「容器节点的运行」）。.data 不动，身份和历史都保留。
+# Docker 和 rootless/rootful Podman 共用。配置、身份和缓存保存在命名 volume 中。
+# docker compose up -d / podman compose up -d（Podman 以普通用户执行即可 rootless）。
+# 首次注册、配置导入和自动更新见 docs/deployment.md。
 services:
   agent:
     image: ${MONITOR_IMAGE:-registry.oeo.one/monitor/monitor-agent}:${MONITOR_VERSION:-0.1.1}
@@ -21,7 +10,8 @@ services:
     # Probe 要直连 Agent 的 7443（TCP+UDP）和 7444（TCP），用宿主网络，不做端口映射
     network_mode: host
     volumes:
-      - ./.data:/etc/monitor
+      - agent-config:/etc/monitor
+      - agent-status:/etc/monitor/update-status:ro
       - /etc/os-release:/etc/os-release:ro
       # 系统目录只读，不加 :z/:Z；SELinux 隔离在容器级别禁用。
       - /proc:/host/proc:ro
@@ -43,3 +33,9 @@ services:
     # cap_add:
     #   - NET_RAW
     stop_grace_period: 20s
+
+volumes:
+  agent-config:
+    name: monitor-agent-config
+  agent-status:
+    name: monitor-agent-status
