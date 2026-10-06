@@ -97,6 +97,7 @@ public static class ApiModule
         QueryEndpoints.Map(publicGroup);
         LiveEndpoints.Map(publicGroup);
         HostEndpoints.Map(publicGroup);
+        NodeEndpoints.Map(publicGroup);
         CatalogEndpoints.Map(publicGroup);
 
         RouteGroupBuilder admin = app.MapGroup("/api/admin");
@@ -108,6 +109,7 @@ public static class ApiModule
         TaskEndpoints.Map(guarded);
         DataEndpoints.Map(guarded);
         SystemEndpoints.Map(guarded);
+        BuildEndpoints.Map(guarded);
 
         OpsEndpoints.Map(app);
         app.MapOpenApi("/openapi/v1.json");

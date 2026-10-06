@@ -220,7 +220,7 @@ public sealed class PeerHub
     /// <summary>当前连着的 Probe（心跳和 Backend 重连之后的补报都用它）。</summary>
     public IReadOnlyList<ConnectedProbe> ConnectedProbes() => [.. _sessions.All.Select(Describe)];
 
-    private static ConnectedProbe Describe(ProbeSession p) => new() { Id = new ProbeId(p.ProbeId), Version = p.Version, Remote = p.RemoteAddress, SinceUtcMs = p.ConnectedAtUtcMs };
+    private static ConnectedProbe Describe(ProbeSession p) => new() { Id = new ProbeId(p.ProbeId), Version = p.Version, Remote = p.RemoteAddress, SinceUtcMs = p.ConnectedAtUtcMs, Platform = p.Platform };
 
     public IReadOnlyList<string> ConnectedProbeIds() => [.. _sessions.All.Select(p => p.ProbeId)];
 
@@ -306,7 +306,15 @@ public sealed class PeerHub
                 MonitorMethods.ProbeAgents,
                 MonitorJsonContext.Default.ProbeAgentsParams,
                 MonitorJsonContext.Default.ProbeAgentsResult,
-                (_, request, ct) => uplink.RequestProbeAgentsAsync(request, ct))
+                (context, request, ct) =>
+                {
+                    if (request.Platform is { } platform)
+                    {
+                        context.Session.Platform = platform;
+                    }
+
+                    return uplink.RequestProbeAgentsAsync(request, ct);
+                })
             .On(
                 MonitorMethods.Clock,
                 MonitorJsonContext.Default.ClockParams,

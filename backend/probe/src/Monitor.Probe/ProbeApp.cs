@@ -11,7 +11,7 @@ namespace Monitor.Probe;
 /// </summary>
 public sealed class ProbeApp : IDisposable
 {
-    public const string Version = "0.1.1";
+    public const string Version = Monitor.Protocol.BuildInfo.Version;
 
     private readonly ConnectionEnv _env;
     private readonly Dictionary<string, Running> _connections = [];

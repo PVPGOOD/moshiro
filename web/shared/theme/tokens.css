@@ -3,6 +3,13 @@
  * 颜色只在这个文件里出现；其他样式一律引用令牌（stylelint 会拦住 hex / rgb / 具名色）。
  */
 :root {
+  /* 运营商小图标的底色（自己画的简化图标，不是官方 Logo） */
+  --isp-mobile: #1c9be0;
+  --isp-telecom: #1459a8;
+  --isp-unicom: #d8261f;
+  --isp-broadnet: #de6a1b;
+  --isp-ink: #ffffff;
+
   color-scheme: light;
 
   --app-bg: #f4f2ed;
@@ -58,6 +65,10 @@
 
 :root[data-theme="dark"] {
   color-scheme: dark;
+
+  /* 暗色下的阴影和遮罩要用纯黑，不然和深色背景差不多，看不出层次 */
+  --app-shadow: #000000;
+  --app-scrim: #000000;
 
   --app-bg: #181714;
   --app-card: #211f1b;

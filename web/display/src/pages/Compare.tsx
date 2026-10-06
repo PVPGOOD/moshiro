@@ -20,9 +20,9 @@ interface MetricInfo {
 const METRICS: MetricInfo[] = [
   { id: 'rtt.p50', label: '延迟 p50', unit: 'ms', better: 'lower' },
   { id: 'rtt.p95', label: '延迟 p95', unit: 'ms', better: 'lower' },
-  { id: 'loss.total', label: '丢包', unit: '%', better: 'lower' },
-  { id: 'loss.up', label: '上行丢包', unit: '%', better: 'lower' },
-  { id: 'loss.down', label: '下行丢包', unit: '%', better: 'lower' },
+  { id: 'loss.total', label: 'UDP 丢包', unit: '%', better: 'lower' },
+  { id: 'loss.up', label: 'UDP 上行丢包', unit: '%', better: 'lower' },
+  { id: 'loss.down', label: 'UDP 下行丢包', unit: '%', better: 'lower' },
   { id: 'jitter.up.p95', label: '上行抖动', unit: 'ms', better: 'lower' },
   { id: 'jitter.down.p95', label: '下行抖动', unit: 'ms', better: 'lower' },
   { id: 'tcp.rtt.p50', label: 'TCP RTT p50', unit: 'ms', better: 'lower' },
