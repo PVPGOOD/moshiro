@@ -59,6 +59,9 @@ def stage(component: str, destination: Path) -> None:
     config = destination / "config"
     config.mkdir()
     (config / ".keep").write_text("", encoding="utf-8")
+    # 更新清单和请求放在这里；空的命名卷第一次挂载时会带上这个目录
+    (config / "update").mkdir()
+    (config / "update" / ".keep").write_text("", encoding="utf-8")
 
 
 def main() -> None:
