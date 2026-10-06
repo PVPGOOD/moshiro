@@ -1,4 +1,4 @@
-FROM mcr.microsoft.com/dotnet/runtime-deps:10.0-alpine
+FROM mcr.microsoft.com/dotnet/runtime-deps:10.0
 
 ARG APP_VERSION=unknown
 LABEL org.opencontainers.image.title="MoShiro Backend" \
