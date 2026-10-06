@@ -7,8 +7,9 @@ ARG MONITOR_COMMIT=
 ARG MONITOR_BUILT_AT=
 ENV MONITOR_TAG=$MONITOR_TAG MONITOR_COMMIT=$MONITOR_COMMIT MONITOR_BUILT_AT=$MONITOR_BUILT_AT
 COPY restore/backend/ ./
-RUN dotnet restore agent/src/Monitor.Agent -r linux-x64 --artifacts-path /artifacts \
-    && dotnet restore fleet/tools/fleet-enroll -r linux-x64 --artifacts-path /artifacts
+# restore 也要带 PublishAot：不然不会还原 ILCompiler，之后 --no-restore 的发布就悄悄变成「裁剪过的框架依赖程序」
+RUN dotnet restore agent/src/Monitor.Agent -r linux-x64 -p:PublishAot=true --artifacts-path /artifacts \
+    && dotnet restore fleet/tools/fleet-enroll -r linux-x64 -p:PublishAot=true --artifacts-path /artifacts
 
 COPY source/backend/ ./
 RUN dotnet publish agent/src/Monitor.Agent -m:3 -c Release -r linux-x64 \
@@ -19,7 +20,9 @@ RUN dotnet publish agent/src/Monitor.Agent -m:3 -c Release -r linux-x64 \
     --self-contained true --no-restore -p:PublishAot=true -p:UseAotAnywhere=false \
     -p:UseAppHost=true -p:StripSymbols=true \
     -p:DebugType=none -p:DebugSymbols=false --artifacts-path /artifacts -o /out/enroll
-RUN test -x /out/agent/monitor-agent && test -x /out/enroll/fleet-enroll
+# 原生程序有几 MB；几十 KB 的是只会去找 .dll 的启动器
+RUN test -x /out/agent/monitor-agent && test -x /out/enroll/fleet-enroll \
+    && test "$(stat -c%s /out/agent/monitor-agent)" -gt 2000000 && test "$(stat -c%s /out/enroll/fleet-enroll)" -gt 2000000
 
 FROM mcr.microsoft.com/dotnet/runtime-deps:10.0-noble-chiseled-extra
 
