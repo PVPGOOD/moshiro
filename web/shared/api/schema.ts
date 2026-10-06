@@ -963,13 +963,6 @@ export interface components {
             behavior: string;
             samplers: string[];
         };
-        BootstrapAgentDto: {
-            agent_id: string;
-            host: string;
-            /** Format: int32 */
-            tcp_port: number | string;
-            spki: string;
-        };
         BuildDto: {
             version: string;
             tag: null | string;
@@ -1445,12 +1438,13 @@ export interface components {
             /** Format: date-time */
             revoked_at: unknown;
             revoked: boolean;
+            online: boolean;
             connections: components["schemas"]["ProbeConnectionDto"][];
         };
         ProbeIdentityDto: {
             probe_id: string;
             private_key: string;
-            bootstrap: components["schemas"]["BootstrapAgentDto"][];
+            server: string;
             limits: components["schemas"]["ProbeLimitsDto"];
         };
         ProbeLimitsDto: {

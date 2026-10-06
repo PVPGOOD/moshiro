@@ -155,13 +155,12 @@ Agent Program.cs
   peers    = FleetLink.PeerListener(cfg.Listen, identity, ProbeRpcContext.Default)   Probe 会话
   host     = new ModuleHost(log)
   ├─ link、peers                  （Fleet）
-  ├─ ProbeDirectoryRelay          转发 monitor.probe.agents / agents_changed
   ├─ UdpMux / TcpAcceptor         UDP/TCP/TLS 数据端口（Measurement 共享），按 (session, stream) 分发给监听方积木；AgentAdmission 提供重放、限速
   ├─ ChunkModule                  合并 Probe 与本端的列 → 切块 → link.Outbox
   └─ TestModule                   按需测试的阶段编排
 
 Probe Program.cs
-  ├─ AgentDirectoryModule         维护 Agent 列表（bootstrap → monitor.probe.agents → agents_changed）
+  ├─ FleetLink（到面板）           身份、hello、期望状态 probe_agents（Agent 列表）
   ├─ PeerPool（Fleet）             每个 Agent 一个 FleetLink.ToPeer：认证、重连
   ├─ TaskReconciler               每个会话各自的期望状态（与 Agent 相同的代码）
   ├─ ColumnShipper                本端的列通过会话的 Outbox 发送（二进制通道 17）

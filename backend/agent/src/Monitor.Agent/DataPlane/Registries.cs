@@ -64,9 +64,6 @@ public sealed class ProbeSession : DataSession
 
     public long ConnectedAtUtcMs { get; init; }
 
-    /// <summary>Probe 自报的系统和架构（随列表同步一起来，只用于展示）；还没报过就是 null。</summary>
-    public PlatformInfo? Platform { get; set; }
-
     public RpcSession<PeerContext>? Rpc { get; set; }
 
     /// <summary>最近一次认证通过的 UDP 包的源地址（Agent 把单向数据发往这里）。</summary>

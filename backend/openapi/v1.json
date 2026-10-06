@@ -3696,7 +3696,7 @@
         "tags": [
           "admin-build"
         ],
-        "summary": "Version, tag, commit and build time of the backend and every agent and probe",
+        "summary": "Version, tag, commit, build time and update state of the backend and every agent and probe",
         "operationId": "build_info_get",
         "responses": {
           "200": {
@@ -3721,6 +3721,175 @@
           },
           "403": {
             "description": "Forbidden",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDto"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/admin/releases": {
+      "get": {
+        "tags": [
+          "admin-build"
+        ],
+        "summary": "The latest signed release manifest of each component",
+        "operationId": "releases_list",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PageDtoOfReleaseDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDto"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDto"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "admin-build"
+        ],
+        "summary": "Register a CI-signed release manifest; online nodes get it right away (their updaters verify the signature)",
+        "operationId": "releases_publish",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PublishReleaseRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReleaseDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDto"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDto"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDto"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/admin/nodes/{id}/update": {
+      "post": {
+        "tags": [
+          "admin-build"
+        ],
+        "summary": "Ask an online agent or probe to install the release it has been offered",
+        "operationId": "nodes_update",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "No Content",
+            "content": {
+              "application/json": {
+                "schema": { }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDto"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDto"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -4133,34 +4302,6 @@
             "items": {
               "type": "string"
             }
-          }
-        }
-      },
-      "BootstrapAgentDto": {
-        "required": [
-          "agent_id",
-          "host",
-          "tcp_port",
-          "spki"
-        ],
-        "type": "object",
-        "properties": {
-          "agent_id": {
-            "type": "string"
-          },
-          "host": {
-            "type": "string"
-          },
-          "tcp_port": {
-            "pattern": "^-?(?:0|[1-9]\\d*)$",
-            "type": [
-              "integer",
-              "string"
-            ],
-            "format": "int32"
-          },
-          "spki": {
-            "type": "string"
           }
         }
       },
@@ -5568,6 +5709,16 @@
               "null",
               "string"
             ]
+          },
+          "update": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/NodeUpdateDto"
+              }
+            ]
           }
         }
       },
@@ -5637,6 +5788,49 @@
               "null",
               "string"
             ]
+          }
+        }
+      },
+      "NodeUpdateDto": {
+        "required": [
+          "state",
+          "current_digest",
+          "available_tag",
+          "available_version",
+          "error",
+          "at"
+        ],
+        "type": "object",
+        "properties": {
+          "state": {
+            "type": "string"
+          },
+          "current_digest": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "available_tag": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "available_version": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "error": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "at": {
+            "format": "date-time"
           }
         }
       },
@@ -6017,6 +6211,27 @@
           }
         }
       },
+      "PageDtoOfReleaseDto": {
+        "required": [
+          "items",
+          "next_cursor"
+        ],
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ReleaseDto"
+            }
+          },
+          "next_cursor": {
+            "type": [
+              "null",
+              "string"
+            ]
+          }
+        }
+      },
       "PageDtoOfSettingDto": {
         "required": [
           "items",
@@ -6326,6 +6541,7 @@
           "created_at",
           "revoked_at",
           "revoked",
+          "online",
           "connections"
         ],
         "type": "object",
@@ -6345,6 +6561,9 @@
           "revoked": {
             "type": "boolean"
           },
+          "online": {
+            "type": "boolean"
+          },
           "connections": {
             "type": "array",
             "items": {
@@ -6357,7 +6576,7 @@
         "required": [
           "probe_id",
           "private_key",
-          "bootstrap",
+          "server",
           "limits"
         ],
         "type": "object",
@@ -6368,11 +6587,8 @@
           "private_key": {
             "type": "string"
           },
-          "bootstrap": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/BootstrapAgentDto"
-            }
+          "server": {
+            "type": "string"
           },
           "limits": {
             "$ref": "#/components/schemas/ProbeLimitsDto"
@@ -6456,6 +6672,27 @@
                 "type": "string"
               }
             }
+          }
+        }
+      },
+      "PublishReleaseRequest": {
+        "required": [
+          "manifest",
+          "signature"
+        ],
+        "type": "object",
+        "properties": {
+          "manifest": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "signature": {
+            "type": [
+              "null",
+              "string"
+            ]
           }
         }
       },
@@ -6596,6 +6833,38 @@
             "type": "string"
           },
           "reason": {
+            "type": "string"
+          }
+        }
+      },
+      "ReleaseDto": {
+        "required": [
+          "component",
+          "seq",
+          "tag",
+          "version",
+          "digest"
+        ],
+        "type": "object",
+        "properties": {
+          "component": {
+            "type": "string"
+          },
+          "seq": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "format": "int64"
+          },
+          "tag": {
+            "type": "string"
+          },
+          "version": {
+            "type": "string"
+          },
+          "digest": {
             "type": "string"
           }
         }

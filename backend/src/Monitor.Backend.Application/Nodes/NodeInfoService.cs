@@ -111,14 +111,13 @@ public sealed class NodeInfoService
         }
     }
 
-    /// <summary>Probe 连上来或心跳报告它还连着：记下它的系统信息，并在后台查它的国家和运营商。出错只吞掉，不影响调用方。</summary>
-    public void ObserveProbeInBackground(string probeId, string? remote, PlatformInfo? platform) =>
+    /// <summary>Agent 报告某个 Probe 连着它：在后台用 Probe 的来源地址查国家和运营商（系统信息是 Probe 自己连上面板时报的）。出错只吞掉。</summary>
+    public void ObserveProbeInBackground(string probeId, string? remote) =>
         _ = Task.Run(async () =>
         {
             try
             {
                 using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(15));
-                await SetPlatformAsync(probeId, NodeKinds.Probe, platform, cts.Token);
                 await ObserveAddressAsync(probeId, NodeKinds.Probe, remote, cts.Token);
             }
             catch (Exception ex) when (ex is OperationCanceledException or InvalidOperationException or IOException)
