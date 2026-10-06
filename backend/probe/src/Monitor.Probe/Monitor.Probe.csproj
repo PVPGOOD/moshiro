@@ -7,6 +7,12 @@
     <AssemblyName>monitor-probe</AssemblyName>
     <RootNamespace>Monitor.Probe</RootNamespace>
     <IsAotCompatible>true</IsAotCompatible>
+    <PublishAot>true</PublishAot>
+    <PublishTrimmed>true</PublishTrimmed>
+    <TrimMode>full</TrimMode>
+    <StripSymbols>true</StripSymbols>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <MetadataUpdaterSupport>false</MetadataUpdaterSupport>
   </PropertyGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="Monitor.Backend.Tests" />

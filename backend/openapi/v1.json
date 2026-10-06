@@ -5172,6 +5172,7 @@
           "net_tx_total",
           "net_rx_bps",
           "net_tx_bps",
+          "net_link_mbps",
           "uptime_seconds",
           "at"
         ],
@@ -5250,6 +5251,15 @@
             "format": "int64"
           },
           "net_tx_bps": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "null",
+              "integer",
+              "string"
+            ],
+            "format": "int64"
+          },
+          "net_link_mbps": {
             "pattern": "^-?(?:0|[1-9]\\d*)$",
             "type": [
               "null",

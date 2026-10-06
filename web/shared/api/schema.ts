@@ -1214,6 +1214,8 @@ export interface components {
             /** Format: int64 */
             net_tx_bps: null | number | string;
             /** Format: int64 */
+            net_link_mbps: null | number | string;
+            /** Format: int64 */
             uptime_seconds: null | number | string;
             /** Format: date-time */
             at: unknown;

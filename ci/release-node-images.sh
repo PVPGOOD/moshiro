@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Publish glibc OCI images for the Linux Agent and Probe on amd64 and arm64.
+# Publish musl OCI images for the Linux Agent and Probe on amd64 and arm64.
 set -euo pipefail
 
 tag="${CI_COMMIT_TAG:-}"
@@ -113,7 +113,7 @@ publish_index() {
 }
 
 for component in agent probe; do
-  build_arch_image "$component" amd64 amd64
-  build_arch_image "$component" arm64 arm64
+  build_arch_image "$component" amd64 musl-amd64
+  build_arch_image "$component" arm64 musl-arm64
   publish_index "$component"
 done

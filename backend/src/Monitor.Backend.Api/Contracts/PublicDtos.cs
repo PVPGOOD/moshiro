@@ -163,6 +163,7 @@ public sealed record HostDto(
     long? NetTxTotal,
     long? NetRxBps,
     long? NetTxBps,
+    long? NetLinkMbps,
     long? UptimeSeconds,
     DateTimeOffset At);
 

@@ -14,6 +14,7 @@ export interface Host {
   net_tx_total: number | null
   net_rx_bps: number | null
   net_tx_bps: number | null
+  net_link_mbps: number | null
   uptime_seconds: number | null
   at: string
 }

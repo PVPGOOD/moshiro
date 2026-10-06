@@ -23,17 +23,18 @@ Probe <──测量会话──> Agent ──长连接与数据上报──> Bac
 ## 快速开始
 
 ### 环境要求
-- .NET SDK 10；项目使用 `backend/global.json` 指定 SDK 版本和滚动策略。
+- .NET SDK 10；项目使用 `global.json` 指定 SDK 版本和滚动策略。
 - Node.js 与 npm，用于构建 Web 前端。
 
 ### 构建
 
-从仓库根目录构建后端：
+从仓库根目录构建全部 .NET 项目（Backend、Agent、Probe、Fleet、测试和 CI 工具）：
 
 ```sh
-cd backend
 dotnet build Monitor.slnx -c Release
 ```
+
+NuGet 包版本统一在根目录 `Directory.Packages.props` 管理，项目中的 `PackageReference` 不写版本号。AotAnywhere 的 MSBuild SDK 版本在根目录 `global.json` 的 `msbuild-sdks` 中管理。`backend/Monitor.slnx` 保留用于只构建后端目录内的项目。
 
 安装前端依赖并构建展示端和管理端（在仓库根目录运行）：
 
@@ -92,7 +93,6 @@ npm run dev --prefix web
 ## 测试
 
 ```sh
-cd backend
 dotnet test --solution Monitor.slnx
 ```
 

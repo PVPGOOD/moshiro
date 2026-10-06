@@ -129,6 +129,10 @@ function Card({ agent, host, range, infos }: { agent: AgentCard; host: HostItem 
                 </span>
               </div>
               <div className="stat">
+                <span className="k">链路速率</span>
+                <span className="num">{h.net_link_mbps ? `${h.net_link_mbps} Mbit/s` : '—'}</span>
+              </div>
+              <div className="stat">
                 <span className="k">运行时间</span>
                 <span className="num">{fmtUptime(h.uptime_seconds)}</span>
               </div>
