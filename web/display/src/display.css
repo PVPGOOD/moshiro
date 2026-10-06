@@ -1205,17 +1205,9 @@ input {
 }
 
 /* 版本、tag：等宽的小字 */
-.fact .v.mono-tag,
-.probe-tag {
+.fact .v.mono-tag {
   font-family: var(--font-mono);
   font-size: 11px;
-}
-
-.probe-tag {
-  padding: 0 6px;
-  border-radius: 6px;
-  background: color-mix(in srgb, var(--app-ink) 6%, transparent);
-  color: var(--app-ink-muted);
 }
 
 .build-info {
@@ -1226,4 +1218,42 @@ input {
   margin-top: 4px;
   font-family: var(--font-mono);
   font-size: 11px;
+}
+
+/* 总览卡片里的线路标题：名字太长就省略号，右边只放一个短标签，不换行 */
+.line-top {
+  min-width: 0;
+}
+
+.line-top .line-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  white-space: nowrap;
+}
+
+.line-top .line-name .arrow {
+  flex: none;
+}
+
+.line-top .line-name .name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.line-top .line-name .flag,
+.line-top .line-name .isp {
+  flex: none;
+}
+
+.line-top .line-range,
+.line-top .chip {
+  flex: none;
+  white-space: nowrap;
+}
+
+/* 悬浮提示弹在卡片右边，会盖到下一张卡片上：每张卡片都有自己的层叠上下文（毛玻璃），所以悬停（提示打开）的那张要整张抬到兄弟卡片之上 */
+.agent-card:hover,
+.agent-card:has(.pop.open) {
+  z-index: 30;
 }

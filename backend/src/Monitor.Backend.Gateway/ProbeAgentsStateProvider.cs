@@ -25,7 +25,7 @@ public sealed class ProbeAgentsStateProvider : IStateProvider
             return null;
         }
 
-        ProbeAgentList list = await _agents.ProbeAgentsAsync(ct);
+        ProbeAgentList list = await _agents.ProbeAgentsAsync(node.Id.Value, ct);
         return new StateDocument(list.Version, JsonSerializer.SerializeToElement(list, MonitorJsonContext.Default.ProbeAgentList));
     }
 

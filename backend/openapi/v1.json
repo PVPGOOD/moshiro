@@ -3901,6 +3901,136 @@
         }
       }
     },
+    "/api/admin/links": {
+      "get": {
+        "tags": [
+          "admin-links"
+        ],
+        "summary": "Every probe/agent pair: whether it is linked, the manual override and whether it is connected",
+        "operationId": "links_list",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LinkMatrixDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDto"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDto"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/admin/links/{probe_id}/{agent_id}": {
+      "put": {
+        "tags": [
+          "admin-links"
+        ],
+        "summary": "Force a link on or off, or give it back to the automatic setting (enabled: null)",
+        "operationId": "links_set",
+        "parameters": [
+          {
+            "name": "probe_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "agent_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SetLinkRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LinkDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDto"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDto"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDto"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/healthz": {
       "get": {
         "tags": [
@@ -5415,6 +5545,62 @@
                 "$ref": "#/components/schemas/TestSummaryDto"
               }
             ]
+          }
+        }
+      },
+      "LinkDto": {
+        "required": [
+          "probe_id",
+          "probe_name",
+          "agent_id",
+          "agent_name",
+          "linked",
+          "override",
+          "connected"
+        ],
+        "type": "object",
+        "properties": {
+          "probe_id": {
+            "type": "string"
+          },
+          "probe_name": {
+            "type": "string"
+          },
+          "agent_id": {
+            "type": "string"
+          },
+          "agent_name": {
+            "type": "string"
+          },
+          "linked": {
+            "type": "boolean"
+          },
+          "override": {
+            "type": [
+              "null",
+              "boolean"
+            ]
+          },
+          "connected": {
+            "type": "boolean"
+          }
+        }
+      },
+      "LinkMatrixDto": {
+        "required": [
+          "auto_link",
+          "items"
+        ],
+        "type": "object",
+        "properties": {
+          "auto_link": {
+            "type": "boolean"
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LinkDto"
+            }
           }
         }
       },
@@ -7013,6 +7199,20 @@
           }
         }
       },
+      "SetLinkRequest": {
+        "required": [
+          "enabled"
+        ],
+        "type": "object",
+        "properties": {
+          "enabled": {
+            "type": [
+              "null",
+              "boolean"
+            ]
+          }
+        }
+      },
       "SettingDto": {
         "required": [
           "key",
@@ -7450,6 +7650,9 @@
     },
     {
       "name": "admin-users"
+    },
+    {
+      "name": "admin-links"
     },
     {
       "name": "ops"

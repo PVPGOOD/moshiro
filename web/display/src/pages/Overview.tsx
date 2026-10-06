@@ -95,18 +95,13 @@ function Card({ agent, host, range, infos }: { agent: AgentCard; host: HostItem 
           return (
             <Link key={l.id} to={`/line/${encodeURIComponent(l.id)}`} className="line-link">
               <div className="line-top">
-                <span className="line-name">
-                  → {infos.get(l.probe_id)?.country ? <Flag code={infos.get(l.probe_id)!.country!} /> : null}
-                  {l.probe_name}
+                <span className="line-name" title={[l.probe_name, infos.get(l.probe_id)?.tag || infos.get(l.probe_id)?.version].filter(Boolean).join(' · ')}>
+                  <span className="arrow">→</span>
+                  {infos.get(l.probe_id)?.country ? <Flag code={infos.get(l.probe_id)!.country!} /> : null}
+                  <span className="name">{l.probe_name}</span>
+                  {infos.get(l.probe_id)?.isp_key ? <IspIcon ispKey={infos.get(l.probe_id)!.isp_key!} name={infos.get(l.probe_id)!.isp_name} /> : null}
                 </span>
-                {infos.get(l.probe_id)?.isp_key ? <IspIcon ispKey={infos.get(l.probe_id)!.isp_key!} name={infos.get(l.probe_id)!.isp_name} /> : null}
-                {infos.get(l.probe_id)?.tag || infos.get(l.probe_id)?.version ? (
-                  <span className="probe-tag" title="Probe 版本">
-                    {infos.get(l.probe_id)?.tag || infos.get(l.probe_id)?.version}
-                  </span>
-                ) : null}
-                <span className="faint">近 {OVERVIEW_RANGES.find((r) => r.value === range)?.label ?? range}</span>
-                {!l.probe_connected && l.online ? <Chip tone="warn">Probe 未连接</Chip> : null}
+                {!l.probe_connected && l.online ? <Chip tone="warn">未连接</Chip> : <span className="faint line-range">{OVERVIEW_RANGES.find((r) => r.value === range)?.label ?? range}</span>}
               </div>
               <LineStrips lineId={l.id} range={range} m={m} />
             </Link>
