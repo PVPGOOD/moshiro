@@ -349,7 +349,7 @@ const shortHost = (base: string) => base.replace(/^https?:\/\//i, '')
 
 /**
  * 数据源：默认连这个页面所在的后端（同源）；也可以保存几个别的后端（比如本机跑前端、连线上的），在列表里点一下就切换。
- * 跨域时不用 Cookie，改用 API 令牌，所以每个后端各存一个令牌（只在浏览器里），后端需要放行这个页面的来源（`Monitor__CorsOrigins`）。
+ * 跨域时不用 Cookie，改用 API 令牌，所以每个后端各存一个令牌（只在浏览器里），后端需要放行这个页面的来源（`MoShiro__CorsOrigins`）。
  */
 export function SourceButton({ variant = 'icon' }: { variant?: 'icon' | 'status' }) {
   const [open, setOpen] = useState(false)

@@ -54,7 +54,7 @@ function Login() {
       <form className="card login-split" onSubmit={submit}>
         <aside className="login-side">
           <div>
-            <h1>MyMonitor</h1>
+            <h1>MoShiro</h1>
             <p className="muted">管理端</p>
           </div>
           <div className="src-list" role="listbox" aria-label="后端">
@@ -132,7 +132,7 @@ export function App() {
     <div className="shell">
       <aside className="side">
         <a className="brand" href="/">
-          MyMonitor
+          MoShiro
         </a>
         {NAV.map((group) => (
           <div key={group.section} style={{ display: 'contents' }}>

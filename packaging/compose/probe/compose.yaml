@@ -3,14 +3,14 @@
 # 首次注册、配置导入和自动更新见 docs/deployment.md。
 services:
   probe:
-    image: ${MONITOR_IMAGE:-registry.oeo.one/monitor/monitor-probe}:${MONITOR_VERSION:-0.1.1}
-    container_name: monitor-probe
+    image: ${MOSHIRO_IMAGE:-registry.oeo.one/moshiro/moshiro-probe}:${MOSHIRO_VERSION:-0.1.1}
+    container_name: moshiro-probe
     restart: unless-stopped
     init: true
     network_mode: host
     volumes:
-      - probe-config:/etc/monitor
-      - probe-status:/etc/monitor/update-status:ro
+      - probe-config:/etc/moshiro
+      - probe-status:/etc/moshiro/update-status:ro
       - /etc/os-release:/etc/os-release:ro
     read_only: true
     tmpfs:
@@ -27,6 +27,6 @@ services:
 
 volumes:
   probe-config:
-    name: monitor-probe-config
+    name: moshiro-probe-config
   probe-status:
-    name: monitor-probe-status
+    name: moshiro-probe-status

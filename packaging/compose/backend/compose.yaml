@@ -1,15 +1,15 @@
 # Docker / Podman 共用，数据库和原始数据保存在命名 volume 中。
 services:
   backend:
-    image: ${MONITOR_IMAGE:-registry.oeo.one/monitor/monitor-backend}:${MONITOR_VERSION:-0.1.1}
-    container_name: monitor-backend
+    image: ${MOSHIRO_IMAGE:-registry.oeo.one/moshiro/moshiro-backend}:${MOSHIRO_VERSION:-0.1.1}
+    container_name: moshiro-backend
     restart: unless-stopped
     ports:
       - "127.0.0.1:8080:8080"
     environment:
-      Monitor__InitialAdminPassword: ${MONITOR_INITIAL_ADMIN_PASSWORD:?Set MONITOR_INITIAL_ADMIN_PASSWORD}
+      MoShiro__InitialAdminPassword: ${MOSHIRO_INITIAL_ADMIN_PASSWORD:?Set MOSHIRO_INITIAL_ADMIN_PASSWORD}
     volumes:
       - backend-data:/data
 volumes:
   backend-data:
-    name: monitor-backend-data
+    name: moshiro-backend-data

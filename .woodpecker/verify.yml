@@ -23,4 +23,4 @@ steps:
     environment:
       NUGET_PACKAGES: /home/justme/.nuget/packages
     commands:
-      - cd backend && dotnet test --solution Monitor.slnx -c Release
+      - cd backend && dotnet test --solution MoShiro.slnx -c Release

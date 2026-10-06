@@ -1,7 +1,7 @@
 {
   "openapi": "3.1.1",
   "info": {
-    "title": "monitor-backend | v1",
+    "title": "moshiro-backend | v1",
     "version": "1.0.0"
   },
   "paths": {
@@ -3168,7 +3168,7 @@
         "tags": [
           "admin-data"
         ],
-        "summary": "Download a raw chunk (application/vnd.monitor.rawchunk)",
+        "summary": "Download a raw chunk (application/vnd.moshiro.rawchunk)",
         "operationId": "raw_chunks_get",
         "parameters": [
           {

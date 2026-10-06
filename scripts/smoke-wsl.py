@@ -1,8 +1,8 @@
 """跨机器的真实链路验证：Windows 上的 Probe（NativeAOT exe）→ WSL2 里的 Agent 和 Backend（真实的虚拟网络、不同的单调时钟原点）。
 
 前提：WSL 里有 Debian（root）、tc（netem 注入丢包/延迟/黑洞用）；已经用 scripts/publish.sh 发布了 linux-x64 的 agent、backend、fleet-enroll，
-并且 Windows 上发布了 probe（dotnet publish backend/probe/src/Monitor.Probe -c Release -r win-x64 -p:PublishAot=true -o backend/artifacts/aot-probe）。
-把 linux-x64 的产物复制到 WSL 的 /root/mon/，在 WSL 里用 setsid -f nohup 启动 monitor-backend（监听 0.0.0.0:29181），再运行本脚本。
+并且 Windows 上发布了 probe（dotnet publish backend/probe/src/MoShiro.Probe -c Release -r win-x64 -p:PublishAot=true -o backend/artifacts/aot-probe）。
+把 linux-x64 的产物复制到 WSL 的 /root/mon/，在 WSL 里用 setsid -f nohup 启动 moshiro-backend（监听 0.0.0.0:29181），再运行本脚本。
 故障注入见 docs/deployment.md 第 3 节。
 """
 import json, os, subprocess, sys, time, urllib.request, urllib.error
@@ -10,8 +10,8 @@ import json, os, subprocess, sys, time, urllib.request, urllib.error
 # 要连的是本机的虚拟网络（WSL），不能走环境变量里的 HTTP(S)_PROXY
 OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
-ROOT = r"C:\Users\JustMe\Desktop\monitor-proj"
-PROBE_EXE = os.path.join(ROOT, "backend", "artifacts", "aot-probe", "monitor-probe.exe")
+ROOT = r"C:\Users\JustMe\Desktop\moshiro-proj"
+PROBE_EXE = os.path.join(ROOT, "backend", "artifacts", "aot-probe", "moshiro-probe.exe")
 WORK = r"C:\Users\JustMe\AppData\Local\Temp\realnet"
 PORT = 29181
 
@@ -45,18 +45,18 @@ def req(method, path, body=None, headers=None, ctype="application/json"):
 def main():
     os.makedirs(WORK, exist_ok=True)
     print("wsl ip", WSLIP)
-    resp, login = req("POST", "/api/admin/auth/login", {"username": "admin", "password": os.environ.get("MONITOR_ADMIN_PASSWORD", "correct horse battery")})
+    resp, login = req("POST", "/api/admin/auth/login", {"username": "admin", "password": os.environ.get("MOSHIRO_ADMIN_PASSWORD", "correct horse battery")})
     cookie = resp.headers["Set-Cookie"].split(";")[0]
     _, tok = req("POST", "/api/admin/api-tokens", {"name": "net", "scope": "admin"}, {"Cookie": cookie, "X-CSRF-Token": login["csrf_token"]})
     auth = {"Authorization": "Bearer " + tok["plaintext"]}
     json.dump({"base": BASE, "token": tok["plaintext"], "wslip": WSLIP}, open(WORK + r"\state.json", "w"))
     _, join = req("POST", "/api/admin/join-tokens", {"auto_approve": True, "max_uses": 1, "expires_in_hours": 1}, auth)
 
-    wsl("pkill monitor-agent; cd /root/mon && rm -rf id agent.json")
+    wsl("pkill moshiro-agent; cd /root/mon && rm -rf id agent.json")
     print(wsl(f"cd /root/mon && ./fleet-enroll --server http://127.0.0.1:{PORT} --join {join['plaintext']} --name wsl-agent --identity-dir /root/mon/id"))
     cfg = {"fleet": {"server": f"http://127.0.0.1:{PORT}", "identity_dir": "/root/mon/id"}, "listen": {"bind": "0.0.0.0"}}
     wsl("cat > /root/mon/agent.json <<'EOF'\n" + json.dumps(cfg) + "\nEOF")
-    wsl("cd /root/mon && (setsid nohup ./monitor-agent --config /root/mon/agent.json > agent.log 2>&1 < /dev/null &)")
+    wsl("cd /root/mon && (setsid nohup ./moshiro-agent --config /root/mon/agent.json > agent.log 2>&1 < /dev/null &)")
     time.sleep(3)
     _, agents = req("GET", "/api/admin/agents", None, auth)
     agent = agents["items"][0]

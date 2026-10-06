@@ -107,8 +107,8 @@ function IdentityDialog({ identity, title, onClose }: { identity: ProbeIdentityD
           </button>
           <CopyButton text={json} label="复制内容" />
         </div>
-        <Field label="在家宽机器上" hint="保存为 /etc/monitor/probe.json，然后启动 Probe；它会连接 probe.json 里的面板地址，Agent 列表和更新都由面板下发。">
-          <pre className="code">{`monitor-probe --config /etc/monitor/probe.json`}</pre>
+        <Field label="在家宽机器上" hint="保存为 /etc/moshiro/probe.json，然后启动 Probe；它会连接 probe.json 里的面板地址，Agent 列表和更新都由面板下发。">
+          <pre className="code">{`moshiro-probe --config /etc/moshiro/probe.json`}</pre>
         </Field>
         <details>
           <summary className="muted" style={{ cursor: 'pointer' }}>

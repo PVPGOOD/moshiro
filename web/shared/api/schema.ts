@@ -685,7 +685,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Download a raw chunk (application/vnd.monitor.rawchunk) */
+        /** Download a raw chunk (application/vnd.moshiro.rawchunk) */
         get: operations["raw_chunks_get"];
         put?: never;
         post?: never;

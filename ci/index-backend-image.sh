@@ -11,7 +11,7 @@ version="${CI_COMMIT_TAG#v}"
 
 registry="${ZOT_REGISTRY:-registry.oeo.one}"
 scheme="${ZOT_SCHEME:-https}"
-image="monitor/monitor-backend"
+image="moshiro/moshiro-backend"
 auth_file="$(mktemp)"
 chmod 600 "$auth_file"
 trap 'rm -f "$auth_file"' EXIT

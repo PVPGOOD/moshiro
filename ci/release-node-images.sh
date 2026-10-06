@@ -28,7 +28,7 @@ gitea_host="${gitea_host#http://}"
 gitea_host="${gitea_host%%/*}"
 gitea_host="${gitea_host%%:*}"
 registry="${ZOT_REGISTRY:-registry.oeo.one}"
-image_root="$registry/monitor"
+image_root="$registry/moshiro"
 work="$root/.release/node-images"
 netrc="$work/netrc"
 buildah_home="/home/justme/woodpecker/buildah-home/node-images"
@@ -56,23 +56,23 @@ done
 
 build_arch_image() {
   local component="$1" arch="$2" suffix="$3"
-  local filename="monitor-$component-v$version-linux-$suffix.tar.gz"
+  local filename="moshiro-$component-v$version-linux-$suffix.tar.gz"
   local context="$work/$component-$arch"
   local archive="$work/$filename"
   local containerfile="$root/packaging/container/${component^}.Containerfile"
-  local image="$image_root/monitor-$component"
-  local local_image="localhost/monitor-$component:$version-$arch"
+  local image="$image_root/moshiro-$component"
+  local local_image="localhost/moshiro-$component:$version-$arch"
 
   curl --fail-with-body --silent --show-error --retry 3 --netrc-file "$netrc" \
-    "$gitea_base/api/packages/justme/generic/monitor-node/$version/$filename" -o "$archive"
+    "$gitea_base/api/packages/justme/generic/moshiro-node/$version/$filename" -o "$archive"
   mkdir -p "$context/app" "$context/config"
   if [[ "$component" == agent ]]; then
-    tar -xzf "$archive" -C "$work" monitor-agent fleet-enroll
+    tar -xzf "$archive" -C "$work" moshiro-agent fleet-enroll
     install -m 0755 "$work/fleet-enroll" "$context/app/fleet-enroll"
   else
-    tar -xzf "$archive" -C "$work" "monitor-$component"
+    tar -xzf "$archive" -C "$work" "moshiro-$component"
   fi
-  install -m 0755 "$work/monitor-$component" "$context/app/monitor-$component"
+  install -m 0755 "$work/moshiro-$component" "$context/app/moshiro-$component"
   : > "$context/config/.keep"
 
   buildah bud --tls-verify=true --arch "$arch" \
@@ -95,8 +95,8 @@ build_arch_image() {
 }
 
 publish_index() {
-  local component="$1" image="$image_root/monitor-$component"
-  local manifest="localhost/monitor-$component:$version-multiarch"
+  local component="$1" image="$image_root/moshiro-$component"
+  local manifest="localhost/moshiro-$component:$version-multiarch"
   buildah manifest rm "$manifest" >/dev/null 2>&1 || true
   buildah manifest create "$manifest" >/dev/null
   buildah manifest add "$manifest" "docker://$image:$version-amd64" >/dev/null

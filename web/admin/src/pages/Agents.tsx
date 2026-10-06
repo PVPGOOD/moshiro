@@ -48,7 +48,7 @@ function AddAgentDialog({ onClose, onCreated }: { onClose: () => void; onCreated
           <div className="notice warn">令牌明文只显示这一次，请现在就复制。</div>
           <Field label="在要加入的机器上运行">
             <CommandTabs
-              storageKey="monitor.install_tab"
+              storageKey="moshiro.install_tab"
               initial={guessPlatform()}
               tabs={[
                 { id: 'linux', label: 'Linux', command: created.install_commands.linux },

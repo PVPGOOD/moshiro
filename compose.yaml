@@ -1,18 +1,18 @@
 services:
   backend:
-    image: registry.oeo.one/monitor/monitor-backend:${MONITOR_VERSION:-0.1.1}
-    container_name: monitor-backend
+    image: registry.oeo.one/moshiro/moshiro-backend:${MOSHIRO_VERSION:-0.1.1}
+    container_name: moshiro-backend
     restart: unless-stopped
     init: true
     ports:
       - "127.0.0.1:8080:8080"
     environment:
       ASPNETCORE_HTTP_PORTS: "8080"
-      Monitor__DataDirectory: /data
-      Monitor__InitialAdminUser: ${MONITOR_ADMIN_USER:-admin}
-      Monitor__InitialAdminPassword: "${MONITOR_ADMIN_PASSWORD:?Set MONITOR_ADMIN_PASSWORD in the environment}"
+      MoShiro__DataDirectory: /data
+      MoShiro__InitialAdminUser: ${MOSHIRO_ADMIN_USER:-admin}
+      MoShiro__InitialAdminPassword: "${MOSHIRO_ADMIN_PASSWORD:?Set MOSHIRO_ADMIN_PASSWORD in the environment}"
     volumes:
-      - monitor-data:/data
+      - moshiro-data:/data
     read_only: true
     tmpfs:
       - /tmp:rw,noexec,nosuid,size=64m,mode=1777
@@ -23,4 +23,4 @@ services:
     stop_grace_period: 30s
 
 volumes:
-  monitor-data:
+  moshiro-data:
