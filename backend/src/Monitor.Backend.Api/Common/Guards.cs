@@ -62,7 +62,7 @@ public static class AdminGuard
         Principal principal = http.GetPrincipal();
         if (!principal.IsAdmin)
         {
-            return principal.CanRead
+            return principal.Scope != ApiScope.None
                 ? Problems.Create(http, MonitorErrors.Forbidden, "the token scope does not allow this operation")
                 : Problems.Create(http, MonitorErrors.Unauthorized, "authentication is required");
         }
@@ -78,6 +78,13 @@ public static class AdminGuard
 
         return await next(context);
     }
+}
+
+/// <summary>登记发布清单的守卫：管理员（会话要带 CSRF）或 release 令牌；release 令牌只能做这一件事。</summary>
+public static class ReleaseGuard
+{
+    public static async ValueTask<object?> InvokeAsync(EndpointFilterInvocationContext context, EndpointFilterDelegate next) =>
+        context.HttpContext.GetPrincipal().Scope == ApiScope.Release ? await next(context) : await AdminGuard.InvokeAsync(context, next);
 }
 
 /// <summary>展示层守卫：站点公开时匿名可读；私有时需要登录或只读令牌。</summary>

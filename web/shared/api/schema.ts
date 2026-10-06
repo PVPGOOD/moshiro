@@ -310,6 +310,24 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/releases": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The latest signed release manifest of each component */
+        get: operations["releases_list"];
+        put?: never;
+        /** Register a CI-signed release manifest; online nodes get it right away (their updaters verify the signature). Admin or release tokens */
+        post: operations["releases_publish"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/auth/logout": {
         parameters: {
             query?: never;
@@ -806,10 +824,27 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Version, tag, commit and build time of the backend and every agent and probe */
+        /** Version, tag, commit, build time and update state of the backend and every agent and probe */
         get: operations["build_info_get"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/nodes/{id}/update": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Ask an online agent or probe to install the release it has been offered */
+        post: operations["nodes_update"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1277,6 +1312,7 @@ export interface components {
             tag: null | string;
             commit: null | string;
             built_at: null | string;
+            update?: null | components["schemas"]["NodeUpdateDto"];
         };
         NodeInfoDto: {
             id: string;
@@ -1289,6 +1325,15 @@ export interface components {
             isp_name: null | string;
             version?: null | string;
             tag?: null | string;
+        };
+        NodeUpdateDto: {
+            state: string;
+            current_digest: null | string;
+            available_tag: null | string;
+            available_version: null | string;
+            error: null | string;
+            /** Format: date-time */
+            at: unknown;
         };
         OverviewDto: {
             range: string;
@@ -1365,6 +1410,10 @@ export interface components {
         };
         PageDtoOfRawChunkMetaDto: {
             items: components["schemas"]["RawChunkMetaDto"][];
+            next_cursor: null | string;
+        };
+        PageDtoOfReleaseDto: {
+            items: components["schemas"]["ReleaseDto"][];
             next_cursor: null | string;
         };
         PageDtoOfSettingDto: {
@@ -1465,6 +1514,10 @@ export interface components {
                 [key: string]: string[];
             };
         };
+        PublishReleaseRequest: {
+            manifest: null | string;
+            signature: null | string;
+        };
         RawChunkMetaDto: {
             chunk_id: string;
             agent_id: string;
@@ -1499,6 +1552,14 @@ export interface components {
         RejectedDto: {
             id: string;
             reason: string;
+        };
+        ReleaseDto: {
+            component: string;
+            /** Format: int64 */
+            seq: number | string;
+            tag: string;
+            version: string;
+            digest: string;
         };
         ScoreDto: {
             /** Format: double */
@@ -2464,6 +2525,104 @@ export interface operations {
             };
             /** @description Too Many Requests */
             429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDto"];
+                };
+            };
+        };
+    };
+    releases_list: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PageDtoOfReleaseDto"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDto"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDto"];
+                };
+            };
+        };
+    };
+    releases_publish: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PublishReleaseRequest"];
+            };
+        };
+        responses: {
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReleaseDto"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDto"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDto"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDto"];
+                };
+            };
+            /** @description Conflict */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -4543,6 +4702,55 @@ export interface operations {
             };
             /** @description Forbidden */
             403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDto"];
+                };
+            };
+        };
+    };
+    nodes_update: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description No Content */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDto"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDto"];
+                };
+            };
+            /** @description Conflict */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
