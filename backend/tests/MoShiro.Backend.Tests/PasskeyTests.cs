@@ -8,7 +8,7 @@ using Fleet.Core;
 namespace MoShiro.Backend.Tests;
 
 /// <summary>软件实现的 WebAuthn 认证器（ES256），用来在测试里走完整的注册和登录。</summary>
-internal sealed class SoftwarePasskey : IDisposable
+public sealed class SoftwarePasskey : IDisposable
 {
     private readonly ECDsa _key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
     private uint _counter;

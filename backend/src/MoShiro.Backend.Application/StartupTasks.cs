@@ -11,9 +11,11 @@ public sealed class StartupTasks : IHostedService
     private readonly IRawStore _raw;
     private readonly AuthService _auth;
     private readonly TaskService _tasks;
+    private readonly ServerIdentityService _identity;
 
-    public StartupTasks(IRawStore raw, AuthService auth, TaskService tasks)
+    public StartupTasks(IRawStore raw, AuthService auth, TaskService tasks, ServerIdentityService identity)
     {
+        _identity = identity;
         _raw = raw;
         _auth = auth;
         _tasks = tasks;
@@ -24,6 +26,7 @@ public sealed class StartupTasks : IHostedService
         await _raw.RecoverAsync(cancellationToken);
         await _auth.EnsureInitialAdminAsync(cancellationToken);
         await _tasks.SeedDefaultsAsync(cancellationToken);
+        await _identity.EnsureAsync(cancellationToken);
     }
 
     public Task StopAsync(CancellationToken cancellationToken) => Task.CompletedTask;

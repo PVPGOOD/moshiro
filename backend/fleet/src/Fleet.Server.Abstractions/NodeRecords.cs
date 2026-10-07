@@ -34,8 +34,7 @@ public sealed record NewNode(
     long NowMs,
     string Kind = "",
     byte[]? TlsPublicKey = null,
-    string? AddedBy = null,
-    MemberProofDto? Proof = null);
+    string? AddedBy = null);
 
 public sealed record JoinTokenRecord(
     string Id,
@@ -49,7 +48,6 @@ public sealed record JoinTokenRecord(
     long? RevokedAtMs,
     long CreatedAtMs,
     string Kind = "",
-    string? CreatedBy = null,
-    SignedStatementDto? Grant = null);
+    string? CreatedBy = null);
 
 public sealed record Presence(bool Online, long AtMs, string? NodeVersion, IReadOnlyList<string> Capabilities, string? HelloMetaJson);

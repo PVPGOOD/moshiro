@@ -37,7 +37,6 @@ public static class Elevation
     /// <summary>端点要求的能力需要哪一种窗口；不是信任类的能力返回 null。</summary>
     public static ElevationClass? For(string capability) => capability switch
     {
-        Capability.FleetEnroll => ElevationClass.Enroll,
         Capability.FleetRevoke => ElevationClass.Revoke,
         Capability.AccountsManage => ElevationClass.Credential,
         _ => null,

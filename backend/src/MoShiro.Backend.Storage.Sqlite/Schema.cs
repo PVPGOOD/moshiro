@@ -218,9 +218,6 @@ internal static class Schema
                   created_at INTEGER NOT NULL
                 )
                 """);
-            connection.Exec("ALTER TABLE join_tokens ADD COLUMN op_grant TEXT");
-            connection.Exec("ALTER TABLE agents ADD COLUMN trust TEXT");
-            connection.Exec("ALTER TABLE probes ADD COLUMN trust TEXT");
             connection.Exec("PRAGMA user_version = 13");
             transaction.Commit();
         }

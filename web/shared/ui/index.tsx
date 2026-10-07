@@ -57,7 +57,7 @@ export function Field({ label, hint, children }: { label: string; hint?: string;
   )
 }
 
-export function Dialog({ title, onClose, children, actions }: { title: string; onClose: () => void; children: ReactNode; actions?: ReactNode }) {
+export function Dialog({ title, onClose, children, actions, wide }: { title: string; onClose: () => void; children: ReactNode; actions?: ReactNode; wide?: boolean }) {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') onClose()
@@ -69,9 +69,9 @@ export function Dialog({ title, onClose, children, actions }: { title: string; o
   // 它会以那个祖先为定位基准，被挤到顶栏里、一半在屏幕外
   return createPortal(
     <div className="scrim" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-      <div className="dialog" role="dialog" aria-modal="true" aria-label={title}>
+      <div className={`dialog${wide ? ' wide' : ''}`} role="dialog" aria-modal="true" aria-label={title}>
         <h2>{title}</h2>
-        {children}
+        {wide ? <div className="dialog-body">{children}</div> : children}
         {actions ? <div className="actions">{actions}</div> : null}
       </div>
     </div>,

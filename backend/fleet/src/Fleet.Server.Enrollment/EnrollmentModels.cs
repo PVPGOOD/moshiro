@@ -33,13 +33,6 @@ public sealed class EnrollRequest
     [JsonPropertyName("node_version")]
     public string NodeVersion { get; set; } = "";
 
-    /// <summary>带操作员委托的加入码要附上：用码的私钥签的绑定语句（节点的两把公钥和名字）和它的签名。</summary>
-    [JsonPropertyName("binding")]
-    public string? Binding { get; set; }
-
-    [JsonPropertyName("binding_signature")]
-    public string? BindingSignature { get; set; }
-
     [JsonPropertyName("meta")]
     public JsonElement? Meta { get; set; }
 }

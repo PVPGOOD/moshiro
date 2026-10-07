@@ -9,6 +9,7 @@ import { useAuth } from './auth'
 import { BackendUpdateNotice } from './BackendUpdateNotice'
 import { ElevationBar } from './ElevationBar'
 import { PasskeyNotice } from './PasskeyNotice'
+import { PasskeyOnly } from './PasskeyOnly'
 import { AgentDetail } from './pages/AgentDetail'
 import { Agents } from './pages/Agents'
 import { Probes } from './pages/Probes'
@@ -242,6 +243,8 @@ export function App() {
     )
   }
   if (!me) return <Login />
+  // 密码登录的会话没有任何能力：只给它添加 Passkey 的页面
+  if (me.kind === 'session' && me.auth_method === 'password') return <PasskeyOnly />
 
   return (
     <div className="shell">

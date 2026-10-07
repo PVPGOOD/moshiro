@@ -1,8 +1,10 @@
-# MoShiro 节点一键安装（Windows，Agent 和 Probe 共用同一份）。面板在 /install.ps1?code=… 生成这份脚本，把下面四个值填好：
-#   irm 'https://panel/install.ps1?code=jt_…' | iex
-# 镜像：向面板取 CI 签名的发布清单，用内置的发布公钥验签，再按清单里的 digest 拉取。面板还没有签名的清单时，设 $env:MOSHIRO_ALLOW_UNVERIFIED='1' 才会按标签安装。
+# MoShiro 节点一键安装（Windows，Agent 和 Probe 共用同一份，**静态**文件：不替换任何值，所以它的 SHA-256 在一个版本内固定不变）。
+# 面板给的命令先下载这份文件、核对 SHA-256（CI 构建时算出，写进签名的发布清单，也公布在发布页），一致才执行。
+# 必需的环境变量：MOSHIRO_SERVER（面板地址）、MOSHIRO_ROLE（agent 或 probe）、MOSHIRO_CODE（一次性的加入码）。
 # 做的事：用 Docker Desktop 起一个容器，身份和配置存在命名卷里（重启、换新镜像重建都不用再给参数），节点名字默认取计算机名。
-# 可选环境变量：MOSHIRO_NAME=节点名字（名字被占用时用）。
+# 可选环境变量：MOSHIRO_NAME=节点名字（名字被占用时用）、MOSHIRO_GENESIS / MOSHIRO_CONTROLLERS（命令里带着：信任根指纹和这个节点的属主 passkey 凭证 id，都是公开值）、
+# MOSHIRO_ALLOW_UNVERIFIED=1 加 MOSHIRO_IMAGE=镜像（面板还没有已签名的发布清单时，不验签、按这个镜像安装；默认拒绝）。
+# 镜像：向面板取 CI 签名的发布清单，用内置的发布公钥验签，再按清单里的 digest 拉取。
 function Test-MoShiroSignature([byte[]]$data, [byte[]]$derSignature, [string]$pem) {
     # 发布公钥是 PEM 的 SPKI（P-256）：最后 64 字节是 X、Y；签名是 DER，.NET 要 r||s
     $b64 = ($pem -split "`n" | Where-Object { $_ -notmatch '^-----' }) -join ''
@@ -29,13 +31,21 @@ function Test-MoShiroSignature([byte[]]$data, [byte[]]$derSignature, [string]$pe
 
 function Install-MoShiro {
     $ErrorActionPreference = 'Stop'
-    $role = '@@ROLE@@'
-    $server = '@@SERVER@@'
-    $code = '@@CODE@@'
-    $image = '@@IMAGE@@'
+    $role = $env:MOSHIRO_ROLE
+    $server = $env:MOSHIRO_SERVER
+    $code = $env:MOSHIRO_CODE
+    $image = $env:MOSHIRO_IMAGE
     $releaseKey = @'
-@@RELEASE_KEY@@
+-----BEGIN PUBLIC KEY-----
+MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEfw7EkNcl0FZqOETK+Vt55RMZ9K0q
+YOrtO3Vso/QNdSMmepQlx1Q3v+KkN7ro3AY3I6DT2Q2txJu5pS7qzutSQA==
+-----END PUBLIC KEY-----
 '@
+
+    # 这些值来自命令行环境：只允许正常的字符，因为它们会进到 URL 和容器参数里
+    if ($role -notin @('agent', 'probe')) { Write-Error 'MOSHIRO_ROLE must be agent or probe'; return }
+    if ($server -notmatch '^https?://[A-Za-z0-9._:/@~%+\[\]-]+$') { Write-Error 'MOSHIRO_SERVER must be the panel address (http:// or https://)'; return }
+    if ($code -notmatch '^[A-Za-z0-9._~%+-]+$') { Write-Error 'MOSHIRO_CODE is required (copy the whole command from the panel)'; return }
 
     $name = if ($env:MOSHIRO_NAME) { $env:MOSHIRO_NAME } else { $env:COMPUTERNAME }
     $name = $name -replace '[^A-Za-z0-9._-]', '-'
@@ -72,8 +82,8 @@ function Install-MoShiro {
         $manifest = $null
     }
     if ($null -eq $manifest) {
-        if ($env:MOSHIRO_ALLOW_UNVERIFIED -ne '1') {
-            Write-Error "the panel has no signed release for $role yet, so the image cannot be verified. Run again with `$env:MOSHIRO_ALLOW_UNVERIFIED='1' to install $image without verification"
+        if ($env:MOSHIRO_ALLOW_UNVERIFIED -ne '1' -or -not $image) {
+            Write-Error "the panel has no signed release for $role yet, so the image cannot be verified. To install anyway set `$env:MOSHIRO_ALLOW_UNVERIFIED='1' and `$env:MOSHIRO_IMAGE"
             return
         }
         Write-Host "warning: installing $image without signature verification"
@@ -102,7 +112,13 @@ function Install-MoShiro {
         '-v', "${volume}:/etc/moshiro")
     # Docker Desktop 没有宿主网络：Agent 把端口发布出来（面板里的地址需要指向这台机器的公网地址）
     if ($role -eq 'agent') { $arguments += @('-p', '7443:7443/tcp', '-p', '7443:7443/udp', '-p', '7444:7444/tcp') }
-    $arguments += @('-e', "MOSHIRO_SERVER=$server", '-e', "MOSHIRO_JOIN=$code", '-e', "MOSHIRO_NAME=$name", $image)
+    $arguments += @('-e', "MOSHIRO_SERVER=$server", '-e', "MOSHIRO_JOIN=$code", '-e', "MOSHIRO_NAME=$name")
+    # 命令里带着信任根指纹和属主（公开值）：节点在注册时验证面板的操作员集合并把它们固定在本地
+    if ($env:MOSHIRO_GENESIS) {
+        if (($env:MOSHIRO_GENESIS + $env:MOSHIRO_CONTROLLERS) -notmatch '^[A-Za-z0-9_,-]+$') { Write-Error 'MOSHIRO_GENESIS or MOSHIRO_CONTROLLERS has unexpected characters'; return }
+        $arguments += @('-e', "MOSHIRO_GENESIS=$($env:MOSHIRO_GENESIS)", '-e', "MOSHIRO_CONTROLLERS=$($env:MOSHIRO_CONTROLLERS)")
+    }
+    $arguments += $image
 
     Write-Host "starting $container as '$name'"
     docker @arguments | Out-Null

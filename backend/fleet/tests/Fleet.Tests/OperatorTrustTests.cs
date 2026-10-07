@@ -111,85 +111,13 @@ public sealed class OperatorTrustTests : IDisposable
         Assert.False(OperatorTrust.VerifyOperator(_bob.Sign("hello"), set)); // 不在集合里
     }
 
-    private sealed record Enrolled(OperatorSet Set, byte[] Seed, MemberProof Proof, byte[] NodeKey, byte[] PeerKey, string Auth);
-
-    private Enrolled Enroll(string role = "probe", long now = 1_000_000, long notBefore = 0, long notAfter = 2_000_000, TestAuthenticator? signer = null)
-    {
-        OperatorSet set = Genesis(_alice);
-        using ECDsa code = ECDsa.Create(ECCurve.NamedCurves.nistP256);
-        byte[] seed = code.ExportParameters(true).D!;
-        string auth = OperatorTrust.AuthToken(seed);
-        var grant = new Grant(role, OperatorTrust.AuthHash(auth), code.ExportSubjectPublicKeyInfo(), notBefore, notAfter, 1);
-        SignedStatement signedGrant = (signer ?? _alice).Sign(OperatorTrust.Encode(grant));
-
-        byte[] nodeKey = RandomNumberGenerator.GetBytes(91);
-        byte[] peerKey = RandomNumberGenerator.GetBytes(91);
-        using ECDsa? signing = OperatorTrust.CodeSigningKey(seed, grant.CodeKey);
-        Assert.NotNull(signing);
-        string signature = OperatorTrust.SignBinding(signing, new Binding("tokyo", role, nodeKey, peerKey, grant.AuthHash, now), out string statement);
-        return new Enrolled(set, seed, new MemberProof(signedGrant, statement, signature), nodeKey, peerKey, auth);
-    }
-
-    [Fact]
-    public void AMember_VerifiesThroughTheWholeChain()
-    {
-        Enrolled e = Enroll();
-        Assert.Equal(TrustFailure.None, OperatorTrust.VerifyMember(e.Set, e.Proof, e.NodeKey, e.PeerKey, "probe"));
-    }
-
-    [Fact]
-    public void TheSeed_IsNotRecoverableFromWhatTheBackendSees()
-    {
-        Enrolled e = Enroll();
-        Assert.StartsWith("ja_", e.Auth, StringComparison.Ordinal);
-        Assert.DoesNotContain(Base64Url.EncodeToString(e.Seed), e.Auth, StringComparison.Ordinal);
-        Assert.DoesNotContain(Base64Url.EncodeToString(e.Seed), e.Proof.Grant.Statement + e.Proof.BindingStatement, StringComparison.Ordinal);
-        Assert.Equal(e.Auth, OperatorTrust.AuthToken(e.Seed)); // 节点自己能算出同一个
-    }
-
-    [Fact]
-    public void ABindingForOtherKeys_AnotherRole_OrAnExpiredGrant_IsRefused()
-    {
-        Enrolled e = Enroll();
-        Assert.Equal(TrustFailure.KeyMismatch, OperatorTrust.VerifyMember(e.Set, e.Proof, RandomNumberGenerator.GetBytes(91), e.PeerKey, "probe")); // Backend 想把别的节点密钥挂在这个绑定上
-        Assert.Equal(TrustFailure.KeyMismatch, OperatorTrust.VerifyMember(e.Set, e.Proof, e.NodeKey, RandomNumberGenerator.GetBytes(91), "probe"));
-        Assert.Equal(TrustFailure.RoleMismatch, OperatorTrust.VerifyMember(e.Set, e.Proof, e.NodeKey, e.PeerKey, "agent")); // 一个 Probe 的绑定不能冒充 Agent
-
-        Enrolled late = Enroll(now: 3_000_000, notAfter: 2_000_000); // 有效期之后才签的绑定
-        Assert.Equal(TrustFailure.GrantExpired, OperatorTrust.VerifyMember(late.Set, late.Proof, late.NodeKey, late.PeerKey, "probe"));
-    }
-
-    [Fact]
-    public void AGrantNotSignedByTheOperator_OrABindingNotSignedByTheCodeKey_IsRefused()
-    {
-        using var stranger = new TestAuthenticator();
-        Enrolled forged = Enroll(signer: stranger);
-        Assert.Equal(TrustFailure.GrantNotSigned, OperatorTrust.VerifyMember(forged.Set, forged.Proof, forged.NodeKey, forged.PeerKey, "probe"));
-
-        // Backend 拿到了委托但没有种子：用自己的密钥签绑定
-        Enrolled e = Enroll();
-        using ECDsa backend = ECDsa.Create(ECCurve.NamedCurves.nistP256);
-        Binding stolen = OperatorTrust.ParseBinding(e.Proof.BindingStatement)!;
-        string bogus = OperatorTrust.SignBinding(backend, stolen, out string statement);
-        Assert.Equal(TrustFailure.BindingInvalid, OperatorTrust.VerifyMember(e.Set, new MemberProof(e.Proof.Grant, statement, bogus), e.NodeKey, e.PeerKey, "probe"));
-    }
-
-    [Fact]
-    public void RemovingAnOperatorKey_InvalidatesTheGrantsItSigned()
-    {
-        Enrolled e = Enroll();
-        OperatorSet withoutAlice = Genesis(_bob) with { Version = 2, Previous = new string('a', 64) };
-        Assert.Equal(TrustFailure.GrantNotSigned, OperatorTrust.VerifyMember(withoutAlice, e.Proof, e.NodeKey, e.PeerKey, "probe"));
-    }
-
     [Fact]
     public void Parsing_IsStrict()
     {
-        Assert.Null(OperatorTrust.ParseGrant("moshiro-grant-v1\nrole=probe"));
-        Assert.Null(OperatorTrust.ParseBinding("moshiro-binding-v1\nname=x"));
         Assert.Null(OperatorTrust.ParseSet("moshiro-opset-v2\nversion=1"));
         OperatorSet set = Genesis(_alice);
         Assert.Equal(set.Keys[0].CredentialId, OperatorTrust.ParseSet(OperatorTrust.Encode(set))!.Keys[0].CredentialId);
         Assert.Null(OperatorTrust.ParseSet(OperatorTrust.Encode(set with { Previous = "abc" }))); // 创世的 prev 必须是 0
+        Assert.Null(OperatorTrust.ParseSet(OperatorTrust.Encode(set) + "\nnot-a-key"));
     }
 }

@@ -9,6 +9,7 @@ import { NodeTag, useNodeInfos } from '@shared/nodes'
 import { IPV6_STATES } from '@shared/ipVersions'
 import { Chip, Confirm, Dialog, Empty, ErrorNotice, Field, Spinner, useAction } from '@shared/ui'
 import { JoinTokenCreated } from './JoinTokenCreated'
+import { OwnerPicker } from './OwnerPicker'
 
 /**
  * 线路：哪个 Probe 连哪个 Agent。自动连接开着时所有 Probe 和 Agent 两两连，关着时只连手动选中的；
@@ -96,6 +97,7 @@ function AddProbeDialog({ onClose, onCreated }: { onClose: () => void; onCreated
   const [note, setNote] = useState('')
   const [hours, setHours] = useState(24)
   const [created, setCreated] = useState<CreatedJoinTokenDto>()
+  const [controllers, setControllers] = useState<string[] | null>(null)
 
   if (created) return <JoinTokenCreated created={created} kind="Probe" onClose={onClose} />
 
@@ -120,6 +122,7 @@ function AddProbeDialog({ onClose, onCreated }: { onClose: () => void; onCreated
                   auto_approve: true,
                   max_uses: 1,
                   expires_in_hours: hours,
+                  controllers: controllers ?? undefined,
                 })
                 setCreated(token)
                 onCreated()
@@ -143,6 +146,11 @@ function AddProbeDialog({ onClose, onCreated }: { onClose: () => void; onCreated
         <Field label="有效期（小时）">
           <input className="input" type="number" min={1} max={720} value={hours} onChange={(e) => setHours(Number(e.target.value))} />
         </Field>
+        <div className="wide">
+          <Field label="属主（passkey）" hint="允许授权这个节点 web ssh 等敏感操作的 Passkey；只是选，不用触碰。装上后固定在节点本地，面板改不了。">
+            <OwnerPicker value={controllers} onChange={setControllers} />
+          </Field>
+        </div>
       </div>
     </Dialog>
   )

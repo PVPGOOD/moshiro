@@ -1,6 +1,5 @@
 using System.Text.Json;
 using Fleet.Core;
-using Fleet.Identity;
 using Fleet.Hosting;
 using MoShiro.Protocol;
 
@@ -67,20 +66,6 @@ public sealed class AgentDirectory
         }
     }
 
-    private static bool TryKey(string text, out byte[] key)
-    {
-        try
-        {
-            key = Convert.FromBase64String(text);
-            return key.Length > 0;
-        }
-        catch (FormatException)
-        {
-            key = [];
-            return false;
-        }
-    }
-
     /// <summary>应用面板下发的列表。版本不比当前新的忽略（乱序到达的旧推送）。</summary>
     public void Apply(ProbeAgentList result)
     {
@@ -88,13 +73,6 @@ public sealed class AgentDirectory
         _trust.Update(result.TrustChain);
         foreach (AgentEndpoint agent in result.Agents)
         {
-            // 固定了操作员创世的 Probe 只连操作员批准过的 Agent（证明验不过的，面板塞进来的也不连）
-            if (!TryKey(agent.PublicKey, out byte[] key) || _trust.VerifyPeer(agent.Proof, key, "agent") != TrustFailure.None)
-            {
-                _log.Warn("an agent from the panel carries no valid operator proof; not connecting", ("agent", agent.AgentId.Value));
-                continue;
-            }
-
             if (!string.IsNullOrWhiteSpace(agent.Host))
             {
                 next.Add(new KnownAgent { AgentId = agent.AgentId.Value, Host = agent.Host, TcpPort = agent.TcpPort, PublicKey = agent.PublicKey });

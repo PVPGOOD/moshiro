@@ -478,6 +478,67 @@ textarea {
   margin-bottom: 16px;
 }
 
+/* 宽对话框：标题和按钮固定，中间滚动（内容很长的表单，比如选能力） */
+.dialog.wide {
+  width: min(980px, 100%);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.dialog.wide .dialog-body {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  margin: 0 -8px;
+  padding: 0 8px;
+}
+
+.dialog.wide .actions {
+  margin-top: 16px;
+}
+
+/* 能力选择器：工具栏吸顶，分组排成多列，每项两行（名称，代码和说明） */
+.cap-toolbar {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  background: var(--app-card);
+  padding-bottom: 10px;
+}
+
+.cap-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+  gap: 12px;
+  align-items: start;
+}
+
+.cap-group {
+  border: 1px solid var(--app-outline-soft);
+  border-radius: 16px;
+  padding: 12px 14px;
+}
+
+.cap-row {
+  padding: 5px 0 5px 22px;
+  border-top: 1px solid var(--app-outline-soft);
+}
+
+.cap-row:first-of-type {
+  border-top: 0;
+}
+
+.cap-meta {
+  margin: 1px 0 0 26px;
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.cap-meta .mono {
+  margin-right: 6px;
+}
+
 .dialog .actions {
   display: flex;
   justify-content: flex-end;
