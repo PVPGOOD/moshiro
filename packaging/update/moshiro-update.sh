@@ -88,8 +88,49 @@ trap 'rm -rf "$WORK"' EXIT
 OFFER_MANIFEST="$WORK/offer.manifest"
 OFFER_SIG="$WORK/offer.sig"
 
-# 把业务进程放的清单和签名复制到临时目录；不是普通文件（缺失、符号链接）就当作没有
+# 直接从镜像仓库取清单（不依赖面板，也不依赖 Release）：CI 把签名清单放在 <IMAGE_REPO>-manifest:<通道> 这个没有文件层的小镜像的标签里。
+# 通道取配置里的 CHANNEL；没有的话按仓库路径推断（moshiro-dev → dev，moshiro → release）。MANIFEST_REF 可以直接指定；FEED=off 关掉。
+# 取到的只是「候选」：之后照常用本机公钥验签，仓库被改了也只会验签失败。
+feed_ref() {
+  if [ -n "${MANIFEST_REF:-}" ]; then printf '%s' "$MANIFEST_REF"; return 0; fi
+  channel="$CHANNEL"
+  if [ -z "$channel" ]; then
+    case "$IMAGE_REPO" in */moshiro-dev/*) channel=dev ;; */moshiro/*) channel=release ;; esac
+  fi
+  [ -n "$channel" ] || return 1
+  printf '%s-manifest:%s' "$IMAGE_REPO" "$channel"
+}
+
+fetch_feed() {
+  [ "${FEED:-auto}" != off ] || return 1
+  ref="$(feed_ref)" || return 1
+  pull_image "$ref" >/dev/null 2>&1 || return 1
+  labels="$("$ENGINE" image inspect --format '{{index .Config.Labels "org.moshiro.manifest"}}|{{index .Config.Labels "org.moshiro.signature"}}' "$ref" 2>/dev/null)" || return 1
+  manifest_b64="${labels%%|*}"; signature="${labels#*|}"
+  [ -n "$manifest_b64" ] && [ -n "$signature" ] || return 1
+  printf '%s' "$manifest_b64" | base64 -d > "$OFFER_MANIFEST" 2>/dev/null || return 1
+  printf '%s' "$signature" > "$OFFER_SIG"
+}
+
+# 仓库里的清单优先（验签通过才用）；取不到或验不过就用面板放进信箱的那份
 fetch_offer() {
+  rm -f "$OFFER_MANIFEST" "$OFFER_SIG"
+  feed_error=""
+  if fetch_feed; then
+    if verify_offer; then return 0; fi
+    feed_error="$ERR"
+    cp "$OFFER_MANIFEST" "$WORK/feed.manifest"; cp "$OFFER_SIG" "$WORK/feed.sig"
+  fi
+  fetch_mailbox
+  # 信箱里没有东西，而仓库里的清单有问题（不是「已经装过」）：留下仓库的那份，让后面照常报出验证失败的原因，而不是悄悄当作没有更新
+  case "$feed_error" in
+    ""|"stale manifest"*) ;;
+    *) if [ ! -s "$OFFER_MANIFEST" ]; then cp "$WORK/feed.manifest" "$OFFER_MANIFEST"; cp "$WORK/feed.sig" "$OFFER_SIG"; fi ;;
+  esac
+}
+
+# 把业务进程放的清单和签名复制到临时目录；不是普通文件（缺失、符号链接）就当作没有
+fetch_mailbox() {
   rm -f "$OFFER_MANIFEST" "$OFFER_SIG"
   for name in offer.manifest offer.sig; do
     if [ -n "$DATA_VOLUME" ]; then
