@@ -119,6 +119,7 @@ public static class ApiModule
 
         OpsEndpoints.Map(app);
         app.MapOpenApi("/openapi/v1.json");
+        app.MapStaticSite();
         return app;
     }
 
