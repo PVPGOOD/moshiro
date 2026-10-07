@@ -264,6 +264,12 @@ export function AgentDetail() {
                 <dd>{a.public_visible ? '是' : '否'}</dd>
                 <dt>注册时间</dt>
                 <dd>{fmtTime(a.created_at)}</dd>
+                {a.added_by ? (
+                  <>
+                    <dt>添加者</dt>
+                    <dd>{a.added_by}</dd>
+                  </>
+                ) : null}
                 <dt>最后在线</dt>
                 <dd>{fmtTime(a.last_seen_at)}</dd>
                 <dt>标签</dt>

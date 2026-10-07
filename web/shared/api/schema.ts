@@ -1153,6 +1153,7 @@ export interface components {
             public_host_auto: boolean;
             /** @default true */
             ipv6_host_auto: boolean;
+            added_by?: null | string;
         };
         AgentIpv6Dto: {
             agent_id: string;
@@ -1466,6 +1467,7 @@ export interface components {
             created_at: unknown;
             /** @default agent */
             role: string;
+            created_by?: null | string;
         };
         JsonElement: unknown;
         KindDto: {
@@ -1792,6 +1794,7 @@ export interface components {
             online: boolean;
             connections: components["schemas"]["ProbeConnectionDto"][];
             ipv6?: null | components["schemas"]["Ipv6DiagnosticDto"];
+            added_by?: null | string;
         };
         ProblemDto: {
             type: string;

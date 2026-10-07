@@ -57,6 +57,13 @@ public sealed class InstallTests
     }
 
     [Fact]
+    public async Task Codes_RecordWhoCreatedThem()
+    {
+        JsonNode created = await CreateAsync("agent");
+        Assert.StartsWith("key:", created["token"]!["created_by"]!.GetValue<string>(), StringComparison.Ordinal); // Admin 客户端是 API key
+    }
+
+    [Fact]
     public async Task Script_IsNotServedForUnknownRevokedOrUsedUpCodes()
     {
         foreach (string path in new[] { "/install", "/install?code=", "/install?code=jt_nope", "/install.ps1?code=jt_nope", "/install.sh?code=jt_nope" })

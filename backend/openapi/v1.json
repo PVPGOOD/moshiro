@@ -4812,6 +4812,12 @@
           "ipv6_host_auto": {
             "type": "boolean",
             "default": true
+          },
+          "added_by": {
+            "type": [
+              "null",
+              "string"
+            ]
           }
         }
       },
@@ -6204,6 +6210,12 @@
           "role": {
             "type": "string",
             "default": "agent"
+          },
+          "created_by": {
+            "type": [
+              "null",
+              "string"
+            ]
           }
         }
       },
@@ -7720,6 +7732,12 @@
               {
                 "$ref": "#/components/schemas/Ipv6DiagnosticDto"
               }
+            ]
+          },
+          "added_by": {
+            "type": [
+              "null",
+              "string"
             ]
           }
         }

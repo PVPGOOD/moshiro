@@ -256,6 +256,7 @@ export function Probes() {
             </div>
             <p className="faint" style={{ marginTop: 4 }}>
               创建于 {fmtTime(p.created_at)}
+              {p.added_by ? `，由 ${p.added_by} 添加` : ''}
               {p.revoked_at ? `，吊销于 ${fmtTime(p.revoked_at)}` : ''}
             </p>
             {p.connections.length > 0 ? (
