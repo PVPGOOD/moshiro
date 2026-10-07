@@ -5,6 +5,7 @@ Wants=network-online.target
 
 [Service]
 EnvironmentFile=/etc/moshiro-update/backend.image
+Environment=ASPNETCORE_URLS=http://0.0.0.0:29181
 Restart=always
 RestartSec=5
 TimeoutStopSec=30
