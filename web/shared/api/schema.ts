@@ -814,6 +814,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/audit": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Audit log of admin actions, newest first */
+        get: operations["audit_list"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/api-tokens": {
         parameters: {
             query?: never;
@@ -1182,6 +1199,19 @@ export interface components {
             expires_at: unknown;
             /** Format: date-time */
             revoked_at: unknown;
+        };
+        AuditDto: {
+            /** Format: int64 */
+            id: number | string;
+            /** Format: date-time */
+            at: unknown;
+            actor: string;
+            method: string;
+            action: string;
+            target: null | string;
+            detail: null | string;
+            remote: null | string;
+            success: boolean;
         };
         BackendUpdateDto: {
             channel: string;
@@ -1632,6 +1662,10 @@ export interface components {
         };
         PageDtoOfApiTokenDto: {
             items: components["schemas"]["ApiTokenDto"][];
+            next_cursor: null | string;
+        };
+        PageDtoOfAuditDto: {
+            items: components["schemas"]["AuditDto"][];
             next_cursor: null | string;
         };
         PageDtoOfEventDto: {
@@ -4761,6 +4795,58 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["RecomputeDto"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDto"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDto"];
+                };
+            };
+        };
+    };
+    audit_list: {
+        parameters: {
+            query?: {
+                actor?: string;
+                action?: string;
+                limit?: number | string;
+                cursor?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PageDtoOfAuditDto"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDto"];
                 };
             };
             /** @description Unauthorized */
