@@ -1,4 +1,7 @@
 using System.Net;
+using Microsoft.Extensions.DependencyInjection;
+using MoShiro.Backend.Application;
+using MoShiro.Protocol;
 using System.Text.Json.Nodes;
 using MoShiro.TestSupport;
 
@@ -86,5 +89,15 @@ public sealed class AddressTests
         agent.Addresses = ["1.0.0.1"];
         await agent.HelloAsync();
         await BackendFixture.EventuallyAsync(async () => (await AgentAsync(id))["public_host"]!.GetValue<string>() == "1.0.0.1");
+    }
+
+    [Fact]
+    public async Task ProbeAgentList_CarriesTheCertificatePublicKeyTheAgentReported_ForPinningAndKnocking()
+    {
+        await using AgentSimulator agent = await _backend.ConnectAgentAsync();
+        AgentService service = _backend.Services.GetRequiredService<AgentService>();
+        ProbeAgentList list = await service.ProbeAgentsAsync(_backend.DefaultProbeId, default);
+        AgentEndpoint endpoint = Assert.Single(list.Agents, a => a.AgentId == agent.NodeId);
+        Assert.Equal(Convert.ToBase64String(agent.TlsPublicKey), endpoint.PublicKey);
     }
 }
