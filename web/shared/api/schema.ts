@@ -1720,6 +1720,7 @@ export interface components {
             built_at: null | string;
             update?: null | components["schemas"]["NodeUpdateDto"];
             binary?: null | components["schemas"]["NodeBinaryDto"];
+            owners?: null | components["schemas"]["NodeOwnerDto"][];
         };
         NodeInfoDto: {
             id: string;
@@ -1732,6 +1733,11 @@ export interface components {
             isp_name: null | string;
             version?: null | string;
             tag?: null | string;
+        };
+        NodeOwnerDto: {
+            credential_id: string;
+            passkey: null | string;
+            account: null | string;
         };
         NodeUpdateDto: {
             state: string;

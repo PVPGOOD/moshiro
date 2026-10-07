@@ -30,10 +30,12 @@ public sealed partial class ProbeService
     private readonly LinkService _links;
 
     private readonly BinaryBindingService _bindings;
+    private readonly NodeOwnerService _owners;
 
-    public ProbeService(BinaryBindingService bindings, IProbeStore probes, IAgentStore agents, AgentRuntime runtime, IAgentGateway gateway, TimeProvider time, NodeInfoService nodes, LinkService links)
+    public ProbeService(BinaryBindingService bindings, NodeOwnerService owners, IProbeStore probes, IAgentStore agents, AgentRuntime runtime, IAgentGateway gateway, TimeProvider time, NodeInfoService nodes, LinkService links)
     {
         _bindings = bindings;
+        _owners = owners;
         _links = links;
         _nodes = nodes;
         _probes = probes;
@@ -98,6 +100,7 @@ public sealed partial class ProbeService
         {
             await _nodes.ForgetAsync(id, ct);
             await _bindings.ForgetAsync(id, ct);
+            _owners.Forget(id);
             await _links.ForgetNodeAsync(id, ct);
             _gateway.NotifyAllTaskSetsChanged();
         }

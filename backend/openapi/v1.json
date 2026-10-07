@@ -7169,6 +7169,15 @@
                 "$ref": "#/components/schemas/NodeBinaryDto"
               }
             ]
+          },
+          "owners": {
+            "type": [
+              "null",
+              "array"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/NodeOwnerDto"
+            }
           }
         }
       },
@@ -7234,6 +7243,31 @@
             ]
           },
           "tag": {
+            "type": [
+              "null",
+              "string"
+            ]
+          }
+        }
+      },
+      "NodeOwnerDto": {
+        "required": [
+          "credential_id",
+          "passkey",
+          "account"
+        ],
+        "type": "object",
+        "properties": {
+          "credential_id": {
+            "type": "string"
+          },
+          "passkey": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "account": {
             "type": [
               "null",
               "string"
