@@ -1,5 +1,5 @@
 import { Download, KeyRound, Plus, Trash2 } from 'lucide-react'
-import { useEffect, useState } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import { api } from '@shared/api/client'
 import type { AgentDto, ApiTokenDto, BuildInfoDto, NodeUpdateDto, ReleaseDto, CreatedApiTokenDto, EventDto, Page, ProbeDto, RawChunkMetaDto, RecomputeDto, SettingDto, UserDto } from '@shared/api/types'
 import { fmtBuiltAt, frontendBuild } from '@shared/buildInfo'
@@ -78,7 +78,7 @@ function Settings() {
 }
 
 /** 一行：名字、类型、版本、tag、提交、构建时间、系统。没有的写「—」。 */
-function BuildRow({ name, kind, version, tag, commit, builtAt, platform }: { name: string; kind: string; version?: string | null; tag?: string | null; commit?: string | null; builtAt?: string | null; platform?: string }) {
+function BuildRow({ name, kind, version, tag, commit, builtAt, platform, update }: { name: string; kind: string; version?: string | null; tag?: string | null; commit?: string | null; builtAt?: string | null; platform?: string; update?: ReactNode }) {
   const dash = <span className="faint">—</span>
   return (
     <tr>
@@ -91,6 +91,7 @@ function BuildRow({ name, kind, version, tag, commit, builtAt, platform }: { nam
       <td className="mono">{commit || dash}</td>
       <td className="muted">{fmtBuiltAt(builtAt) || dash}</td>
       <td className="muted">{platform || dash}</td>
+      <td>{update ?? dash}</td>
     </tr>
   )
 }
@@ -149,8 +150,8 @@ function Versions() {
           {(releases.data?.items ?? []).length === 0
             ? '还没有（CI 构建后会自动登记）'
             : (releases.data?.items ?? []).map((r) => (
-                <span key={r.component} style={{ marginRight: 12 }}>
-                  {r.component} <span className="mono">{r.tag}</span>
+                <span key={`${r.component}:${r.channel}`} style={{ marginRight: 12 }}>
+                  {r.component} <span className="mono">{r.tag}</span> <span className="faint">({r.channel})</span>
                 </span>
               ))}
         </span>
@@ -174,7 +175,7 @@ function Versions() {
           </tr>
         </thead>
         <tbody>
-          {back ? <BuildRow name="后端" kind="backend" version={back.version} tag={back.tag} commit={back.commit} builtAt={back.built_at} /> : null}
+          {back ? <BuildRow name="后端" kind="backend" version={back.version} tag={back.tag} commit={back.commit} builtAt={back.built_at} update={info.data?.backend_update ? <Chip tone={info.data.backend_update.state === 'available' ? 'warn' : ''}>{info.data.backend_update.channel} · {info.data.backend_update.state === 'unavailable' ? '未安装更新器' : UPDATE_STATE[info.data.backend_update.state]?.text ?? info.data.backend_update.state}</Chip> : undefined} /> : null}
           <BuildRow name="前端" kind="web" version={frontendBuild.version} tag={frontendBuild.tag} commit={frontendBuild.commit} builtAt={frontendBuild.builtAt} />
           {nodes.map((n) => (
             <tr key={n.id}>

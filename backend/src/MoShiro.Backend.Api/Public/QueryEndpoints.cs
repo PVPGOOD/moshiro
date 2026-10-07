@@ -21,6 +21,9 @@ public static class QueryEndpoints
         group.MapGet("/overview", OverviewAsync)
             .Api("overview_get", "Ranking of all lines over a time range", Tag)
             .Returns<OverviewDto>().ProducesProblems(403, 422, 429, 503);
+        group.MapGet("/ipv6", Ipv6Async)
+            .Api("ipv6_get", "IPv6 configuration and collector diagnostics without addresses", Tag)
+            .Returns<PageDto<AgentIpv6Dto>>().ProducesProblems(403);
         group.MapGet("/lines/{line_id}", LineAsync)
             .Api("lines_get", "One line", Tag)
             .Returns<LineDto>().ProducesProblems(403, 404);
@@ -39,6 +42,13 @@ public static class QueryEndpoints
         group.MapGet("/tests/{test_id}", TestAsync)
             .Api("tests_get", "A test with its result", Tag)
             .Returns<TestDto>().ProducesProblems(403, 404);
+    }
+
+    private static async Task<IResult> Ipv6Async(HttpContext http, AgentService agents, CancellationToken ct)
+    {
+        IReadOnlyList<AgentView> views = await agents.ListAsync(ct);
+        return TypedResults.Json(new PageDto<AgentIpv6Dto>([.. views.Where(v => v.Agent.Status == Fleet.Server.NodeStatus.Active && (v.Agent.PublicVisible || PublicGuard.CanSeeHidden(http)))
+            .Select(v => new AgentIpv6Dto(v.Agent.Id.Value, v.Agent.Name, v.Online, Mappers.Ipv6Of(v)))], null), ApiJsonContext.Default.PageDtoAgentIpv6Dto);
     }
 
     private static Task<IResult> OverviewAsync(
