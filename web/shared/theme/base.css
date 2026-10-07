@@ -504,6 +504,15 @@ textarea {
   box-shadow: 0 4px 16px color-mix(in srgb, var(--app-shadow), transparent 75%);
 }
 
+.toast-title {
+  font-weight: 700;
+  margin-bottom: 2px;
+}
+
+.toast {
+  cursor: pointer;
+}
+
 .toast.bad {
   background: var(--app-bad);
   color: var(--app-card);
