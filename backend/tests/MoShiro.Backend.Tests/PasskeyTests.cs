@@ -110,6 +110,27 @@ public sealed class PasskeyTests
         return client;
     }
 
+    private string _user = "";
+
+    /// <summary>每个测试用自己新建的用户：管理员已经有 fixture 的 passkey，再加就要提权，而这里测的是第一个 passkey 的流程。</summary>
+    private async Task<HttpClient> FreshSessionAsync()
+    {
+        _user = _backend.UniqueName("pk");
+        using HttpResponseMessage created = await _backend.Admin.PostAsync("/api/admin/users", BackendFixture.Json(new JsonObject { ["username"] = _user, ["password"] = "correct horse battery" }));
+        Assert.Equal(HttpStatusCode.Created, created.StatusCode);
+        return await PasswordSessionAsync(_user, "correct horse battery");
+    }
+
+    /// <summary>用已有的 passkey 触碰一次，开凭证窗口（删除 passkey 需要）。</summary>
+    private static async Task ElevateAsync(HttpClient session, SoftwarePasskey passkey)
+    {
+        using HttpResponseMessage options = await session.PostAsync("/api/admin/auth/elevation/options", BackendFixture.Json(new JsonObject { ["class"] = "credential" }));
+        JsonObject assertion = passkey.Assert((await JsonOf(options))["challenge"]!.GetValue<string>());
+        assertion["class"] = "credential";
+        using HttpResponseMessage elevated = await session.PostAsync("/api/admin/auth/elevation", BackendFixture.Json(assertion));
+        Assert.Equal(HttpStatusCode.OK, elevated.StatusCode);
+    }
+
     private static async Task<JsonNode> JsonOf(HttpResponseMessage response) => JsonNode.Parse(await response.Content.ReadAsStringAsync())!;
 
     private async Task<string> RegistrationChallengeAsync(HttpClient session)
@@ -145,7 +166,7 @@ public sealed class PasskeyTests
     [Fact]
     public async Task APasskey_CanBeRegistered_ThenSignsInWithoutAUsername_AndTheSessionRemembersHowItWasMade()
     {
-        using HttpClient session = await PasswordSessionAsync(BackendFixture.AdminUser, BackendFixture.AdminPassword);
+        using HttpClient session = await FreshSessionAsync();
         using SoftwarePasskey passkey = await RegisterAsync(session);
 
         JsonNode list = await JsonOf(await session.GetAsync("/api/admin/auth/passkeys"));
@@ -154,7 +175,7 @@ public sealed class PasskeyTests
         using HttpResponseMessage login = await _backend.Anonymous.PostAsync("/api/admin/auth/passkey/login", BackendFixture.Json(passkey.Assert(await LoginChallengeAsync())));
         JsonNode body = await JsonOf(login);
         Assert.Equal(HttpStatusCode.OK, login.StatusCode);
-        Assert.Equal(BackendFixture.AdminUser, body["username"]!.GetValue<string>());
+        Assert.Equal(_user, body["username"]!.GetValue<string>());
         Assert.NotNull(body["session_token"]);
         Assert.Equal("no-store", login.Headers.CacheControl?.ToString());
 
@@ -162,14 +183,14 @@ public sealed class PasskeyTests
         using var signedIn = new HttpClient { BaseAddress = _backend.BaseAddress };
         signedIn.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", body["session_token"]!.GetValue<string>());
         JsonNode me = await JsonOf(await signedIn.GetAsync("/api/admin/auth/me"));
-        Assert.Equal(BackendFixture.AdminUser, me["username"]!.GetValue<string>());
+        Assert.Equal(_user, me["username"]!.GetValue<string>());
         Assert.Contains(me["capabilities"]!.AsArray(), c => c!.GetValue<string>() == "fleet.read");
     }
 
     [Fact]
     public async Task Assertions_AreRejected_WhenTheChallengeOriginRpOrSignatureIsWrong_OrTheChallengeIsReused()
     {
-        using HttpClient session = await PasswordSessionAsync(BackendFixture.AdminUser, BackendFixture.AdminPassword);
+        using HttpClient session = await FreshSessionAsync();
         using SoftwarePasskey passkey = await RegisterAsync(session);
 
         Assert.Equal(HttpStatusCode.Unauthorized, await LoginStatusAsync(passkey.Assert("bm90LWEtY2hhbGxlbmdl"))); // 没发过的挑战
@@ -194,7 +215,7 @@ public sealed class PasskeyTests
     [Fact]
     public async Task TheSignCounter_OnlyMovesForward_WhenTheAuthenticatorUsesOne()
     {
-        using HttpClient session = await PasswordSessionAsync(BackendFixture.AdminUser, BackendFixture.AdminPassword);
+        using HttpClient session = await FreshSessionAsync();
         using SoftwarePasskey passkey = await RegisterAsync(session);
 
         Assert.Equal(HttpStatusCode.OK, await LoginStatusAsync(passkey.Assert(await LoginChallengeAsync(), counter: 5)));
@@ -211,7 +232,7 @@ public sealed class PasskeyTests
         Assert.Equal(HttpStatusCode.Forbidden, asToken.StatusCode);
         Assert.Equal(HttpStatusCode.Unauthorized, (await _backend.Anonymous.PostAsync("/api/admin/auth/passkeys/options", null)).StatusCode);
 
-        using HttpClient session = await PasswordSessionAsync(BackendFixture.AdminUser, BackendFixture.AdminPassword);
+        using HttpClient session = await FreshSessionAsync();
         using var passkey = new SoftwarePasskey(RpId, Origin);
         async Task<HttpStatusCode> TryAsync(JsonObject body)
         {
@@ -230,24 +251,30 @@ public sealed class PasskeyTests
         // 正常注册，同一把凭证不能注册两次，也不能用登录用的挑战注册
         string challenge = await RegistrationChallengeAsync(session);
         Assert.Equal(HttpStatusCode.Created, await TryAsync(passkey.Register("ok", challenge)));
+        // 已经有 passkey 了，再注册要先触碰一次（凭证窗口，用一次就没有）
+        await ElevateAsync(session, passkey);
         Assert.Equal(HttpStatusCode.BadRequest, await TryAsync(passkey.Register("again", challenge))); // 挑战只能用一次
+        await ElevateAsync(session, passkey);
         Assert.Equal(HttpStatusCode.Conflict, await TryAsync(passkey.Register("again", await RegistrationChallengeAsync(session))));
+        await ElevateAsync(session, passkey);
         Assert.Equal(HttpStatusCode.BadRequest, await TryAsync(new SoftwarePasskey(RpId, Origin).Register("x", await LoginChallengeAsync())));
     }
 
     [Fact]
     public async Task APasskey_CanBeDeleted_OnlyByItsOwner_AndThenNoLongerSignsIn()
     {
-        using HttpClient admin = await PasswordSessionAsync(BackendFixture.AdminUser, BackendFixture.AdminPassword);
+        using HttpClient admin = await FreshSessionAsync();
         using SoftwarePasskey passkey = await RegisterAsync(admin, "phone");
 
         string other = _backend.UniqueName("user");
         using HttpResponseMessage created = await _backend.Admin.PostAsync("/api/admin/users", BackendFixture.Json(new JsonObject { ["username"] = other, ["password"] = "correct horse battery" }));
         Assert.Equal(HttpStatusCode.Created, created.StatusCode);
         using HttpClient intruder = await PasswordSessionAsync(other, "correct horse battery");
-        Assert.Equal(HttpStatusCode.NotFound, (await intruder.DeleteAsync("/api/admin/auth/passkeys/" + passkey.Id)).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await intruder.DeleteAsync("/api/admin/auth/passkeys/" + passkey.Id)).StatusCode); // 没有窗口，连试都不行
         Assert.DoesNotContain((await JsonOf(await intruder.GetAsync("/api/admin/auth/passkeys")))["items"]!.AsArray(), p => p!["id"]!.GetValue<string>() == passkey.Id);
 
+        Assert.Equal(HttpStatusCode.Forbidden, (await admin.DeleteAsync("/api/admin/auth/passkeys/" + passkey.Id)).StatusCode); // 删除要先触碰
+        await ElevateAsync(admin, passkey);
         Assert.Equal(HttpStatusCode.NoContent, (await admin.DeleteAsync("/api/admin/auth/passkeys/" + passkey.Id)).StatusCode);
         Assert.Equal(HttpStatusCode.Unauthorized, await LoginStatusAsync(passkey.Assert(await LoginChallengeAsync())));
     }

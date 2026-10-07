@@ -32,6 +32,15 @@ public sealed class BackendOptions
     /// <summary>允许的来源（逗号分隔，如 <c>https://panel.example.com</c>）；缺省是 <see cref="PublicUrl"/> 的来源，没有就取请求自己的来源。</summary>
     public string? WebAuthnOrigins { get; set; }
 
+    /// <summary>提权窗口的长度（passkey 触碰一次之后）：加节点类的分钟数。</summary>
+    public int ElevationEnrollMinutes { get; set; } = 15;
+
+    /// <summary>吊销和删除类的分钟数。</summary>
+    public int ElevationRevokeMinutes { get; set; } = 5;
+
+    /// <summary>改凭证类（用一次就没有）的秒数。</summary>
+    public int ElevationCredentialSeconds { get; set; } = 60;
+
     /// <summary>会话 Cookie 带 Secure 标记（只提供 HTTPS）。本机用 HTTP 调试时才关闭。</summary>
     public bool SecureCookies { get; set; } = true;
 

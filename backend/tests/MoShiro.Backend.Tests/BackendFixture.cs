@@ -242,10 +242,36 @@ public class BackendFixture : IAsyncLifetime
         JsonNode body = JsonNode.Parse(await login.Content.ReadAsStringAsync())!;
         string cookie = login.Headers.GetValues("Set-Cookie").First().Split(';')[0];
 
-        using var request = new HttpRequestMessage(HttpMethod.Post, "/api/admin/api-tokens") { Content = Json(new JsonObject { ["name"] = "tests", ["capabilities"] = AllCapabilities() }) };
-        request.Headers.Add("Cookie", cookie);
-        request.Headers.Add("X-CSRF-Token", body["csrf_token"]!.GetValue<string>());
-        using HttpResponseMessage created = await session.SendAsync(request);
+        // 带信任类能力的 API key 要用 passkey 签一次才能创建（和线上一样）：给管理员注册一个 passkey，触碰一次再创建
+        string csrf = body["csrf_token"]!.GetValue<string>();
+        async Task<HttpResponseMessage> SendAsync(string path, JsonObject? content)
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Post, path) { Content = content is null ? null : Json(content) };
+            request.Headers.Add("Cookie", cookie);
+            request.Headers.Add("X-CSRF-Token", csrf);
+            return await session.SendAsync(request);
+        }
+
+        string origin = BaseAddress.GetLeftPart(UriPartial.Authority);
+        using var passkey = new SoftwarePasskey(BaseAddress.Host, origin);
+        using (HttpResponseMessage options = await SendAsync("/api/admin/auth/passkeys/options", null))
+        {
+            options.EnsureSuccessStatusCode();
+            string challenge = JsonNode.Parse(await options.Content.ReadAsStringAsync())!["challenge"]!.GetValue<string>();
+            using HttpResponseMessage registered = await SendAsync("/api/admin/auth/passkeys", passkey.Register("fixture", challenge));
+            registered.EnsureSuccessStatusCode();
+        }
+
+        using (HttpResponseMessage options = await SendAsync("/api/admin/auth/elevation/options", new JsonObject { ["class"] = "credential" }))
+        {
+            options.EnsureSuccessStatusCode();
+            JsonObject assertion = passkey.Assert(JsonNode.Parse(await options.Content.ReadAsStringAsync())!["challenge"]!.GetValue<string>());
+            assertion["class"] = "credential";
+            using HttpResponseMessage elevated = await SendAsync("/api/admin/auth/elevation", assertion);
+            elevated.EnsureSuccessStatusCode();
+        }
+
+        using HttpResponseMessage created = await SendAsync("/api/admin/api-tokens", new JsonObject { ["name"] = "tests", ["capabilities"] = AllCapabilities() });
         created.EnsureSuccessStatusCode();
         return JsonNode.Parse(await created.Content.ReadAsStringAsync())!["plaintext"]!.GetValue<string>();
     }
