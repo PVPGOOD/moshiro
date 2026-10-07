@@ -61,6 +61,13 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "ip_version",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -706,6 +713,15 @@
         ],
         "summary": "Server-sent events: nodes, overview, series and test topics",
         "operationId": "live_stream",
+        "parameters": [
+          {
+            "name": "ip_version",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "description": "OK"
@@ -4333,6 +4349,14 @@
           },
           "last_seen_at": {
             "format": "date-time"
+          },
+          "ipv6_host": {
+            "type": "string",
+            "default": ""
+          },
+          "ipv6_supported": {
+            "type": "boolean",
+            "default": false
           }
         }
       },
@@ -4370,6 +4394,12 @@
             "type": [
               "null",
               "boolean"
+            ]
+          },
+          "ipv6_host": {
+            "type": [
+              "null",
+              "string"
             ]
           }
         }
@@ -4624,6 +4654,10 @@
           },
           "connected_since": {
             "format": "date-time"
+          },
+          "ip_version": {
+            "type": "string",
+            "default": "ipv4"
           }
         }
       },
@@ -5555,6 +5589,14 @@
                 "$ref": "#/components/schemas/TestSummaryDto"
               }
             ]
+          },
+          "ip_version": {
+            "type": "string",
+            "default": "ipv4"
+          },
+          "ipv6_available": {
+            "type": "boolean",
+            "default": false
           }
         }
       },
@@ -6131,6 +6173,10 @@
                 "$ref": "#/components/schemas/TestSummaryDto"
               }
             ]
+          },
+          "ip_version": {
+            "type": "string",
+            "default": "ipv4"
           }
         }
       },
@@ -6727,6 +6773,10 @@
           },
           "connected_since": {
             "format": "date-time"
+          },
+          "ip_version": {
+            "type": "string",
+            "default": "ipv4"
           }
         }
       },
@@ -7206,6 +7256,10 @@
             "additionalProperties": {
               "type": "string"
             }
+          },
+          "ip_version": {
+            "type": "string",
+            "default": "ipv4"
           }
         }
       },
@@ -7458,6 +7512,10 @@
                 "$ref": "#/components/schemas/TestResultDto"
               }
             ]
+          },
+          "ip_version": {
+            "type": "string",
+            "default": "ipv4"
           }
         }
       },

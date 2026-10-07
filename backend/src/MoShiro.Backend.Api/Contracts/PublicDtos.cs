@@ -22,7 +22,8 @@ public sealed record OverviewLineDto(
     bool ProbeConnected,
     int EndpointChanges,
     SummaryDto Summary,
-    TestSummaryDto? LastTest);
+    TestSummaryDto? LastTest,
+    string IpVersion = "ipv4");
 
 public sealed record OverviewDto(string Range, DateTimeOffset From, DateTimeOffset To, string Step, string Source, bool Degraded, IReadOnlyList<OverviewLineDto> Lines);
 
@@ -43,7 +44,8 @@ public sealed record SeriesDto(
     EdgePartialDto EdgePartial,
     IReadOnlyList<GapDto> Gaps,
     IReadOnlyList<EventDto> Events,
-    IReadOnlyDictionary<string, string> Versions);
+    IReadOnlyDictionary<string, string> Versions,
+    string IpVersion = "ipv4");
 
 public sealed record CompareDto(
     string Metric,
@@ -81,7 +83,9 @@ public sealed record LineDto(
     bool ProbeConnected,
     DateTimeOffset? DataSince,
     IReadOnlyList<string> Kinds,
-    TestSummaryDto? LastTest);
+    TestSummaryDto? LastTest,
+    string IpVersion = "ipv4",
+    bool Ipv6Available = false);
 
 public sealed record DimensionDto(string Id, string Label, double Weight, double? Value, double? Score);
 
@@ -109,7 +113,8 @@ public sealed record TestDto(
     DateTimeOffset RequestedAt,
     DateTimeOffset? StartedAt,
     DateTimeOffset? FinishedAt,
-    TestResultDto? Result);
+    TestResultDto? Result,
+    string IpVersion = "ipv4");
 
 // ── 目录（由代码注册表生成） ──────────────────────────────────────────
 

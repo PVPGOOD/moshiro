@@ -209,7 +209,7 @@ export function Probes() {
               ) : (
                 <>
                   <Chip tone={p.online ? 'ok' : ''}>{p.online ? '已连面板' : '未连面板'}</Chip>
-                  <Chip tone={p.connections.length > 0 ? 'ok' : ''}>{p.connections.length > 0 ? `连着 ${p.connections.length} 个 Agent` : '没有连接'}</Chip>
+                  <Chip tone={p.connections.length > 0 ? 'ok' : ''}>{p.connections.length > 0 ? `连着 ${new Set(p.connections.map((c) => c.agent_id)).size} 个 Agent` : '没有连接'}</Chip>
                 </>
               )}
               <span className="mono faint">{p.id}</span>
@@ -252,10 +252,11 @@ export function Probes() {
                 </thead>
                 <tbody>
                   {p.connections.map((c) => (
-                    <tr key={c.agent_id}>
+                    <tr key={`${c.agent_id}~${c.ip_version}`}>
                       <td>
                         <Link to={`/agents/${c.agent_id}`} style={{ fontWeight: 600 }}>
                           {c.agent_name}
+                          <Chip>{c.ip_version === 'ipv6' ? 'IPv6' : 'IPv4'}</Chip>
                         </Link>
                       </td>
                       <td>{c.version ?? '—'}</td>
