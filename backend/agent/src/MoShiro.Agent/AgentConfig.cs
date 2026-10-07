@@ -22,6 +22,10 @@ public sealed class AgentConfig
 
     [JsonPropertyName("reporting")]
     public ReportingSection Reporting { get; set; } = new();
+
+    /// <summary>每天定时重启一次，例如 <c>04:00+08:00</c>（不写偏移按 UTC）；不写就不重启。环境变量 <c>MOSHIRO_RESTART_AT</c> 优先。</summary>
+    [JsonPropertyName("restart_at")]
+    public string? RestartAt { get; set; }
 }
 
 public sealed class ReportingSection

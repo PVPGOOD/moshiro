@@ -20,6 +20,10 @@ public sealed class ProbeFile
     [JsonPropertyName("server")]
     public string Server { get; set; } = "";
 
+    /// <summary>每天定时重启一次，例如 <c>04:00+08:00</c>（不写偏移按 UTC）；不写就不重启。环境变量 <c>MOSHIRO_RESTART_AT</c> 优先；这里是本地配置，从面板重新下载 probe.json 会丢掉它，所以容器里推荐用环境变量。</summary>
+    [JsonPropertyName("restart_at")]
+    public string? RestartAt { get; set; }
+
     [JsonPropertyName("limits")]
     public ProbeLimits Limits { get; set; } = new();
 }

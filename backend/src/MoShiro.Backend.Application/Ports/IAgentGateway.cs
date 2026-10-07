@@ -33,6 +33,9 @@ public interface IAgentGateway
     /// <summary>把发布清单和签名原样交给节点（通知，不等回复）。</summary>
     ValueTask NotifyUpdateOfferAsync(NodeId node, string manifest, string signature, CancellationToken ct);
 
+    /// <summary>把定时重启设置交给节点（通知，不等回复）；<paramref name="restartAt"/> 为空表示关闭。</summary>
+    ValueTask NotifyScheduleAsync(NodeId node, string? restartAt, CancellationToken ct);
+
     /// <summary>请求节点更新到它手里的清单。节点不在线返回 false。</summary>
     ValueTask<bool> NotifyUpdateApplyAsync(NodeId node, CancellationToken ct);
 }

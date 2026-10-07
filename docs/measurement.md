@@ -81,7 +81,7 @@ public static readonly KindSpec TcpEcho = new(
 | `hold` | tls + hold | 每 30 s 一次心跳 | reality |
 | `icmp_echo` | icmp + fixed + fixed + echo | 1 Hz × 64 B | 目标任务 |
 
-默认的线路任务模板：`udp_echo`、`tcp_echo`（持续运行）。其余 Kind 可以按需开启，或者以 Plan 形式运行。
+默认的线路任务模板：`udp_echo`、`tcp_echo`、`connect`（持续运行；`connect` 每分钟 6 次，记录 TCP 建连和 TLS 握手耗时，约 0.4 kbps）。其余 Kind 可以按需开启，或者以 Plan 形式运行。每一批默认任务只种入一次，在设置里用标记记住，所以删掉的默认模板不会被重新建出来；后来新增的默认任务（`connect`）在已有部署升级后会补建一次。
 
 ### 3.4 回显的四个时间戳
 

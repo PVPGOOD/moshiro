@@ -67,6 +67,9 @@ public sealed class FleetGateway : IAgentGateway
     public async ValueTask NotifyUpdateOfferAsync(NodeId node, string manifest, string signature, CancellationToken ct) =>
         await Connections.NotifyAsync(node, MoShiroMethods.UpdateOffer, new UpdateOfferParams { Manifest = manifest, Signature = signature }, MoShiroJsonContext.Default.UpdateOfferParams, ct);
 
+    public async ValueTask NotifyScheduleAsync(NodeId node, string? restartAt, CancellationToken ct) =>
+        await Connections.NotifyAsync(node, MoShiroMethods.Schedule, new ScheduleParams { RestartAt = restartAt }, MoShiroJsonContext.Default.ScheduleParams, ct);
+
     public async ValueTask<bool> NotifyUpdateApplyAsync(NodeId node, CancellationToken ct) =>
         await Connections.NotifyAsync(node, MoShiroMethods.UpdateApply, new UpdateOfferParams(), MoShiroJsonContext.Default.UpdateOfferParams, ct);
 }

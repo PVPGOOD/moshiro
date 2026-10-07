@@ -51,6 +51,9 @@ public sealed class AgentSimulator : IAsyncDisposable
     /// <summary>面板发来的发布清单（<c>moshiro.update.offer</c>）和更新请求（<c>moshiro.update.apply</c>）。</summary>
     public ConcurrentQueue<UpdateOfferParams> UpdateOffers { get; } = new();
 
+    /// <summary>面板下发的定时重启设置（<c>moshiro.schedule</c>），按到达顺序。</summary>
+    public ConcurrentQueue<ScheduleParams> Schedules { get; } = new();
+
     private int _updateApplies;
 
     public int UpdateApplies => Volatile.Read(ref _updateApplies);
@@ -405,6 +408,9 @@ public sealed class AgentSimulator : IAsyncDisposable
                 break;
             case MoShiroMethods.UpdateOffer:
                 UpdateOffers.Enqueue(message.Params!.Value.Deserialize(MoShiroJsonContext.Default.UpdateOfferParams)!);
+                break;
+            case MoShiroMethods.Schedule:
+                Schedules.Enqueue(message.Params!.Value.Deserialize(MoShiroJsonContext.Default.ScheduleParams)!);
                 break;
             case MoShiroMethods.UpdateApply:
                 Interlocked.Increment(ref _updateApplies);

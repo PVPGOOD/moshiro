@@ -57,7 +57,7 @@ public sealed class PersistenceTests : IAsyncLifetime
 
         // 同一个身份可以重新连接，并拿回当前版本的期望状态
         await using AgentSimulator again = await _backend.ReconnectAsync(agent);
-        Assert.NotNull(await again.WaitForTaskSetAsync(s => s.Tasks.Count == 2));
+        Assert.NotNull(await again.WaitForTaskSetAsync(s => s.Tasks.Count == Defaults.TaskCount));
 
         // 已经落盘的块在重启后仍然可以按 ID 下载
         JsonNode chunks = await _backend.GetJsonAsync(admin, $"/api/admin/raw/chunks?agent_id={id}&limit=1");

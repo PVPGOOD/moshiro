@@ -173,7 +173,7 @@ export function usePeriod(lineId: string, ready: boolean, sinceMs: number | null
 /** 这一段的序列；今天的「最近一段」会定时刷新。 */
 export function usePeriodSeries(lineId: string, ready: boolean, period: Period) {
   return useQuery(
-    () => (ready ? api.get<SeriesDto>(`/api/public/lines/${encodeURIComponent(lineId)}/series`, { ...period.query, preset: 'udp,tcp,scores' }) : Promise.resolve(undefined)),
+    () => (ready ? api.get<SeriesDto>(`/api/public/lines/${encodeURIComponent(lineId)}/series`, { ...period.query, preset: 'udp,tcp,connect,scores' }) : Promise.resolve(undefined)),
     [lineId, JSON.stringify(period.query), ready],
     period.isToday ? (period.win === 'day' ? 60_000 : 10_000) : undefined,
   )

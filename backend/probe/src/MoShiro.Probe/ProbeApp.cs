@@ -23,7 +23,7 @@ public sealed class ProbeApp : IDisposable
     private readonly INodeLog _log;
     private readonly FleetLink _link;
 
-    public ProbeApp(ProbeFile file, string configDirectory, TimeProvider time, INodeLog log)
+    public ProbeApp(ProbeFile file, string configDirectory, TimeProvider time, INodeLog log, RestartController? restart = null)
     {
         _log = log;
         var directory = new AgentDirectory(new ConfigStore(configDirectory), configDirectory, log);
@@ -59,6 +59,15 @@ public sealed class ProbeApp : IDisposable
             .OnNotify(MoShiroMethods.UpdateApply, MoShiroJsonContext.Default.UpdateOfferParams, (_, _, _) =>
             {
                 update.RequestApply();
+                return ValueTask.CompletedTask;
+            })
+            .OnNotify(MoShiroMethods.Schedule, MoShiroJsonContext.Default.ScheduleParams, (_, schedule, _) =>
+            {
+                if (restart is not null && !restart.SetRemote(schedule.RestartAt))
+                {
+                    log.Warn("ignoring an invalid restart schedule from the panel");
+                }
+
                 return ValueTask.CompletedTask;
             });
         _link = new FleetLink(options, router, [list], new Outbox(1 << 20), time, log);

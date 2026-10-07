@@ -14,6 +14,10 @@ public sealed class SettingsService
     public const string SitePublic = "site.public";
     public const string SiteShowBuild = "site.show_build";
     public const string AutoLink = "fleet.auto_link";
+    public const string RestartEnabled = "fleet.restart_enabled";
+    public const string RestartHour = "fleet.restart_hour";
+    public const string RestartMinute = "fleet.restart_minute";
+    public const string RestartOffsetMinutes = "fleet.restart_utc_offset_minutes";
     public const string RawDays = "retention.raw_days";
     public const string TestRawDays = "retention.test_raw_days";
     public const string Metric10sHours = "retention.metric_10s_hours";
@@ -44,6 +48,10 @@ public sealed class SettingsService
         new(SitePublic, "bool", "false", 0, 1, "Whether anonymous visitors can read the public API."),
         new(SiteShowBuild, "bool", "false", 0, 1, "Whether the public pages show the versions, tags and build times of the backend, agents and probes."),
         new(AutoLink, "bool", "true", 0, 1, "Whether every probe connects to every agent automatically; when off, only the links chosen by hand are connected."),
+        new(RestartEnabled, "bool", "true", 0, 1, "Whether agents and probes restart themselves once a day (they exit in order and the service manager starts them again); a local restart_at on the node wins."),
+        new(RestartHour, "int", "4", 0, 23, "Hour of the daily restart, in the time zone below."),
+        new(RestartMinute, "int", "30", 0, 59, "Minute of the daily restart."),
+        new(RestartOffsetMinutes, "int", "480", -840, 840, "Time zone of the daily restart as minutes east of UTC (480 = Beijing)."),
         new(RawDays, "int", o.RawRetentionDays.ToString(CultureInfo.InvariantCulture), 1, 365, "Days to keep raw chunks of continuous tasks."),
         new(TestRawDays, "int", o.TestRawRetentionDays.ToString(CultureInfo.InvariantCulture), 1, 365, "Days to keep raw chunks of on-demand tests."),
         new(Metric10sHours, "int", o.Metric10sRetentionHours.ToString(CultureInfo.InvariantCulture), 1, 720, "Hours to keep the 10 s metric layer."),
@@ -120,6 +128,12 @@ public sealed class SettingsService
 
     /// <summary>访客能不能看到版本、tag 和构建时间（站点公开之后的另一道开关，默认关）。</summary>
     public async ValueTask<bool> IsShowBuildAsync(CancellationToken ct) => await _store.GetAsync(SiteShowBuild, ct) == "true";
+
+    public async ValueTask<bool> GetBoolAsync(string key, CancellationToken ct)
+    {
+        SettingSpec spec = Specs.First(s => s.Key == key);
+        return (await _store.GetAsync(key, ct) ?? spec.Default) == "true";
+    }
 
     public async ValueTask<int> GetIntAsync(string key, CancellationToken ct)
     {

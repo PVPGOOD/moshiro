@@ -5,7 +5,7 @@
 ## 测量
 
 - 路由跳数、路径漂移和 trace
-- 握手耗时：TCP 连接耗时，TLS / QUIC 握手耗时（QUIC 目前没有真实握手积木）
+- QUIC 握手耗时：TCP 建连和 TLS 握手已经有了（`connect` 任务）。.NET 的 QUIC 依赖系统里的 msquic 原生库，和节点「只依赖 OpenSSL、NativeAOT 单文件」冲突，要做只能自己写最小的 QUIC Initial 握手探测
 - 网页长截图
 - pcap / eBPF 采集
 
@@ -13,7 +13,6 @@
 
 - 单个 Agent 的任务（目前是线路模板加按 Agent 的覆盖，没有只属于某一个 Agent 的独立任务）
 - 原生 webhook 投递；告警（基于 webhook）
-- Agent 和 Probe 的定时重启（可选，例如早上四点）
 
 ## 部署
 

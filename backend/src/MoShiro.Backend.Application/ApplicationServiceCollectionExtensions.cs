@@ -37,6 +37,7 @@ public static class ApplicationServiceCollectionExtensions
         services.AddSingleton<AuthService>();
         services.AddSingleton<SettingsService>();
         services.AddSingleton<ReleaseService>();
+        services.AddSingleton<ScheduleService>();
         services.AddSingleton<BackendUpdates>();
         services.AddHostedService(p => p.GetRequiredService<BackendUpdates>());
         services.AddSingleton<JoinTokenService>();

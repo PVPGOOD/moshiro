@@ -44,7 +44,7 @@ public sealed class AgentEndToEndTests
     {
         // 默认模板的端口（7443/7444）不在这个 Agent 实际监听的端口里：任务被拒绝，原因是 policy_denied
         await using AgentHarness agent = await AgentHarness.StartAsync(_backend);
-        await BackendFixture.EventuallyAsync(async () => (await AgentViewAsync(agent))["rejected"]!.AsArray().Count == 2);
+        await BackendFixture.EventuallyAsync(async () => (await AgentViewAsync(agent))["rejected"]!.AsArray().Count == Defaults.TaskCount);
         JsonNode rejected = (await AgentViewAsync(agent))["rejected"]!;
         Assert.All(rejected.AsArray(), item => Assert.Equal("policy_denied", item!["reason"]!.GetValue<string>()));
 
