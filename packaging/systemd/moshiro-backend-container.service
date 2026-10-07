@@ -5,12 +5,11 @@ Wants=network-online.target
 
 [Service]
 EnvironmentFile=/etc/moshiro-update/backend.image
-Environment=ASPNETCORE_URLS=http://0.0.0.0:29181
 Restart=always
 RestartSec=5
 TimeoutStopSec=30
 ExecStartPre=-/usr/bin/podman rm -f moshiro-backend
-ExecStart=/usr/bin/podman run --rm --name moshiro-backend --network host --read-only --tmpfs /tmp --security-opt no-new-privileges --cap-drop all --env-file /etc/moshiro/backend.env -v moshiro-backend-data:/data -v moshiro-backend-status:/data/update-status:ro ${IMAGE}
+ExecStart=/usr/bin/podman run --rm --name moshiro-backend --network host -e ASPNETCORE_URLS=http://0.0.0.0:29181 --read-only --tmpfs /tmp --security-opt no-new-privileges --cap-drop all --env-file /etc/moshiro/backend.env -v moshiro-backend-data:/data -v moshiro-backend-status:/data/update-status:ro ${IMAGE}
 ExecStop=/usr/bin/podman stop -t 20 moshiro-backend
 
 [Install]
