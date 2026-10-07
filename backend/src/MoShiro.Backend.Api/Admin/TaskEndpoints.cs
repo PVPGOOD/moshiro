@@ -109,7 +109,7 @@ public static class TaskEndpoints
             return Problems.From(http, lineError);
         }
 
-        Result<TestRecord> result = await tests.StartAsync(line.Key.Agent, line.Key.Probe, new StartTestRequest(request.Plan ?? "", request.Params), "api", ct);
+        Result<TestRecord> result = await tests.StartAsync(line.Key.Agent, line.Key.Probe, new StartTestRequest(request.Plan ?? "", request.Params), "api", line.IpVersion, ct);
         if (!result.TryGet(out TestRecord? test, out FleetError? error))
         {
             return Problems.From(http, error);
@@ -124,10 +124,12 @@ public static class TaskEndpoints
         // 只给 Agent id（并且有多个 Probe）时列出这个 Agent 上所有 Probe 的测试
         NodeId agent;
         ProbeId? probe = null;
+        string? ipVersion = null;
         if (LineKey.TryParse(line_id, out LineKey key))
         {
             agent = key.Agent;
             probe = key.Probe;
+            ipVersion = key.IpVersion;
         }
         else
         {
@@ -135,7 +137,7 @@ public static class TaskEndpoints
         }
 
         return TypedResults.Json(
-            new PageDto<TestDto>([.. (await tests.ListAsync(agent, probe, Math.Clamp(limit ?? 50, 1, 500), ct)).Select(Mappers.ToDto)], null),
+            new PageDto<TestDto>([.. (await tests.ListAsync(agent, probe, Math.Clamp(limit ?? 50, 1, 500), ipVersion, ct)).Select(Mappers.ToDto)], null),
             ApiJsonContext.Default.PageDtoTestDto);
     }
 
