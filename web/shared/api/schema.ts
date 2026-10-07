@@ -953,14 +953,14 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/install.sh": {
+    "/install": {
         parameters: {
             query?: never;
             header?: never;
             path?: never;
             cookie?: never;
         };
-        /** Installer for Linux nodes */
+        /** One-line installer for Linux and macOS nodes (agent or probe, decided by the code) */
         get: operations["install_sh"];
         put?: never;
         post?: never;
@@ -977,7 +977,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Installer for Windows nodes */
+        /** One-line installer for Windows nodes (agent or probe, decided by the code) */
         get: operations["install_ps1"];
         put?: never;
         post?: never;
@@ -5115,15 +5115,24 @@ export interface operations {
     };
     install_sh: {
         parameters: {
-            query?: never;
+            query?: {
+                code?: string;
+            };
             header?: never;
             path?: never;
             cookie?: never;
         };
         requestBody?: never;
         responses: {
-            /** @description Not Implemented */
-            501: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not Found */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -5135,15 +5144,24 @@ export interface operations {
     };
     install_ps1: {
         parameters: {
-            query?: never;
+            query?: {
+                code?: string;
+            };
             header?: never;
             path?: never;
             cookie?: never;
         };
         requestBody?: never;
         responses: {
-            /** @description Not Implemented */
-            501: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not Found */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };

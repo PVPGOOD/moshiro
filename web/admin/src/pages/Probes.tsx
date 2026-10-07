@@ -7,7 +7,8 @@ import { fmtAgo, fmtTime } from '@shared/format'
 import { useQuery } from '@shared/hooks'
 import { NodeTag, useNodeInfos } from '@shared/nodes'
 import { IPV6_STATES } from '@shared/ipVersions'
-import { Chip, CommandTabs, Confirm, CopyButton, Dialog, Empty, ErrorNotice, Field, guessPlatform, Spinner, useAction } from '@shared/ui'
+import { Chip, Confirm, Dialog, Empty, ErrorNotice, Field, Spinner, useAction } from '@shared/ui'
+import { JoinTokenCreated } from './JoinTokenCreated'
 
 /**
  * 线路：哪个 Probe 连哪个 Agent。自动连接开着时所有 Probe 和 Agent 两两连，关着时只连手动选中的；
@@ -96,41 +97,7 @@ function AddProbeDialog({ onClose, onCreated }: { onClose: () => void; onCreated
   const [hours, setHours] = useState(24)
   const [created, setCreated] = useState<CreatedJoinTokenDto>()
 
-  if (created) {
-    return (
-      <Dialog
-        title="加入令牌已创建"
-        onClose={onClose}
-        actions={
-          <button type="button" className="btn primary" onClick={onClose}>
-            完成
-          </button>
-        }
-      >
-        <div className="stack">
-          <div className="notice warn">令牌明文只显示这一次，请现在就复制。</div>
-          <Field label="在家宽机器上运行" hint="把 <node-name> 换成这台 Probe 的名字，例如 home。Probe 会自己生成密钥并注册；Agent 列表和更新都由面板下发。">
-            <CommandTabs
-              storageKey="moshiro.install_tab"
-              initial={guessPlatform()}
-              tabs={[
-                { id: 'linux', label: 'Linux', command: created.install_commands.linux },
-                { id: 'macos', label: 'macOS', command: created.install_commands.macos },
-                { id: 'windows', label: 'Windows', command: created.install_commands.windows },
-              ]}
-            />
-          </Field>
-          <Field label="令牌">
-            <pre className="code">{created.plaintext}</pre>
-            <div>
-              <CopyButton text={created.plaintext} label="复制令牌" />
-            </div>
-          </Field>
-          <p className="muted">一次性令牌，{fmtTime(created.token.expires_at)} 过期。</p>
-        </div>
-      </Dialog>
-    )
-  }
+  if (created) return <JoinTokenCreated created={created} kind="Probe" onClose={onClose} />
 
   return (
     <Dialog

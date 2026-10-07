@@ -12,6 +12,9 @@ public sealed class BackendOptions
     /// <summary>容器使用的 OCI repository namespace；Compose 默认 moshiro，开发镜像使用 moshiro-dev。</summary>
     public string ImageNamespace { get; set; } = "";
 
+    /// <summary>节点镜像所在的仓库地址（管理端「添加 Agent / Probe」生成的容器命令用它拼镜像名）。</summary>
+    public string NodeImageRegistry { get; set; } = "registry.oeo.one";
+
     /// <summary>容器内更新请求目录；留空使用数据目录下的 update/。</summary>
     public string? BackendUpdateDirectory { get; set; }
 

@@ -17,7 +17,7 @@
                   public_visible = false 的 Agent 对匿名访客隐藏
 /api/admin/*      管理。需要 Cookie 会话（含 CSRF 校验）或 admin 作用域的 API 令牌（`POST /api/admin/releases` 也接受只能登记发布清单的 release 令牌）
 /api/agent/v1/*   节点专用：注册（使用加入令牌）和 RPC（使用签名认证）
-/healthz  /metrics  /openapi/v1.json  /install.sh  /install.ps1
+/healthz  /metrics  /openapi/v1.json  /install  /install.ps1
 ```
 
 资源总览：
@@ -170,7 +170,7 @@
 | `GET /healthz` | 无 | SQLite 与原始数据目录都可写 |
 | `GET /metrics` | admin 令牌 | Prometheus 格式：在线数、块入库速率、分析队列长度、重算进度、磁盘占用、SSE 连接数 |
 | `GET /openapi/v1.json` | 无 | |
-| `GET /install.sh` `/install.ps1` | 无 | 安装脚本（只下载二进制并写入配置） |
+| `GET /install?code=…`（也接受 `/install.sh`）、`GET /install.ps1?code=…` | 无（凭一次性代码） | 一行安装脚本：Agent 和 Probe 共用同一份，角色、面板地址和镜像由代码决定，用 Docker 或 Podman 起容器；代码不能用就是 404 |
 
 ## 6. 错误码（节选，完整列表见共享的 `ErrorCode`）
 

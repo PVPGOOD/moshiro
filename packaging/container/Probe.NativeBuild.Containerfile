@@ -35,9 +35,11 @@ LABEL org.opencontainers.image.title="MoShiro Probe" \
 COPY --chown=1654:1654 --from=build /out/probe/moshiro-probe /usr/local/bin/moshiro-probe
 COPY --chown=1654:1654 --from=build /out/enroll/fleet-enroll /usr/local/bin/fleet-enroll
 COPY --chown=1654:1654 config/ /etc/moshiro/
+COPY --chown=1654:1654 --chmod=0755 entrypoint.sh /usr/local/bin/moshiro-entrypoint
 
+ENV MOSHIRO_ROLE=probe
 USER 1654:1654
 WORKDIR /etc/moshiro
 VOLUME ["/etc/moshiro"]
-ENTRYPOINT ["/usr/local/bin/moshiro-probe"]
+ENTRYPOINT ["/usr/local/bin/moshiro-entrypoint"]
 CMD ["--config", "/etc/moshiro/probe.json"]
