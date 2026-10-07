@@ -75,9 +75,9 @@ public sealed class UpdateTests
     [Fact]
     public async Task ReleaseToken_CanOnlyRegisterReleases_AndAReadTokenCannotEvenDoThat()
     {
-        async Task<string> NewTokenAsync(string scope)
+        async Task<string> NewTokenAsync(params string[] capabilities)
         {
-            using HttpResponseMessage created = await _backend.Admin.PostAsync("/api/admin/api-tokens", BackendFixture.Json(new JsonObject { ["name"] = _backend.UniqueName("ci"), ["scope"] = scope }));
+            using HttpResponseMessage created = await _backend.Admin.PostAsync("/api/admin/api-tokens", BackendFixture.Json(new JsonObject { ["name"] = _backend.UniqueName("ci"), ["capabilities"] = BackendFixture.Capabilities(capabilities) }));
             Assert.Equal(HttpStatusCode.Created, created.StatusCode);
             return JsonNode.Parse(await created.Content.ReadAsStringAsync())!["plaintext"]!.GetValue<string>();
         }
@@ -90,8 +90,8 @@ public sealed class UpdateTests
         }
 
         long seq = NextSeq();
-        using HttpClient release = Client(await NewTokenAsync("release"));
-        using HttpClient read = Client(await NewTokenAsync("read"));
+        using HttpClient release = Client(await NewTokenAsync("release.publish"));
+        using HttpClient read = Client(await NewTokenAsync("public.read", "fleet.read"));
         var body = BackendFixture.Json(new JsonObject { ["manifest"] = Manifest("probe", seq), ["signature"] = "MEUC" });
 
         using HttpResponseMessage forbidden = await read.PostAsync("/api/admin/releases", BackendFixture.Json(new JsonObject { ["manifest"] = Manifest("probe", seq), ["signature"] = "MEUC" }));

@@ -60,25 +60,24 @@ public sealed partial class AuthService
         }
 
         UserRecord? user = await _store.GetUserAsync(session.UserId, ct);
-        return user is null ? null : new Principal(PrincipalKind.Session, ApiScope.Admin, user.Id, user.Username, Base64Url.Encode(session.CsrfToken), null);
+        return user is null ? null : new Principal(PrincipalKind.Session, Principal.SetOf(CapabilityCatalog.ForSession()), user.Id, user.Username, Base64Url.Encode(session.CsrfToken), null);
     }
 
     public async ValueTask<Principal?> AuthenticateTokenAsync(string bearer, CancellationToken ct)
     {
         ApiTokenRecord? token = await _store.FindApiTokenAsync(TokenHash.Sha256(bearer), ct);
-        if (token is null || token.RevokedAtMs is not null)
+        long now = _time.GetUtcNow().ToUnixTimeMilliseconds();
+        if (token is null || token.RevokedAtMs is not null || (token.ExpiresAtMs is { } expires && expires <= now))
         {
             return null;
         }
 
-        long now = _time.GetUtcNow().ToUnixTimeMilliseconds();
         if (token.LastUsedAtMs is not { } last || now - last >= TokenTouchIntervalMs)
         {
             await _store.TouchApiTokenAsync(token.Id, now, ct);
         }
 
-        ApiScope scope = token.Scope switch { "admin" => ApiScope.Admin, "release" => ApiScope.Release, _ => ApiScope.Read };
-        return new Principal(PrincipalKind.Token, scope, null, token.Name, null, token.Id);
+        return new Principal(PrincipalKind.Token, Principal.SetOf(token.Capabilities), null, token.Name, null, token.Id);
     }
 
     public async ValueTask LogoutAsync(string sessionToken, CancellationToken ct)
@@ -128,20 +127,48 @@ public sealed partial class AuthService
 
     public ValueTask<IReadOnlyList<UserRecord>> ListUsersAsync(CancellationToken ct) => _store.ListUsersAsync(ct);
 
-    public async ValueTask<Result<CreatedApiToken>> CreateApiTokenAsync(string name, string scope, CancellationToken ct)
+    /// <summary>
+    /// 创建 API key：能力必须都在目录里，并且是创建者自己拥有能力的子集（不能越权）；写蕴含读，结果稳定排序。
+    /// <paramref name="expiresInDays"/> 为空表示不过期。
+    /// </summary>
+    public async ValueTask<Result<CreatedApiToken>> CreateApiTokenAsync(string name, IReadOnlyList<string> capabilities, int? expiresInDays, Principal creator, CancellationToken ct)
     {
+        var errors = new Dictionary<string, string>();
         if (name.Length is 0 or > 64)
         {
-            return ValidationError.Fail<CreatedApiToken>("name", "must be 1-64 characters");
+            errors["name"] = "must be 1-64 characters";
         }
 
-        if (scope is not ("read" or "admin" or "release"))
+        string[] unknown = [.. capabilities.Where(c => !CapabilityCatalog.IsKnown(c))];
+        if (capabilities.Count == 0)
         {
-            return ValidationError.Fail<CreatedApiToken>("scope", "must be read, admin or release");
+            errors["capabilities"] = "choose at least one capability";
+        }
+        else if (unknown.Length > 0)
+        {
+            errors["capabilities"] = "unknown capability: " + string.Join(", ", unknown);
+        }
+
+        if (expiresInDays is < 1 or > 3650)
+        {
+            errors["expires_in_days"] = "must be between 1 and 3650";
+        }
+
+        IReadOnlyList<string> effective = CapabilityCatalog.Expand(capabilities.Where(CapabilityCatalog.IsKnown));
+        string[] beyond = [.. effective.Where(c => !creator.Has(c))];
+        if (beyond.Length > 0)
+        {
+            errors["capabilities"] = "you cannot grant what you do not have: " + string.Join(", ", beyond);
+        }
+
+        if (errors.Count > 0)
+        {
+            return ValidationError.Fail<CreatedApiToken>(errors);
         }
 
         string plaintext = TokenHash.NewToken("mos");
-        var record = new ApiTokenRecord(Ulid.NewPrefixed("tok", _time), name, scope, TokenHash.Sha256(plaintext), _time.GetUtcNow().ToUnixTimeMilliseconds(), null, null);
+        long now = _time.GetUtcNow().ToUnixTimeMilliseconds();
+        var record = new ApiTokenRecord(Ulid.NewPrefixed("tok", _time), name, effective, TokenHash.Sha256(plaintext), now, null, expiresInDays is { } days ? now + (days * 86_400_000L) : null, null);
         await _store.CreateApiTokenAsync(record, ct);
         return Result<CreatedApiToken>.Ok(new CreatedApiToken(record, plaintext));
     }

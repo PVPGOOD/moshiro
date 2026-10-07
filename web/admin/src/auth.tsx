@@ -48,7 +48,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
     const r = await api.post<LoginResponse>('/api/admin/auth/login', { username, password })
     setCsrf(r.csrf_token)
-    setMe({ kind: 'user', scope: 'admin', user_id: r.user_id, username: r.username, csrf_token: r.csrf_token })
+    // 登录响应没有能力列表：登录后取一次当前身份
+    setMe(await api.get<MeDto>('/api/admin/auth/me'))
   }, [])
 
   const logout = useCallback(async () => {

@@ -16,7 +16,7 @@ export function BackendUpdateNotice() {
   const { busy, run } = useAction()
 
   useEffect(() => {
-    if (me?.scope !== 'admin') return
+    if (!me?.capabilities.includes('update.read')) return
     let alive = true
     const receive = (value: BackendUpdateDto) => {
       if (!alive) return
@@ -27,7 +27,7 @@ export function BackendUpdateNotice() {
     const source = openLive('/api/admin/backend/update/live')
     source.addEventListener('backend_update', (event) => receive(JSON.parse(event.data) as BackendUpdateDto))
     return () => { alive = false; source.close() }
-  }, [me?.scope])
+  }, [me?.capabilities])
 
   useEffect(() => {
     if (!requested || !update) return

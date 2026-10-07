@@ -27,7 +27,7 @@ public sealed class AotSmokeTests
         login.EnsureSuccessStatusCode();
         string cookie = login.Headers.GetValues("Set-Cookie").Single().Split(';')[0];
         string csrf = JsonNode.Parse(await login.Content.ReadAsStringAsync())!["csrf_token"]!.GetValue<string>();
-        using var tokenRequest = new HttpRequestMessage(HttpMethod.Post, "/api/admin/api-tokens") { Content = BackendFixture.Json(new JsonObject { ["name"] = "aot", ["scope"] = "admin" }) };
+        using var tokenRequest = new HttpRequestMessage(HttpMethod.Post, "/api/admin/api-tokens") { Content = BackendFixture.Json(new JsonObject { ["name"] = "aot", ["capabilities"] = BackendFixture.AllCapabilities() }) };
         tokenRequest.Headers.Add("Cookie", cookie);
         tokenRequest.Headers.Add("X-CSRF-Token", csrf);
         using HttpResponseMessage tokenResponse = await http.SendAsync(tokenRequest);

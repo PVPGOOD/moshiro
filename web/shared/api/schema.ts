@@ -738,7 +738,7 @@ export interface paths {
         /** API tokens */
         get: operations["api_tokens_list"];
         put?: never;
-        /** Create an API token (scope read or admin); the plaintext is returned only once */
+        /** Create an API token with the chosen capabilities (a subset of your own); the plaintext is returned only once */
         post: operations["api_tokens_create"];
         delete?: never;
         options?: never;
@@ -758,6 +758,23 @@ export interface paths {
         post?: never;
         /** Revoke an API token */
         delete: operations["api_tokens_revoke"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/capabilities": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The capability catalog: groups, which ones change trust, which are reserved, and the presets */
+        get: operations["capabilities_list"];
+        put?: never;
+        post?: never;
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -943,7 +960,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Prometheus metrics (admin token) */
+        /** Prometheus metrics (requires ops.metrics) */
         get: operations["metrics_get"];
         put?: never;
         post?: never;
@@ -1069,11 +1086,13 @@ export interface components {
         ApiTokenDto: {
             id: string;
             name: string;
-            scope: string;
+            capabilities: string[];
             /** Format: date-time */
             created_at: unknown;
             /** Format: date-time */
             last_used_at: unknown;
+            /** Format: date-time */
+            expires_at: unknown;
             /** Format: date-time */
             revoked_at: unknown;
         };
@@ -1103,6 +1122,24 @@ export interface components {
             backend: components["schemas"]["BuildDto"];
             nodes: components["schemas"]["NodeBuildDto"][];
             backend_update?: null | components["schemas"]["BackendUpdateDto"];
+        };
+        CapabilityCatalogDto: {
+            groups: components["schemas"]["CapabilityGroupDto"][];
+            presets: components["schemas"]["CapabilityPresetDto"][];
+        };
+        CapabilityDto: {
+            id: string;
+            trust: boolean;
+            reserved: boolean;
+            implies: string[];
+        };
+        CapabilityGroupDto: {
+            id: string;
+            capabilities: components["schemas"]["CapabilityDto"][];
+        };
+        CapabilityPresetDto: {
+            id: string;
+            capabilities: string[];
         };
         ChangePasswordRequest: {
             password: string;
@@ -1146,7 +1183,9 @@ export interface components {
         };
         CreateApiTokenRequest: {
             name: string;
-            scope: string;
+            capabilities: string[];
+            /** Format: int32 */
+            expires_in_days?: null | number | string;
         };
         CreateJoinTokenRequest: {
             note: null | string;
@@ -1407,7 +1446,7 @@ export interface components {
         };
         MeDto: {
             kind: string;
-            scope: string;
+            capabilities: string[];
             user_id: null | string;
             username: null | string;
             csrf_token: null | string;
@@ -4463,6 +4502,44 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDto"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDto"];
+                };
+            };
+        };
+    };
+    capabilities_list: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CapabilityCatalogDto"];
                 };
             };
             /** @description Unauthorized */

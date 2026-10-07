@@ -284,7 +284,7 @@ public sealed class OperationsAndSecurityTests
     [Fact]
     public async Task ApiTokens_CanBeRevoked_AndTheirPlaintextIsNeverListed()
     {
-        using HttpResponseMessage created = await _backend.Admin.PostAsync("/api/admin/api-tokens", BackendFixture.Json(new JsonObject { ["name"] = "temp", ["scope"] = "read" }));
+        using HttpResponseMessage created = await _backend.Admin.PostAsync("/api/admin/api-tokens", BackendFixture.Json(new JsonObject { ["name"] = "temp", ["capabilities"] = BackendFixture.Capabilities("public.read") }));
         JsonNode body = JsonNode.Parse(await created.Content.ReadAsStringAsync())!;
         string plaintext = body["plaintext"]!.GetValue<string>();
         string id = body["token"]!["id"]!.GetValue<string>();
