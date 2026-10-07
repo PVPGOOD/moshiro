@@ -56,6 +56,7 @@ export type GapDto = Narrow<S['GapDto']>
 export type RecomputeDto = Narrow<S['RecomputeDto']>
 export type RawChunkMetaDto = Narrow<S['RawChunkMetaDto']>
 export type LoginResponse = Narrow<S['LoginResponse']>
+export type SetupStatusDto = Narrow<S['SetupStatusDto']>
 
 export interface Page<T> {
   items: T[]

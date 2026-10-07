@@ -1,4 +1,5 @@
 import { ShieldCheck } from 'lucide-react'
+import { useEffect } from 'react'
 import { api } from '@shared/api/client'
 import type { TrustStateDto } from '@shared/api/types'
 import { signStatement } from '@shared/api/webauthn'
@@ -49,11 +50,15 @@ function Changes({ proposal }: { proposal: Proposal }) {
  * 信任根：你的 Passkey 是整个系统的根。节点安装时把下面这个指纹和属主（passkey）固定在本地，之后只认从它出发、由你的 Passkey 签过名的
  * 操作员集合，面板自己改不了，也签不出新的版本。
  */
-export function Trust() {
+export function Trust({ onInitialized }: { onInitialized?: () => void } = {}) {
   const trust = useQuery(() => api.get<TrustStateDto>('/api/admin/trust'), [])
   const { busy, run } = useAction()
   const toast = useToast()
   const state = trust.data
+  useEffect(() => {
+    if (state?.initialized) onInitialized?.()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [state?.initialized])
 
   const sign = async () => {
     if (!state?.proposal) return
@@ -80,7 +85,7 @@ export function Trust() {
             <b>还没有建立信任根</b>
           </div>
           <p className="muted">
-            建立之后，新装的节点会把你的信任根指纹和属主固定在本地：以后 web ssh 等敏感操作只认你的 Passkey，Backend 被攻破也改不了。添加节点本身不需要触碰 Passkey。
+            <b>不建立信任根就无法添加 Agent 和 Probe，只能进入面板做基础管理——这是架构如此：节点只信任由你的 Passkey 签名的信任根，面板自己没法代签。</b>建立之后，新装的节点会把你的信任根指纹和属主固定在本地：以后 web ssh 等敏感操作只认你的 Passkey，Backend 被攻破也改不了。添加节点本身不需要触碰 Passkey。
             这一步会把下面列出的 Passkey 登记为操作员，需要你触碰一次 Passkey 给集合签名。
           </p>
           {state.proposal ? (

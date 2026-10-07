@@ -251,6 +251,20 @@ public sealed class TrustTests
     }
 
     [Fact]
+    public async Task TheTrustState_SaysWhichAccountsPasskeyEachOperatorIs()
+    {
+        // 添加节点时选属主、信任页都要显示「哪个账户的哪把 passkey」，不只是一串凭证 id
+        Operator op = await OperatorAsync();
+
+        JsonNode state = JsonNode.Parse(await op.Session.GetStringAsync("/api/admin/trust"))!;
+
+        JsonNode detail = state["operator_details"]!.AsArray().First(d => d!["credential_id"]!.GetValue<string>() == op.Passkey.Id)!;
+        Assert.False(string.IsNullOrEmpty(detail["passkey"]?.GetValue<string>()));
+        Assert.False(string.IsNullOrEmpty(detail["account"]?.GetValue<string>()));
+        Assert.Equal(state["operators"]!.AsArray().Count, state["operator_details"]!.AsArray().Count);
+    }
+
+    [Fact]
     public async Task APinnedAgent_ReportsItsOwner_AndThePanelFindsTheAccountAndPasskey()
     {
         // 宿主（属主）要求在节点这一侧：节点把安装时固定的属主报上来，面板顺着凭证 id 反查出它绑定在哪个账户的哪把 passkey 上
