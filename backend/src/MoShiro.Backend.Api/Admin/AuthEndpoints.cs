@@ -116,7 +116,7 @@ public static class AuthEndpoints
     }
 
     /// <summary>这次请求的 WebAuthn 依赖方：配置优先，其次面板对外地址，最后是请求自己的主机。</summary>
-    private static PasskeyContext PasskeyContextOf(HttpContext http, BackendOptions options)
+    internal static PasskeyContext PasskeyContextOf(HttpContext http, BackendOptions options)
     {
         string own = $"{http.Request.Scheme}://{http.Request.Host}";
         Uri? configured = Uri.TryCreate(options.PublicUrl, UriKind.Absolute, out Uri? uri) ? uri : null;

@@ -38,6 +38,9 @@ public interface IAuthStore
 
     ValueTask<IReadOnlyList<PasskeyRecord>> ListPasskeysAsync(string userId, CancellationToken ct);
 
+    /// <summary>所有用户的 passkey（操作员集合从这里取）。</summary>
+    ValueTask<IReadOnlyList<PasskeyRecord>> ListAllPasskeysAsync(CancellationToken ct);
+
     /// <summary>只能删自己的。</summary>
     ValueTask<bool> DeletePasskeyAsync(string userId, string credentialId, CancellationToken ct);
 

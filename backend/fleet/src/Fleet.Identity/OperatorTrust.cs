@@ -188,6 +188,16 @@ public static class OperatorTrust
     }
 
     /// <summary>
+    /// 验证一个对端：和 <see cref="VerifyMember"/> 一样，只是调用方手里只有它用来认证这个对端的那把密钥（对等面公钥），
+    /// 所以只核对绑定里的对等面公钥；节点身份公钥由 Backend 在注册时核对。
+    /// </summary>
+    public static TrustFailure VerifyPeer(OperatorSet current, MemberProof proof, ReadOnlySpan<byte> peerPublicKey, string role)
+    {
+        Binding? binding = ParseBinding(proof.BindingStatement);
+        return binding is null ? TrustFailure.Malformed : VerifyMember(current, proof, binding.NodePublicKey, peerPublicKey, role);
+    }
+
+    /// <summary>
     /// 验证一个成员：委托由当前操作员集合里的凭证签（并且在有效期内），绑定由委托里的码公钥签，
     /// 绑定里的节点公钥、对等面公钥和角色对得上调用方手里的这个成员。
     /// </summary>
