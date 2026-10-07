@@ -131,7 +131,13 @@ public sealed class RestartScheduleTests
         Assert.DoesNotContain(log.Lines, l => l.Contains("scheduled_restart", StringComparison.Ordinal));
         // 清理：把进程停掉
         Assert.True(controller.SetRemote("04:30+08:00"));
-        time.Advance();
+        // 新的计时器是异步注册的：反复推进，直到进程退出
+        for (int i = 0; i < 100 && !shell.IsCompleted; i++)
+        {
+            time.Advance();
+            await Task.Delay(50);
+        }
+
         await shell.WaitAsync(TimeSpan.FromSeconds(10));
     }
 

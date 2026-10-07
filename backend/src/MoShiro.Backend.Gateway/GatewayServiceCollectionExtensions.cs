@@ -22,6 +22,7 @@ public static class GatewayServiceCollectionExtensions
             .AddState<TaskSetStateProvider>()
             .AddState<ProbeAgentsStateProvider>()
             .AddInbox<RawChunkInbox>()
+            .WithMethods(MoShiroMethodTable.Table, node => NodeRoles.Of(node.Id.Value))
             .MapMethods(MapMoShiroMethods);
         return services;
     }

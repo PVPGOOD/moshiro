@@ -313,7 +313,7 @@ public sealed class ProbeSimulator : IAsyncDisposable
     }
 
     private RpcRouter<ProbeSimulator> BuildRouter() =>
-        new RpcRouter<ProbeSimulator>()
+        new RpcRouter<ProbeSimulator>(RpcSide.Dialer, MoShiroMethodTable.Table)
             .On(
                 FleetMethods.StateSync,
                 FleetRpcContext.Default.StateSyncParams,
