@@ -3,6 +3,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json.Nodes;
 using MoShiro.Backend.Api;
+using MoShiro.Backend.Application;
 
 namespace MoShiro.Backend.Tests;
 

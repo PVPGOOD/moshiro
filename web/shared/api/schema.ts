@@ -988,6 +988,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/nodes/{id}/binary": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Accept the node's current binary: clear its binding so the next handshake binds it again */
+        delete: operations["nodes_binary_clear"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/backend/update": {
         parameters: {
             query?: never;
@@ -1680,6 +1697,17 @@ export interface components {
             version: number | string;
             needs: string[];
         };
+        NodeBinaryDto: {
+            sha256: string;
+            signed: boolean;
+            /** Format: int64 */
+            seq: number | string;
+            /** Format: date-time */
+            bound_at: unknown;
+            violation: null | string;
+            /** Format: date-time */
+            violation_at: unknown;
+        };
         NodeBuildDto: {
             id: string;
             kind: string;
@@ -1691,6 +1719,7 @@ export interface components {
             commit: null | string;
             built_at: null | string;
             update?: null | components["schemas"]["NodeUpdateDto"];
+            binary?: null | components["schemas"]["NodeBinaryDto"];
         };
         NodeInfoDto: {
             id: string;
@@ -5584,6 +5613,46 @@ export interface operations {
             };
             /** @description Conflict */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDto"];
+                };
+            };
+        };
+    };
+    nodes_binary_clear: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description No Content */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDto"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
                 headers: {
                     [name: string]: unknown;
                 };
