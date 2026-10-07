@@ -8,6 +8,8 @@ services:
     restart: unless-stopped
     init: true
     network_mode: host
+    environment:
+      MOSHIRO_NETWORK_SCOPE: host
     volumes:
       - probe-config:/etc/moshiro
       - probe-status:/etc/moshiro/update-status:ro
