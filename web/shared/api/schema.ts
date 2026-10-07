@@ -448,42 +448,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/admin/auth/elevation": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** The elevation windows this session has open (sensitive actions need one) */
-        get: operations["auth_elevation_list"];
-        put?: never;
-        /** Open an elevation window from a passkey assertion (enroll 15 min, revoke 5 min, credential one use within 60 s) */
-        post: operations["auth_elevate"];
-        /** Close all elevation windows of this session */
-        delete: operations["auth_elevation_end"];
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/admin/auth/elevation/options": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** A challenge for opening an elevation window with a passkey touch */
-        post: operations["auth_elevation_options"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/admin/auth/me": {
         parameters: {
             query?: never;
@@ -877,7 +841,7 @@ export interface paths {
         /** The operator trust root: genesis fingerprint, version, whether it matches the registered passkeys, and the next version to sign */
         get: operations["trust_get"];
         put?: never;
-        /** Store the next operator set, signed with a passkey (the first one sets the genesis and needs a credential window) */
+        /** Store the next operator set, signed with a passkey (the first one sets the genesis) */
         post: operations["trust_commit"];
         delete?: never;
         options?: never;
@@ -1493,21 +1457,6 @@ export interface components {
             first: boolean;
             last: boolean;
         };
-        ElevationAssertionRequest: {
-            class: string;
-            credential_id: string;
-            authenticator_data: string;
-            client_data_json: string;
-            signature: string;
-        };
-        ElevationDto: {
-            class: string;
-            /** Format: date-time */
-            expires_at: unknown;
-        };
-        ElevationRequest: {
-            class: string;
-        };
         EventDto: {
             /** Format: int64 */
             id: number | string;
@@ -1807,10 +1756,6 @@ export interface components {
             items: components["schemas"]["AuditDto"][];
             next_cursor: null | string;
         };
-        PageDtoOfElevationDto: {
-            items: components["schemas"]["ElevationDto"][];
-            next_cursor: null | string;
-        };
         PageDtoOfEventDto: {
             items: components["schemas"]["EventDto"][];
             next_cursor: null | string;
@@ -1985,6 +1930,12 @@ export interface components {
             errors: null | {
                 [key: string]: string[];
             };
+        };
+        ProposedCredentialDto: {
+            id: string;
+            name: string;
+            /** Format: date-time */
+            created_at: unknown;
         };
         PublishReleaseRequest: {
             manifest: null | string;
@@ -2185,6 +2136,9 @@ export interface components {
             /** Format: int32 */
             version: number | string;
             challenge: string;
+            added: components["schemas"]["ProposedCredentialDto"][];
+            removed: string[];
+            server_key_changed: boolean;
         };
         TrustStateDto: {
             initialized: boolean;
@@ -3461,184 +3415,6 @@ export interface operations {
             };
             /** @description Not Found */
             404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["ProblemDto"];
-                };
-            };
-        };
-    };
-    auth_elevation_list: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description OK */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["PageDtoOfElevationDto"];
-                };
-            };
-            /** @description Unauthorized */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["ProblemDto"];
-                };
-            };
-        };
-    };
-    auth_elevate: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["ElevationAssertionRequest"];
-            };
-        };
-        responses: {
-            /** @description OK */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ElevationDto"];
-                };
-            };
-            /** @description Bad Request */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["ProblemDto"];
-                };
-            };
-            /** @description Unauthorized */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["ProblemDto"];
-                };
-            };
-            /** @description Forbidden */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["ProblemDto"];
-                };
-            };
-            /** @description Too Many Requests */
-            429: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["ProblemDto"];
-                };
-            };
-        };
-    };
-    auth_elevation_end: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description No Content */
-            204: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": unknown;
-                };
-            };
-            /** @description Unauthorized */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["ProblemDto"];
-                };
-            };
-        };
-    };
-    auth_elevation_options: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["ElevationRequest"];
-            };
-        };
-        responses: {
-            /** @description OK */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["PasskeyRequestOptionsDto"];
-                };
-            };
-            /** @description Bad Request */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["ProblemDto"];
-                };
-            };
-            /** @description Unauthorized */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["ProblemDto"];
-                };
-            };
-            /** @description Forbidden */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["ProblemDto"];
-                };
-            };
-            /** @description Too Many Requests */
-            429: {
                 headers: {
                     [name: string]: unknown;
                 };
