@@ -4394,6 +4394,14 @@
                 "$ref": "#/components/schemas/Ipv6DiagnosticDto"
               }
             ]
+          },
+          "public_host_auto": {
+            "type": "boolean",
+            "default": true
+          },
+          "ipv6_host_auto": {
+            "type": "boolean",
+            "default": true
           }
         }
       },
@@ -4460,6 +4468,18 @@
             "type": [
               "null",
               "string"
+            ]
+          },
+          "public_host_auto": {
+            "type": [
+              "null",
+              "boolean"
+            ]
+          },
+          "ipv6_host_auto": {
+            "type": [
+              "null",
+              "boolean"
             ]
           }
         }

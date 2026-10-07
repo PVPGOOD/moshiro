@@ -38,7 +38,7 @@ CREATE TABLE agents (
   status TEXT NOT NULL,                -- pending | active | disabled
   pubkey BLOB NOT NULL,                -- ECDSA P-256 身份公钥
   tls_spki BLOB NOT NULL,              -- 面向 Probe 的证书指纹
-  public_host TEXT NOT NULL,           -- 默认取注册请求的来源 IP，可以修改
+  public_host TEXT NOT NULL,           -- 自动识别（Agent 上报的公网地址），手填后标记 public_host_manual，不再被覆盖
   probe_tcp_port INTEGER NOT NULL, probe_udp_ports TEXT NOT NULL,
   labels TEXT NOT NULL DEFAULT '[]',
   public_visible INTEGER NOT NULL DEFAULT 1,   -- 是否在 public API 中展示

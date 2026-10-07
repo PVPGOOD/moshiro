@@ -1046,6 +1046,10 @@ export interface components {
             /** @default false */
             ipv6_supported: boolean;
             ipv6?: null | components["schemas"]["Ipv6DiagnosticDto"];
+            /** @default true */
+            public_host_auto: boolean;
+            /** @default true */
+            ipv6_host_auto: boolean;
         };
         AgentIpv6Dto: {
             agent_id: string;
@@ -1059,6 +1063,8 @@ export interface components {
             public_host: null | string;
             public_visible: null | boolean;
             ipv6_host?: null | string;
+            public_host_auto?: null | boolean;
+            ipv6_host_auto?: null | boolean;
         };
         ApiTokenDto: {
             id: string;
