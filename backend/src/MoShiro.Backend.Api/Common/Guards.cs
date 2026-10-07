@@ -109,7 +109,7 @@ public static class CapabilityGuard
             {
                 http.Items.TryGetValue(AuditEndpoints.DetailItem, out object? detail);
                 return http.RequestServices.GetRequiredService<AuditService>()
-                    .RecordAsync(principal, action, target, detail as string, http.Connection.RemoteIpAddress?.ToString(), http.Response.StatusCode < 400).AsTask();
+                    .RecordAsync(principal, action, target, detail as string, http.ClientAddress(), http.Response.StatusCode < 400).AsTask();
             });
         }
 
