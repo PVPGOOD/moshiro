@@ -1928,7 +1928,7 @@
         "tags": [
           "admin-join-tokens"
         ],
-        "summary": "Create a join token; the plaintext is returned only once",
+        "summary": "Create a join token for an agent or a probe (role); the plaintext is returned only once",
         "operationId": "join_tokens_create",
         "requestBody": {
           "content": {
@@ -2070,81 +2070,6 @@
           },
           "403": {
             "description": "Forbidden",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDto"
-                }
-              }
-            }
-          }
-        }
-      },
-      "post": {
-        "tags": [
-          "admin-probe"
-        ],
-        "summary": "Create a probe identity; the private key is returned only once",
-        "operationId": "probes_create",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "oneOf": [
-                  {
-                    "type": "null"
-                  },
-                  {
-                    "$ref": "#/components/schemas/CreateProbeRequest"
-                  }
-                ]
-              }
-            }
-          }
-        },
-        "responses": {
-          "201": {
-            "description": "Created",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProbeIdentityDto"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "Bad Request",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDto"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "Unauthorized",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDto"
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "Forbidden",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDto"
-                }
-              }
-            }
-          },
-          "409": {
-            "description": "Conflict",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -2342,77 +2267,6 @@
           },
           "403": {
             "description": "Forbidden",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDto"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/admin/probes/{id}/rotate": {
-      "post": {
-        "tags": [
-          "admin-probe"
-        ],
-        "summary": "Give a probe a new key (same id): the old key stops working and its sessions are dropped; the new probe.json is returned only once",
-        "operationId": "probes_rotate",
-        "parameters": [
-          {
-            "name": "id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "OK",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProbeIdentityDto"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "Unauthorized",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDto"
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "Forbidden",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDto"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "Not Found",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDto"
-                }
-              }
-            }
-          },
-          "409": {
-            "description": "Conflict",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -5007,16 +4861,8 @@
               "string"
             ],
             "format": "int32"
-          }
-        }
-      },
-      "CreateProbeRequest": {
-        "required": [
-          "name"
-        ],
-        "type": "object",
-        "properties": {
-          "name": {
+          },
+          "role": {
             "type": [
               "null",
               "string"
@@ -5822,6 +5668,10 @@
           },
           "created_at": {
             "format": "date-time"
+          },
+          "role": {
+            "type": "string",
+            "default": "agent"
           }
         }
       },
@@ -7188,54 +7038,6 @@
                 "$ref": "#/components/schemas/Ipv6DiagnosticDto"
               }
             ]
-          }
-        }
-      },
-      "ProbeIdentityDto": {
-        "required": [
-          "probe_id",
-          "private_key",
-          "server",
-          "limits"
-        ],
-        "type": "object",
-        "properties": {
-          "probe_id": {
-            "type": "string"
-          },
-          "private_key": {
-            "type": "string"
-          },
-          "server": {
-            "type": "string"
-          },
-          "limits": {
-            "$ref": "#/components/schemas/ProbeLimitsDto"
-          }
-        }
-      },
-      "ProbeLimitsDto": {
-        "required": [
-          "max_test_mbps",
-          "max_total_pps"
-        ],
-        "type": "object",
-        "properties": {
-          "max_test_mbps": {
-            "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?(?:[eE][+-]?\\d+)?$",
-            "type": [
-              "number",
-              "string"
-            ],
-            "format": "double"
-          },
-          "max_total_pps": {
-            "pattern": "^-?(?:0|[1-9]\\d*)$",
-            "type": [
-              "integer",
-              "string"
-            ],
-            "format": "int64"
           }
         }
       },

@@ -7,6 +7,7 @@ LABEL org.opencontainers.image.title="MoShiro Probe" \
       org.opencontainers.image.version="$APP_VERSION"
 
 COPY --chown=1654:1654 app/moshiro-probe /usr/local/bin/moshiro-probe
+COPY --chown=1654:1654 app/fleet-enroll /usr/local/bin/fleet-enroll
 COPY --chown=1654:1654 config/ /etc/moshiro/
 
 USER 1654:1654

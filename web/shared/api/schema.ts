@@ -493,7 +493,7 @@ export interface paths {
         /** Join tokens */
         get: operations["join_tokens_list"];
         put?: never;
-        /** Create a join token; the plaintext is returned only once */
+        /** Create a join token for an agent or a probe (role); the plaintext is returned only once */
         post: operations["join_tokens_create"];
         delete?: never;
         options?: never;
@@ -528,8 +528,7 @@ export interface paths {
         /** All probes, with the agents each one is connected to */
         get: operations["probes_list"];
         put?: never;
-        /** Create a probe identity; the private key is returned only once */
-        post: operations["probes_create"];
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -553,23 +552,6 @@ export interface paths {
         head?: never;
         /** Rename a probe */
         patch: operations["probes_update"];
-        trace?: never;
-    };
-    "/api/admin/probes/{id}/rotate": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Give a probe a new key (same id): the old key stops working and its sessions are dropped; the new probe.json is returned only once */
-        post: operations["probes_rotate"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
         trace?: never;
     };
     "/api/admin/probes/{id}/revoke": {
@@ -1168,9 +1150,7 @@ export interface components {
             max_uses: null | number | string;
             /** Format: int32 */
             expires_in_hours: null | number | string;
-        };
-        CreateProbeRequest: {
-            name: null | string;
+            role?: null | string;
         };
         CreateTaskRequest: {
             scope: string;
@@ -1353,6 +1333,8 @@ export interface components {
             revoked_at: unknown;
             /** Format: date-time */
             created_at: unknown;
+            /** @default agent */
+            role: string;
         };
         JsonElement: unknown;
         KindDto: {
@@ -1643,18 +1625,6 @@ export interface components {
             online: boolean;
             connections: components["schemas"]["ProbeConnectionDto"][];
             ipv6?: null | components["schemas"]["Ipv6DiagnosticDto"];
-        };
-        ProbeIdentityDto: {
-            probe_id: string;
-            private_key: string;
-            server: string;
-            limits: components["schemas"]["ProbeLimitsDto"];
-        };
-        ProbeLimitsDto: {
-            /** Format: double */
-            max_test_mbps: number | string;
-            /** Format: int64 */
-            max_total_pps: number | string;
         };
         ProblemDto: {
             type: string;
@@ -3485,66 +3455,6 @@ export interface operations {
             };
         };
     };
-    probes_create: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: {
-            content: {
-                "application/json": null | components["schemas"]["CreateProbeRequest"];
-            };
-        };
-        responses: {
-            /** @description Created */
-            201: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ProbeIdentityDto"];
-                };
-            };
-            /** @description Bad Request */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["ProblemDto"];
-                };
-            };
-            /** @description Unauthorized */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["ProblemDto"];
-                };
-            };
-            /** @description Forbidden */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["ProblemDto"];
-                };
-            };
-            /** @description Conflict */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["ProblemDto"];
-                };
-            };
-        };
-    };
     probes_get: {
         parameters: {
             query?: never;
@@ -3665,64 +3575,6 @@ export interface operations {
                 };
                 content: {
                     "application/problem+json": components["schemas"]["ProblemDto"];
-                };
-            };
-            /** @description Unauthorized */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["ProblemDto"];
-                };
-            };
-            /** @description Forbidden */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["ProblemDto"];
-                };
-            };
-            /** @description Not Found */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["ProblemDto"];
-                };
-            };
-            /** @description Conflict */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["ProblemDto"];
-                };
-            };
-        };
-    };
-    probes_rotate: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description OK */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ProbeIdentityDto"];
                 };
             };
             /** @description Unauthorized */

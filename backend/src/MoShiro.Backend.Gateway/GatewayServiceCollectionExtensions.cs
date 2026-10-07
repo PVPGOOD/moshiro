@@ -18,7 +18,11 @@ public static class GatewayServiceCollectionExtensions
         services.AddSingleton<IAgentGateway, FleetGateway>();
         services.AddHostedService<ConnectionShutdown>();
         services.AddFleetEnrollment();
-        services.AddFleetServer(options => options.NodeIdPrefix = AgentIds.Prefix)
+        services.AddFleetServer(options =>
+            {
+                options.NodeIdPrefix = AgentIds.Prefix;
+                options.NodeIdPrefixes[JoinTokenService.ProbeRole] = ProbeId.Prefix;
+            })
             .AddState<TaskSetStateProvider>()
             .AddState<ProbeAgentsStateProvider>()
             .AddInbox<RawChunkInbox>()

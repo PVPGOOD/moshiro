@@ -10,7 +10,7 @@ CONF=/etc/moshiro/probe.json
 
 start_service() {
 	[ -f "$CONF" ] || {
-		logger -t moshiro-probe "$CONF not found: download it from the panel (POST /api/admin/probe/identity)"
+		logger -t moshiro-probe "$CONF not found: enroll first (install.sh probe --server URL --join TOKEN --name NAME)"
 		return 1
 	}
 	procd_open_instance

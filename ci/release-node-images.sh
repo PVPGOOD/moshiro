@@ -66,12 +66,8 @@ build_arch_image() {
   curl --fail-with-body --silent --show-error --retry 3 --netrc-file "$netrc" \
     "$gitea_base/api/packages/justme/generic/moshiro-node/$version/$filename" -o "$archive"
   mkdir -p "$context/app" "$context/config"
-  if [[ "$component" == agent ]]; then
-    tar -xzf "$archive" -C "$work" moshiro-agent fleet-enroll
-    install -m 0755 "$work/fleet-enroll" "$context/app/fleet-enroll"
-  else
-    tar -xzf "$archive" -C "$work" "moshiro-$component"
-  fi
+  tar -xzf "$archive" -C "$work" "moshiro-$component" fleet-enroll
+  install -m 0755 "$work/fleet-enroll" "$context/app/fleet-enroll"
   install -m 0755 "$work/moshiro-$component" "$context/app/moshiro-$component"
   : > "$context/config/.keep"
 

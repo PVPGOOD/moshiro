@@ -5,7 +5,7 @@ namespace MoShiro.Backend.Storage.Sqlite;
 /// <summary>表结构。版本记录在 <c>PRAGMA user_version</c>；以后的迁移是按版本号追加的内置 SQL。</summary>
 internal static class Schema
 {
-    public const int CurrentVersion = 7;
+    public const int CurrentVersion = 8;
 
     public static void Migrate(SqliteConnection connection)
     {
@@ -108,6 +108,16 @@ internal static class Schema
             connection.Exec("ALTER TABLE agents ADD COLUMN ipv6_diagnostics TEXT");
             connection.Exec("ALTER TABLE probes ADD COLUMN ipv6_diagnostics TEXT");
             connection.Exec("PRAGMA user_version = 7");
+            transaction.Commit();
+        }
+
+        if (version < 8)
+        {
+            // Probe 用加入令牌注册：令牌带种类；Probe 有两把独立的密钥，对等面公钥单独存
+            using SqliteTransaction transaction = connection.BeginTransaction();
+            connection.Exec("ALTER TABLE join_tokens ADD COLUMN kind TEXT NOT NULL DEFAULT ''");
+            connection.Exec("ALTER TABLE probes ADD COLUMN peer_pubkey BLOB");
+            connection.Exec("PRAGMA user_version = 8");
             transaction.Commit();
         }
     }
