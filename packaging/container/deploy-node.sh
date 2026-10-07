@@ -125,7 +125,7 @@ else
   ID_DIR="/etc/moshiro/$ROLE-id"
   if ! in_volume "test -f $ID_DIR/node.json" </dev/null; then
     [ -n "$SERVER" ] && [ -n "$JOIN" ] && [ -n "$NAME" ] || { echo "first deployment needs --server, --join and --name" >&2; exit 1; }
-    "$ENGINE" run --rm --pull=never -v "$V_CFG:/etc/moshiro" --entrypoint /usr/local/bin/fleet-enroll "$IMAGE" \
+    "$ENGINE" run --rm --pull=never --network host -v "$V_CFG:/etc/moshiro" --entrypoint /usr/local/bin/fleet-enroll "$IMAGE" \
       --server "$SERVER" --join "$JOIN" --name "$NAME" --identity-dir "$ID_DIR"
   fi
 fi
