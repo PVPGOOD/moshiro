@@ -19,7 +19,6 @@ const NAMES: Record<string, [string, string]> = {
   'settings.write': ['修改设置', '站点设置、保留策略、重启计划'],
   'update.read': ['查看更新', '版本、发布清单、Backend 更新状态'],
   'update.confirm': ['确认更新', '确认 Backend 更新、请求节点更新'],
-  'release.publish': ['登记发布清单', '给 CI 用，只能做这一件事'],
   'keys.read': ['查看 API 令牌', ''],
   'keys.manage': ['管理 API 令牌', '创建、吊销；只能授予自己拥有的能力'],
   'accounts.manage': ['管理账户', '面板用户、密码'],

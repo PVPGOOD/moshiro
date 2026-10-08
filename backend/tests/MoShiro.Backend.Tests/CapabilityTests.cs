@@ -121,12 +121,4 @@ public sealed class CapabilityTests
         Assert.Contains(catalog["presets"]!.AsArray(), p => p!["id"]!.GetValue<string>() == "all");
         Assert.Contains(catalog["groups"]!.AsArray().SelectMany(g => g!["capabilities"]!.AsArray()), c => c!["id"]!.GetValue<string>() == Capability.FleetRevoke && c["trust"]!.GetValue<bool>());
     }
-
-    [Fact]
-    public async Task ReleaseKey_CanOnlyPublishReleases()
-    {
-        using HttpClient ci = await KeyAsync(Capability.ReleasePublish);
-        Assert.Equal(HttpStatusCode.Forbidden, (await ci.GetAsync("/api/admin/agents")).StatusCode);
-        Assert.Equal(HttpStatusCode.Forbidden, (await ci.GetAsync("/api/admin/backend/update")).StatusCode);
-    }
 }

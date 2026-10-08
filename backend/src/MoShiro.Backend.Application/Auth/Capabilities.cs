@@ -27,7 +27,6 @@ public static class Capability
 
     public const string UpdateRead = "update.read";
     public const string UpdateConfirm = "update.confirm";
-    public const string ReleasePublish = "release.publish";
 
     public const string KeysRead = "keys.read";
     public const string KeysManage = "keys.manage";
@@ -74,7 +73,6 @@ public static class CapabilityCatalog
 
         new(Capability.UpdateRead, "update"),
         new(Capability.UpdateConfirm, "update", false, false, Capability.UpdateRead),
-        new(Capability.ReleasePublish, "update"),
 
         new(Capability.KeysRead, "keys"),
         new(Capability.KeysManage, "keys", false, false, Capability.KeysRead),
@@ -99,7 +97,6 @@ public static class CapabilityCatalog
         new("read-only", [.. All.Where(c => !c.Reserved && c.Id.EndsWith(".read", StringComparison.Ordinal)).Select(c => c.Id)]),
         new("operations", Expand([Capability.PublicRead, Capability.FleetWrite, Capability.TasksWrite, Capability.DataWrite, Capability.SettingsWrite, Capability.UpdateConfirm, Capability.EventsRead, Capability.AuditRead])),
         new("enroll", Expand([Capability.FleetEnroll])),
-        new("ci-release", [Capability.ReleasePublish]),
         new("all", [.. All.Select(c => c.Id)]),
     ];
 
