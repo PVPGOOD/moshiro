@@ -815,7 +815,7 @@
         "tags": [
           "public"
         ],
-        "summary": "Latest host resource usage of every visible agent (no hardware model, no addresses)",
+        "summary": "Latest host resource usage of every visible agent and probe (no hardware model, no addresses)",
         "operationId": "hosts_list",
         "responses": {
           "200": {
@@ -841,16 +841,16 @@
         }
       }
     },
-    "/api/public/agents/{agent_id}/host": {
+    "/api/public/hosts/{node_id}": {
       "get": {
         "tags": [
           "public"
         ],
-        "summary": "Host resource usage history of one agent (columnar, averaged per step)",
+        "summary": "Host resource usage history of one agent or probe (columnar, averaged per step)",
         "operationId": "hosts_history",
         "parameters": [
           {
-            "name": "agent_id",
+            "name": "node_id",
             "in": "path",
             "required": true,
             "schema": {
@@ -6584,7 +6584,8 @@
       },
       "HostItemDto": {
         "required": [
-          "agent_id",
+          "id",
+          "kind",
           "name",
           "online",
           "stale",
@@ -6593,7 +6594,10 @@
         ],
         "type": "object",
         "properties": {
-          "agent_id": {
+          "id": {
+            "type": "string"
+          },
+          "kind": {
             "type": "string"
           },
           "name": {
@@ -6622,7 +6626,7 @@
       },
       "HostSeriesDto": {
         "required": [
-          "agent_id",
+          "id",
           "from",
           "to",
           "step",
@@ -6631,7 +6635,7 @@
         ],
         "type": "object",
         "properties": {
-          "agent_id": {
+          "id": {
             "type": "string"
           },
           "from": {
@@ -7379,6 +7383,10 @@
               "null",
               "string"
             ]
+          },
+          "isp_manual": {
+            "type": "boolean",
+            "default": false
           }
         }
       },
@@ -8202,6 +8210,12 @@
         "type": "object",
         "properties": {
           "name": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "isp": {
             "type": [
               "null",
               "string"

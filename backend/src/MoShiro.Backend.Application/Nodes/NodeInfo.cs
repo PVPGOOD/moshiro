@@ -16,7 +16,8 @@ public sealed record NodeInfo(
     string? Version = null,
     string? Tag = null,
     string? Commit = null,
-    string? BuiltAt = null);
+    string? BuiltAt = null,
+    bool IspManual = false);
 
 /// <summary>
 /// 存起来的完整记录（只给 Backend 内部用）：多了一个「查询用的主机」，用来判断地址变了没有、要不要重新查。

@@ -20,7 +20,8 @@ export interface Host {
 }
 
 export interface HostItem {
-  agent_id: string
+  id: string
+  kind: 'agent' | 'probe'
   name: string
   online: boolean
   stale: boolean
@@ -29,7 +30,7 @@ export interface HostItem {
 }
 
 /**
- * Agent 主机状态的实时订阅：先用 REST 取一次全量，再用 SSE（`hosts` 主题）接收每一次更新。
+ * Agent 和 Probe 主机状态的实时订阅：先用 REST 取一次全量，再用 SSE（`hosts` 主题）接收每一次更新。
  * 连接断开时浏览器会自动重连；重连之后服务端会先推一份当前快照。
  */
 export function useHosts(): { hosts: Map<string, HostItem>; live: boolean } {
@@ -40,18 +41,18 @@ export function useHosts(): { hosts: Map<string, HostItem>; live: boolean } {
     let alive = true
     api
       .get<Page<HostItem>>('/api/public/hosts')
-      .then((page) => alive && setHosts(new Map(page.items.map((i) => [i.agent_id, i]))))
+      .then((page) => alive && setHosts(new Map(page.items.map((i) => [i.id, i]))))
       .catch(() => undefined)
 
     const source = openLive('/api/public/live?topics=hosts,nodes')
     source.onopen = () => setLive(true)
     source.onerror = () => setLive(false)
     source.addEventListener('host', (event) => {
-      const data = JSON.parse((event as MessageEvent<string>).data) as { agent_id: string; online: boolean; host: Host }
+      const data = JSON.parse((event as MessageEvent<string>).data) as { id: string; kind: 'agent' | 'probe'; online: boolean; host: Host }
       setHosts((previous) => {
         const next = new Map(previous)
-        const old = previous.get(data.agent_id)
-        next.set(data.agent_id, { agent_id: data.agent_id, name: old?.name ?? data.agent_id, online: data.online, stale: false, last_seen_at: data.host.at, host: data.host })
+        const old = previous.get(data.id)
+        next.set(data.id, { id: data.id, kind: data.kind, name: old?.name ?? data.id, online: data.online, stale: false, last_seen_at: data.host.at, host: data.host })
         return next
       })
     })

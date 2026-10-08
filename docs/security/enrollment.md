@@ -100,10 +100,10 @@ Probe 启动
 
 ## Agent 的本地配置：主机状态上报
 
-`agent.json` 的 `reporting` 段（面板无法修改）：
+`agent.json` 和 `probe.json` 的 `reporting` 段（面板无法修改）：
 
 ```json
 { "reporting": { "host_stats": true, "host_interval_s": 2 } }
 ```
 
-`host_stats` 为 true（默认）时，Agent 每隔 `host_interval_s` 秒用 `moshiro.host` 上报一份主机资源占用的汇总数字（CPU、内存、根分区、网卡累计流量与网速、运行时长；没有型号、主机名、IP）；设为 false 就一个字也不上报。
+`host_stats` 为 true（默认）时，Agent 和 Probe 每隔 `host_interval_s` 秒用 `moshiro.host` 上报一份主机资源占用的汇总数字（CPU、内存、根分区、网卡累计流量与网速、运行时长；没有型号、主机名、IP）；设为 false 就一个字也不上报。
