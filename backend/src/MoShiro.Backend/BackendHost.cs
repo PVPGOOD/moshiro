@@ -19,7 +19,7 @@ public static class BackendHost
     public const string ConfigurationSection = "MoShiro";
     public const int MaxRequestBodyBytes = 64 * 1024;
 
-    public static WebApplication Build(string[] args, Action<BackendOptions>? configureOptions = null, TimeProvider? time = null)
+    public static WebApplication Build(string[] args, Action<BackendOptions>? configureOptions = null, TimeProvider? time = null, Action<IServiceCollection>? configureServices = null)
     {
         WebApplicationBuilder builder = WebApplication.CreateSlimBuilder(args);
 
@@ -51,6 +51,7 @@ public static class BackendHost
         services.AddMoShiroApplication(options);
         services.AddMoShiroGateway();
         services.AddMoShiroApi();
+        configureServices?.Invoke(services); // 测试替换发布公钥这类服务
 
         WebApplication app = builder.Build();
         // 静默死亡的 Agent（断电、断网）不会关闭连接：15 秒一个 Ping，20 秒没有 Pong 就关闭，这样面板上的在线状态才可信

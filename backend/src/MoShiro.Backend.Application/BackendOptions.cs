@@ -22,11 +22,6 @@ public sealed class BackendOptions
     public string? BackendUpdateStatusDirectory { get; set; }
 
     /// <summary>
-    /// 节点二进制绑定的策略：<c>enforce</c>（默认）二进制和绑定不符、又不在 CI 签名的更新清单里就拒绝连接；<c>warn</c> 只记录不拒绝；<c>off</c> 不检查。
-    /// </summary>
-    public string BinaryPolicy { get; set; } = "enforce";
-
-    /// <summary>
     /// 每个 Agent 和 Probe 都必须有属主（passkey）：创建加入码时必须已经建立信任根，并且至少选一把操作员集合里的 passkey 作为属主。
     /// 属主是节点敏感内容（extension 会话、加密数据）绑定的人，装上时固定在节点本地，面板改不了。默认开；没有信任根的老部署才需要关掉。
     /// </summary>

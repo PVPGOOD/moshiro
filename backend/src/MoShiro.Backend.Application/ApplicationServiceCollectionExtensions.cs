@@ -40,9 +40,7 @@ public static class ApplicationServiceCollectionExtensions
         services.AddSingleton<ServerIdentityService>();
         services.AddSingleton<SetupService>();
         services.AddSingleton<ReleaseFeed>();
-        services.AddSingleton<BinaryBindingService>();
         services.AddSingleton<NodeOwnerService>();
-        services.AddSingleton<Fleet.Server.IBinaryAttestor>(sp => sp.GetRequiredService<BinaryBindingService>());
         services.AddSingleton<Fleet.Server.IServerIdentity>(sp => sp.GetRequiredService<ServerIdentityService>());
         services.AddSingleton<TrustService>();
         services.AddSingleton<Fleet.Server.IOperatorTrustSource>(sp => sp.GetRequiredService<TrustService>());

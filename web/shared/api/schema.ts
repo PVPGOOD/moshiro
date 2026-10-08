@@ -389,7 +389,7 @@ export interface paths {
         /** The latest signed release manifest of each component */
         get: operations["releases_list"];
         put?: never;
-        /** Register a CI-signed release manifest; online nodes get it right away (their updaters verify the signature). Admin or release tokens */
+        /** Register a CI-signed release manifest (the signature is checked against the release key); online nodes get it right away. Admin or release tokens */
         post: operations["releases_publish"];
         delete?: never;
         options?: never;
@@ -1001,23 +1001,6 @@ export interface paths {
         /** Ask an online agent or probe to install the release it has been offered */
         post: operations["nodes_update"];
         delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/admin/nodes/{id}/binary": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        post?: never;
-        /** Accept the node's current binary: clear its binding so the next handshake binds it again */
-        delete: operations["nodes_binary_clear"];
         options?: never;
         head?: never;
         patch?: never;
@@ -1715,17 +1698,6 @@ export interface components {
             version: number | string;
             needs: string[];
         };
-        NodeBinaryDto: {
-            sha256: string;
-            signed: boolean;
-            /** Format: int64 */
-            seq: number | string;
-            /** Format: date-time */
-            bound_at: unknown;
-            violation: null | string;
-            /** Format: date-time */
-            violation_at: unknown;
-        };
         NodeBuildDto: {
             id: string;
             kind: string;
@@ -1737,7 +1709,6 @@ export interface components {
             commit: null | string;
             built_at: null | string;
             update?: null | components["schemas"]["NodeUpdateDto"];
-            binary?: null | components["schemas"]["NodeBinaryDto"];
             owners?: null | components["schemas"]["NodeOwnerDto"][];
         };
         NodeInfoDto: {
@@ -5727,46 +5698,6 @@ export interface operations {
             };
             /** @description Conflict */
             409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["ProblemDto"];
-                };
-            };
-        };
-    };
-    nodes_binary_clear: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description No Content */
-            204: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": unknown;
-                };
-            };
-            /** @description Unauthorized */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["ProblemDto"];
-                };
-            };
-            /** @description Forbidden */
-            403: {
                 headers: {
                     [name: string]: unknown;
                 };

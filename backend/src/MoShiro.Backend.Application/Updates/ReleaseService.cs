@@ -45,12 +45,17 @@ public sealed partial class ReleaseService : IDisposable
 
     public void Dispose() => BackendGate.Dispose();
 
-    /// <summary>登记一份新清单并推给在线的同类节点。只要格式对、<c>seq</c> 比现有的新就收下（签名由节点验证）。</summary>
+    /// <summary>登记一份新清单并推给在线的同类节点。格式对、带 CI 发布密钥的有效签名、<c>seq</c> 比现有的新才收下；所有登记入口（CI、镜像仓库、管理员）都走这里，所以没有不验签的路径。节点的更新器之后还会用本机公钥再验一次。</summary>
     public async ValueTask<Result<ReleaseOffer>> PublishAsync(string manifest, string signature, CancellationToken ct)
     {
         if (!TryParse(manifest, signature, out ReleaseOffer? offer, out string? problem))
         {
             return ValidationError.Fail<ReleaseOffer>("manifest", problem);
+        }
+
+        if (!ReleaseSignature.Verify(_key.Pem, manifest, signature))
+        {
+            return Result<ReleaseOffer>.Fail(MoShiroErrors.Forbidden, "the manifest does not carry a valid release signature");
         }
 
         await BackendGate.WaitAsync(ct);

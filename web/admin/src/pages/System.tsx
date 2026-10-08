@@ -1,7 +1,7 @@
 import { Download, KeyRound, Plus, Trash2 } from 'lucide-react'
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { api } from '@shared/api/client'
-import type { AgentDto, ApiTokenDto, BuildInfoDto, NodeBinaryDto, NodeOwnerDto, CapabilityCatalogDto, MeDto, PasskeyDto, NodeUpdateDto, ReleaseDto, CreatedApiTokenDto, AuditDto, EventDto, Page, ProbeDto, RawChunkMetaDto, RecomputeDto, SettingDto, UserDto } from '@shared/api/types'
+import type { AgentDto, ApiTokenDto, BuildInfoDto, NodeOwnerDto, CapabilityCatalogDto, MeDto, PasskeyDto, NodeUpdateDto, ReleaseDto, CreatedApiTokenDto, AuditDto, EventDto, Page, ProbeDto, RawChunkMetaDto, RecomputeDto, SettingDto, UserDto } from '@shared/api/types'
 import { fmtBuiltAt, frontendBuild } from '@shared/buildInfo'
 import { fmtNum, fmtTime } from '@shared/format'
 import { translateSetting } from '@shared/i18n'
@@ -208,10 +208,6 @@ const UPDATE_STATE: Record<string, { text: string; tone: '' | 'ok' | 'warn' | 'b
 }
 
 /**
- * 节点二进制的绑定：第一次握手成功时绑定它正在运行的二进制的哈希，之后对不上又不在 CI 签名的更新清单里就拒绝连接。
- * 「已签名」表示哈希出现在一份 CI 签名的清单里；否则只是首次握手时记下的。不符时可以确认当前的二进制是自己要的（比如手工升级了）。
- */
-/**
  * 节点的属主：节点自己要求有属主（passkey），安装时固定在本地；面板顺着它报上来的凭证 id 反查出绑定在哪个账户的哪把 passkey 上。
  * 以后给节点更多接口和操作（web ssh、加密内容）时，只认这些 passkey。
  */
@@ -224,22 +220,6 @@ function OwnerCell({ owners }: { owners?: NodeOwnerDto[] | null }) {
           <span title={o.credential_id}>{o.passkey ? `${o.passkey}${o.account ? ` · ${o.account}` : ''}` : '未知凭证'}</span>
         </Chip>
       ))}
-    </span>
-  )
-}
-
-function BinaryCell({ binary, busy, onAccept }: { binary?: NodeBinaryDto | null; busy: boolean; onAccept: () => void }) {
-  if (!binary) return <span className="faint">未绑定</span>
-  const short = binary.sha256.slice(0, 10)
-  return (
-    <span className="row" style={{ gap: 8 }} title={binary.violation ?? binary.sha256}>
-      {binary.violation ? <Chip tone="bad">不符</Chip> : <Chip tone={binary.signed ? 'ok' : ''}>{binary.signed ? '已签名' : '首次绑定'}</Chip>}
-      <span className="mono muted">{short}</span>
-      {binary.violation ? (
-        <button type="button" className="btn small" disabled={busy} onClick={onAccept} title="清除绑定，节点下一次连接时重新绑定当前的二进制">
-          接受当前二进制
-        </button>
-      ) : null}
     </span>
   )
 }
@@ -310,7 +290,6 @@ function Versions() {
             <th>构建时间</th>
             <th>系统</th>
             <th>更新</th>
-            <th>二进制</th>
             <th>属主</th>
           </tr>
         </thead>
@@ -332,9 +311,6 @@ function Versions() {
               <td className="muted">{[n.os_name, n.arch].filter(Boolean).join(' / ') || <span className="faint">—</span>}</td>
               <td>
                 <UpdateCell update={n.update} busy={busy} onUpdate={() => requestUpdate([n.id])} />
-              </td>
-              <td>
-                <BinaryCell binary={n.binary} busy={busy} onAccept={() => void run(async () => { await api.del(`/api/admin/nodes/${n.id}/binary`); info.reload() }, '已清除绑定，节点下一次连接时重新绑定')} />
               </td>
               <td>
                 <OwnerCell owners={n.owners} />
