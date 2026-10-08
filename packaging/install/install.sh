@@ -54,7 +54,7 @@ volume="moshiro-$ROLE-config"
 linux=0
 [ "$(uname -s)" = Linux ] && linux=1
 
-if [ "${MOSHIRO_DRY_RUN:-}" != 1 ] && eng inspect "$container" >/dev/null 2>&1 </dev/null; then
+if [ "${MOSHIRO_DRY_RUN:-}" != 1 ] && eng container inspect "$container" >/dev/null 2>&1 </dev/null; then
   eng start "$container" >/dev/null </dev/null
   say "$container is already installed and running."
   say "reinstall: $engine rm -f $container && $engine volume rm $volume   (then run the install command again)"
@@ -141,7 +141,7 @@ fi
 # 等注册完成：第一次启动会用上面的令牌注册，成功之后才算装好
 i=0
 while [ "$i" -lt 30 ]; do
-  state="$(eng inspect -f '{{.State.Running}}' "$container" 2>/dev/null </dev/null || echo false)"
+  state="$(eng container inspect -f '{{.State.Running}}' "$container" 2>/dev/null </dev/null || echo false)"
   logs="$(eng logs "$container" 2>&1 </dev/null || true)"
   case "$logs" in
     *"link up"*) say "done: $ROLE '$name' is online. It shows up in the panel now."; say "logs: $engine logs -f $container"; exit 0 ;;
