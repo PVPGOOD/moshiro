@@ -4,6 +4,8 @@
 set -eu
 
 role="${MOSHIRO_ROLE:?MOSHIRO_ROLE is set by the image}"
+# compose 默认用宿主网络；Docker Desktop（没有宿主网络）的 .env 里写 MOSHIRO_NETWORK_SCOPE=container
+export MOSHIRO_NETWORK_SCOPE="${MOSHIRO_NETWORK_SCOPE:-host}"
 dir=/etc/moshiro
 identity="$dir/$role-id"
 config="$dir/$role.json"
@@ -15,6 +17,7 @@ if [ ! -f "$identity/node.json" ]; then
     echo "first start: set MOSHIRO_SERVER and MOSHIRO_JOIN in .env (the panel shows the complete content)" >&2
     exit 1
   fi
+  echo "enrolling as '$MOSHIRO_NAME' (1-64 letters, digits, . _ - ; set MOSHIRO_NAME in .env to choose another)" >&2
   # 每个节点都必须有属主（passkey）：信任根指纹和属主缺一个就不注册
   if [ -z "${MOSHIRO_GENESIS:-}" ] || [ -z "${MOSHIRO_CONTROLLERS:-}" ]; then
     if [ "${MOSHIRO_ALLOW_NO_OWNER:-}" != 1 ]; then

@@ -134,7 +134,6 @@ public sealed class JoinTokenService
                 lines.Add("MOSHIRO_NETWORK_SCOPE=container");
             }
 
-            lines.Add("# MOSHIRO_NAME=节点名字（不写就用主机名；名字被占用时在这里改）");
             return string.Join('\n', lines);
         }
 

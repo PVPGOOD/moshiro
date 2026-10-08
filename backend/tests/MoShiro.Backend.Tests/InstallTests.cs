@@ -107,6 +107,9 @@ public sealed class InstallTests
         Assert.Contains("no-new-privileges:true", body, StringComparison.Ordinal);
         Assert.Contains("- ALL", body, StringComparison.Ordinal); // cap_drop
         Assert.DoesNotContain("jt_", body, StringComparison.Ordinal); // 没有任何一次性的值
+        // 参数只从 .env 原样传进容器：podman-compose 不替换环境变量里的默认值，写成 ${变量:-默认值} 会把字面量传给节点
+        Assert.Contains("env_file:", body, StringComparison.Ordinal);
+        Assert.DoesNotContain(":-}", body, StringComparison.Ordinal);
     }
 
     [Theory]
