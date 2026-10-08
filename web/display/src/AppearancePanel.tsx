@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { APPEARANCE_DEFAULTS, APPEARANCE_RANGES, resetAppearance, setAppearance, useAppearance, type AppearanceSettings } from './appearance'
+import { PHOTO_GROUPS, PHOTOS } from './backgrounds'
 
 type Tab = 'weather' | 'background'
 
@@ -8,6 +9,8 @@ type SliderName = keyof typeof APPEARANCE_RANGES
 interface Slider {
   name: SliderName
   label: string
+  /** 悬停提示。 */
+  hint?: string
   /** 数值怎么显示：默认是百分比。 */
   format?: (value: number) => string
 }
@@ -29,17 +32,18 @@ const WEATHER_SWITCHES: { name: 'mouse' | 'bullet'; label: string; hint: string 
 ]
 
 const BACKGROUND_SLIDERS: Slider[] = [
-  { name: 'bgBlur', label: '模糊', format: (value) => `${value}px` },
+  { name: 'bgBlur', label: '再模糊', format: (value) => `${value}px` },
   { name: 'parallax', label: '晃动' },
+  { name: 'bgVeil', label: '遮罩', hint: '盖在背景图上的那层灰色（暗色）/ 白色（亮色），0% 就是不盖' },
 ]
 
 const WEATHER_KEYS: (keyof AppearanceSettings)[] = ['enabled', 'density', 'speed', 'wind', 'size', 'blur', 'opacity', 'bullet', 'mouse']
-const BACKGROUND_KEYS: (keyof AppearanceSettings)[] = ['bgBlur', 'parallax']
+const BACKGROUND_KEYS: (keyof AppearanceSettings)[] = ['photo', 'bgBlurred', 'bgBlur', 'bgOriginal', 'sway', 'parallax', 'bgVeil']
 
 function SliderRow({ slider, settings, disabled }: { slider: Slider; settings: AppearanceSettings; disabled?: boolean }) {
-  const { name, label, format = percent } = slider
+  const { name, label, hint, format = percent } = slider
   return (
-    <label className="appearance-row">
+    <label className="appearance-row" title={hint}>
       <span>{label}</span>
       <input type="range" {...APPEARANCE_RANGES[name]} value={settings[name]} disabled={disabled} onChange={(event) => setAppearance({ [name]: Number(event.target.value) })} />
       <output>{format(settings[name])}</output>
@@ -111,9 +115,31 @@ export function AppearancePanel() {
           </div>
         ) : (
           <div className="appearance-body" key="background">
-            {BACKGROUND_SLIDERS.map((slider) => (
-              <SliderRow key={slider.name} slider={slider} settings={settings} />
+            {PHOTO_GROUPS.map((group) => (
+              <div key={group} role="group" aria-label={group}>
+                <div className="appearance-group-title">{group}</div>
+                <div className="appearance-choices">
+                  {PHOTOS.filter((photo) => photo.group === group).map(({ id, label, light }) => (
+                    <button key={id} type="button" className="appearance-choice" aria-pressed={settings.photo === id} onClick={() => setAppearance({ photo: id })}>
+                      <img src={light.blur} alt="" loading="lazy" />
+                      {label}
+                    </button>
+                  ))}
+                </div>
+              </div>
             ))}
+            <SwitchRow label="背景模糊" hint="关掉就换成不模糊的图" checked={settings.bgBlurred} onChange={(bgBlurred) => setAppearance({ bgBlurred })} />
+            <SliderRow slider={BACKGROUND_SLIDERS[0]} settings={settings} disabled={!settings.bgBlurred} />
+            <SwitchRow
+              label="不压缩"
+              hint="背景模糊关着时：开是加载没压缩的原图（每张约 2MB），关是压缩过的（不到 300KB）"
+              checked={settings.bgOriginal}
+              disabled={settings.bgBlurred}
+              onChange={(bgOriginal) => setAppearance({ bgOriginal })}
+            />
+            <SwitchRow label="背景晃动" hint="关掉就不跟着鼠标晃" checked={settings.sway} onChange={(sway) => setAppearance({ sway })} />
+            <SliderRow slider={BACKGROUND_SLIDERS[1]} settings={settings} disabled={!settings.sway} />
+            <SliderRow slider={BACKGROUND_SLIDERS[2]} settings={settings} />
           </div>
         )}
         <button type="button" className="appearance-reset" disabled={!changed} tabIndex={open ? 0 : -1} onClick={() => resetAppearance(keys)}>
