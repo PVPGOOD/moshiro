@@ -1,3 +1,5 @@
+import { useRef } from 'react'
+import avatar from './assets/avatar.png'
 import { BuildFooter } from './BuildFooter'
 import { NavLink, Navigate, Route, Routes, useLocation, useParams } from 'react-router-dom'
 import { SourceButton, ThemeToggle } from '@shared/ui'
@@ -22,10 +24,13 @@ export function App() {
             <NavLink to={`/${familyQuery}`} end className={({ isActive }) => (isActive ? 'active' : '')}>
               总览
             </NavLink>
+          <NavLink to={`/${familyQuery}`} className="brand">
+            <img className="brand-logo" src={avatar} alt="" width={36} height={36} />
+            <span>MoShiro</span>
+          </NavLink>
             <NavLink to={`/compare${familyQuery}`} className={({ isActive }) => (isActive ? 'active' : '')}>
               对比
             </NavLink>
-            <a href="/admin/">管理</a>
           </nav>
           <SourceButton variant="status" />
           <ThemeToggle />
