@@ -38,6 +38,14 @@ const BACKGROUND_SLIDERS: Slider[] = [
 ]
 
 const WEATHER_KEYS: (keyof AppearanceSettings)[] = ['enabled', 'density', 'speed', 'wind', 'size', 'blur', 'opacity', 'bullet', 'mouse']
+type Quality = 'blur' | 'sharp' | 'original'
+
+const QUALITY_OPTIONS: { value: Quality; label: string; hint: string }[] = [
+  { value: 'blur', label: '模糊', hint: '预先模糊过的图，最小（约 200–400KB）' },
+  { value: 'sharp', label: '清晰', hint: '不模糊，压缩过的图（约 200–400KB）' },
+  { value: 'original', label: '原图', hint: '不模糊，没压缩的原图（每张约 0.3–2MB，PNG 的更大）' },
+]
+
 const BACKGROUND_KEYS: (keyof AppearanceSettings)[] = ['photo', 'bgBlurred', 'bgBlur', 'bgOriginal', 'sway', 'parallax', 'bgVeil']
 
 function SliderRow({ slider, settings, disabled }: { slider: Slider; settings: AppearanceSettings; disabled?: boolean }) {
@@ -89,6 +97,9 @@ export function AppearancePanel() {
     }
   }, [open])
 
+  // 画质：模糊 / 清晰（不模糊，压缩）/ 原图（不模糊，没压缩）
+  const quality: Quality = settings.bgBlurred ? 'blur' : settings.bgOriginal ? 'original' : 'sharp'
+  const setQuality = (value: Quality) => setAppearance({ bgBlurred: value === 'blur', bgOriginal: value === 'original' })
   const keys = tab === 'weather' ? WEATHER_KEYS : BACKGROUND_KEYS
   const changed = keys.some((name) => settings[name] !== APPEARANCE_DEFAULTS[name])
 
@@ -128,15 +139,17 @@ export function AppearancePanel() {
                 </div>
               </div>
             ))}
-            <SwitchRow label="背景模糊" hint="关掉就换成不模糊的图" checked={settings.bgBlurred} onChange={(bgBlurred) => setAppearance({ bgBlurred })} />
-            <SliderRow slider={BACKGROUND_SLIDERS[0]} settings={settings} disabled={!settings.bgBlurred} />
-            <SwitchRow
-              label="不压缩"
-              hint="背景模糊关着时：开是加载没压缩的原图（每张约 2MB），关是压缩过的（不到 300KB）"
-              checked={settings.bgOriginal}
-              disabled={settings.bgBlurred}
-              onChange={(bgOriginal) => setAppearance({ bgOriginal })}
-            />
+            <div className="appearance-row appearance-row-segment" role="group" aria-label="背景画质">
+              <span>画质</span>
+              <div className="appearance-segment">
+                {QUALITY_OPTIONS.map(({ value, label, hint }) => (
+                  <button key={value} type="button" title={hint} aria-pressed={quality === value} onClick={() => setQuality(value)}>
+                    {label}
+                  </button>
+                ))}
+              </div>
+            </div>
+            <SliderRow slider={BACKGROUND_SLIDERS[0]} settings={settings} disabled={quality !== 'blur'} />
             <SwitchRow label="背景晃动" hint="关掉就不跟着鼠标晃" checked={settings.sway} onChange={(sway) => setAppearance({ sway })} />
             <SliderRow slider={BACKGROUND_SLIDERS[1]} settings={settings} disabled={!settings.sway} />
             <SliderRow slider={BACKGROUND_SLIDERS[2]} settings={settings} />
