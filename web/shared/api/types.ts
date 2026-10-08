@@ -40,6 +40,7 @@ export type ParamDto = Narrow<S['ParamDto']>
 export type MetricDto = Narrow<S['MetricDto']>
 export type JoinTokenDto = Narrow<S['JoinTokenDto']>
 export type CreatedJoinTokenDto = Narrow<S['CreatedJoinTokenDto']>
+export type ComposeInstallDto = Narrow<S['ComposeInstallDto']>
 export type ApiTokenDto = Narrow<S['ApiTokenDto']>
 export type CreatedApiTokenDto = Narrow<S['CreatedApiTokenDto']>
 export type CapabilityCatalogDto = Narrow<S['CapabilityCatalogDto']>

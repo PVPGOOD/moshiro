@@ -1,15 +1,29 @@
-# Docker 和 rootless/rootful Podman 共用。配置、身份和缓存保存在命名 volume 中。
-# docker compose up -d / podman compose up -d（Podman 以普通用户执行即可 rootless）。
-# 首次注册、配置导入和自动更新见 docs/ops/deployment.md。
+# MoShiro Probe。Docker 和 rootless/rootful Podman 共用。
+#
+# 用法（面板「添加 Probe」会给出带好参数的 .env 内容）：
+#   mkdir moshiro-probe && cd moshiro-probe
+#   把面板给的 .env 内容存成 .env，再下载本文件为 compose.yaml
+#   podman compose up -d            # Docker 用 docker compose
+# 更新：podman compose pull && podman compose up -d      （身份和配置在命名卷里，不会动）
+# 固定版本：在 .env 里写 MOSHIRO_VERSION=0.3.3；想要更严，写成 MOSHIRO_VERSION=0.3.3@sha256:<digest>。
+# macOS、Windows 的 Docker Desktop 没有宿主网络：面板给的 .env 里已经写了 MOSHIRO_NETWORK_MODE=bridge。
+# 说明见 docs/ops/deployment.md。
 services:
   probe:
-    image: ${MOSHIRO_IMAGE:-registry.oeo.one/moshiro/moshiro-probe}:${MOSHIRO_VERSION:-0.1.1}
+    image: ${MOSHIRO_IMAGE:-registry.oeo.one/moshiro/moshiro-probe}:${MOSHIRO_VERSION:-latest}
     container_name: moshiro-probe
     restart: unless-stopped
     init: true
-    network_mode: host
+    network_mode: ${MOSHIRO_NETWORK_MODE:-host}
     environment:
-      MOSHIRO_NETWORK_SCOPE: host
+      # 只在第一次启动时用来注册（身份写进 probe-config 卷之后，.env 里的 MOSHIRO_JOIN 就可以删掉）
+      MOSHIRO_SERVER: ${MOSHIRO_SERVER:-}
+      MOSHIRO_JOIN: ${MOSHIRO_JOIN:-}
+      MOSHIRO_NAME: ${MOSHIRO_NAME:-}
+      MOSHIRO_GENESIS: ${MOSHIRO_GENESIS:-}
+      MOSHIRO_CONTROLLERS: ${MOSHIRO_CONTROLLERS:-}
+      MOSHIRO_ALLOW_NO_OWNER: ${MOSHIRO_ALLOW_NO_OWNER:-}
+      MOSHIRO_NETWORK_SCOPE: ${MOSHIRO_NETWORK_SCOPE:-host}
     volumes:
       - probe-config:/etc/moshiro
       - probe-status:/etc/moshiro/update-status:ro

@@ -4966,6 +4966,40 @@
         }
       }
     },
+    "/install/compose/{file}": {
+      "get": {
+        "tags": [
+          "ops"
+        ],
+        "summary": "The static compose file of agent, probe or backend (agent.yaml, probe.yaml, backend.yaml; same bytes for everyone)",
+        "operationId": "install_compose",
+        "parameters": [
+          {
+            "name": "file",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDto"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/install.ps1": {
       "get": {
         "tags": [
@@ -5796,6 +5830,37 @@
           }
         }
       },
+      "ComposeInstallDto": {
+        "required": [
+          "env",
+          "url",
+          "sha256",
+          "linux",
+          "macos",
+          "windows"
+        ],
+        "type": "object",
+        "properties": {
+          "env": {
+            "type": "string"
+          },
+          "url": {
+            "type": "string"
+          },
+          "sha256": {
+            "type": "string"
+          },
+          "linux": {
+            "type": "string"
+          },
+          "macos": {
+            "type": "string"
+          },
+          "windows": {
+            "type": "string"
+          }
+        }
+      },
       "ConfirmBackendUpdateRequest": {
         "required": [
           "seq"
@@ -6029,7 +6094,8 @@
         "required": [
           "token",
           "plaintext",
-          "install_commands"
+          "install_commands",
+          "compose"
         ],
         "type": "object",
         "properties": {
@@ -6041,6 +6107,9 @@
           },
           "install_commands": {
             "$ref": "#/components/schemas/InstallCommandsDto"
+          },
+          "compose": {
+            "$ref": "#/components/schemas/ComposeInstallDto"
           }
         }
       },

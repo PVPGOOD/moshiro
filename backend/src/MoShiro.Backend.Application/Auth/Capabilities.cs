@@ -102,8 +102,6 @@ public static class CapabilityCatalog
 
     public static bool IsKnown(string id) => s_byId.ContainsKey(id);
 
-    public static CapabilityInfo? Find(string id) => s_byId.GetValueOrDefault(id);
-
     /// <summary>补上蕴含的能力（写蕴含读），去重并排序，结果稳定。</summary>
     public static IReadOnlyList<string> Expand(IEnumerable<string> ids)
     {

@@ -28,8 +28,6 @@ public sealed class HotLayer
 
     public void MarkReady() => _ready = true;
 
-    public IEnumerable<(NodeId Agent, string Series)> Keys => _rings.Keys;
-
     /// <summary>评估一个块并合并进热层。同一个块重复合并（例如回填与实时竞争）会被忽略。</summary>
     public void Merge(NodeId agent, string series, RawChunk chunk)
     {
@@ -92,27 +90,6 @@ public sealed class HotLayer
         }
 
         return result;
-    }
-
-    public int BucketCount(NodeId agent, string series)
-    {
-        if (!_rings.TryGetValue((agent, series), out Ring? ring))
-        {
-            return 0;
-        }
-
-        lock (ring)
-        {
-            return ring.Buckets.Count;
-        }
-    }
-
-    public void Remove(NodeId agent)
-    {
-        foreach ((NodeId Agent, string Series) key in _rings.Keys.Where(k => k.Agent == agent).ToList())
-        {
-            _rings.TryRemove(key, out _);
-        }
     }
 
     private static void Prune(Ring ring, long cutoff)

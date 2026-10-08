@@ -194,8 +194,6 @@ public sealed partial class ReleaseService : IDisposable
 
     public UpdateStatus? StatusOf(NodeId node) => _status.TryGetValue(node.Value, out UpdateStatus? status) ? status : null;
 
-    public void Forget(NodeId node) => _status.TryRemove(node.Value, out _);
-
     private IEnumerable<NodeId> OnlineOf(string component) => _gateway.OnlineNodes.Where(n => ComponentOf(n) == component);
 
     internal static string? ComponentOf(NodeId node) =>

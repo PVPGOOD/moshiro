@@ -1178,6 +1178,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/install/compose/{file}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The static compose file of agent, probe or backend (agent.yaml, probe.yaml, backend.yaml; same bytes for everyone) */
+        get: operations["install_compose"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/install.ps1": {
         parameters: {
             query?: never;
@@ -1407,6 +1424,14 @@ export interface components {
                 [key: string]: null | number | string;
             };
         };
+        ComposeInstallDto: {
+            env: string;
+            url: string;
+            sha256: string;
+            linux: string;
+            macos: string;
+            windows: string;
+        };
         ConfirmBackendUpdateRequest: {
             /** Format: int64 */
             seq: number | string;
@@ -1459,6 +1484,7 @@ export interface components {
             token: components["schemas"]["JoinTokenDto"];
             plaintext: string;
             install_commands: components["schemas"]["InstallCommandsDto"];
+            compose: components["schemas"]["ComposeInstallDto"];
         };
         DimensionDto: {
             id: string;
@@ -6157,6 +6183,35 @@ export interface operations {
             };
             header?: never;
             path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDto"];
+                };
+            };
+        };
+    };
+    install_compose: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                file: string;
+            };
             cookie?: never;
         };
         requestBody?: never;

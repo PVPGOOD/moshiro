@@ -45,8 +45,6 @@ public sealed class LiveHub
 {
     private readonly ConcurrentDictionary<LiveSubscription, byte> _subscriptions = new();
 
-    public int SubscriberCount => _subscriptions.Count;
-
     public LiveSubscription Subscribe()
     {
         var subscription = new LiveSubscription(this);
