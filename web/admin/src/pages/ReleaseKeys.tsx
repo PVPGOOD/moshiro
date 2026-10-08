@@ -7,7 +7,7 @@ import { Chip, Confirm, CopyButton, ErrorNotice, Field, useAction } from '@share
 const KEYGEN = `openssl ecparam -name prime256v1 -genkey -noout -out release.key
 openssl ec -in release.key -pubout -out release.pub.pem`
 
-const SIGN = `# manifest.json 是一行扁平的 JSON（字段见 docs/deployment.md），对它的原始字节签名：
+const SIGN = `# manifest.json 是一行扁平的 JSON（字段见 docs/ops/deployment.md），对它的原始字节签名：
 openssl dgst -sha256 -sign release.key -out manifest.sig.bin manifest.json
 base64 -w0 manifest.sig.bin > manifest.sig`
 

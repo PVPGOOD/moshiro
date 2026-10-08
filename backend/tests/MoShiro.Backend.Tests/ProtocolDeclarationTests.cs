@@ -39,7 +39,7 @@ public sealed class ProtocolDeclarationTests
     public void EveryDeclaredMethod_IsDocumented()
     {
         string root = FindRoot();
-        string docs = File.ReadAllText(Path.Combine(root, "docs", "protocol.md")) + File.ReadAllText(Path.Combine(root, "backend", "fleet", "README.md"));
+        string docs = File.ReadAllText(Path.Combine(root, "docs", "design", "protocol.md")) + File.ReadAllText(Path.Combine(root, "backend", "fleet", "README.md"));
         string[] missing = [.. s_table.Methods.Select(m => m.Name).Distinct().Where(n => !docs.Contains($"`{n}`", StringComparison.Ordinal))];
         Assert.Empty(missing);
     }
@@ -84,7 +84,7 @@ public sealed class ProtocolDeclarationTests
     private static string FindRoot()
     {
         string? dir = AppContext.BaseDirectory;
-        while (dir is not null && !File.Exists(Path.Combine(dir, "docs", "protocol.md")))
+        while (dir is not null && !File.Exists(Path.Combine(dir, "docs", "design", "protocol.md")))
         {
             dir = Path.GetDirectoryName(dir);
         }

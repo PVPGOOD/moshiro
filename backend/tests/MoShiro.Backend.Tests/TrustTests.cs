@@ -15,7 +15,7 @@ namespace MoShiro.Backend.Tests;
 
 /// <summary>
 /// 信任根：操作员（passkey）签操作员集合；安装命令里带着创世指纹和属主（都是公开值），节点注册时验证面板的集合并固定在本地。
-/// 设计见 docs/access.md 第 7 节。
+/// 设计见 docs/security/access.md 第 8 节。
 /// </summary>
 [Collection("probe-e2e")]
 public sealed class TrustTests

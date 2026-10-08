@@ -11,7 +11,7 @@
 #
 # Backend 只支持 Podman，更新策略固定为 manual（管理端确认），监听宿主网络的 --port。
 # 需要 root、systemd，以及 Podman 或 Docker；脚本要和 packaging/ 里的 systemd/、update/ 放在一起。
-# rootless Podman 见 docs/deployment.md。
+# rootless Podman 见 docs/ops/deployment.md。
 set -eu
 
 usage() {
@@ -45,7 +45,7 @@ while [ $# -gt 0 ]; do
     *) usage ;;
   esac
 done
-[ "$(id -u)" -eq 0 ] || { echo "run as root (rootless Podman: see docs/deployment.md)" >&2; exit 1; }
+[ "$(id -u)" -eq 0 ] || { echo "run as root (rootless Podman: see docs/ops/deployment.md)" >&2; exit 1; }
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
 PACKAGING="$(cd "$HERE/.." && pwd)"

@@ -1,6 +1,6 @@
 # Docker 和 rootless/rootful Podman 共用。配置、身份和缓存保存在命名 volume 中。
 # docker compose up -d / podman compose up -d（Podman 以普通用户执行即可 rootless）。
-# 首次注册、配置导入和自动更新见 docs/deployment.md。
+# 首次注册、配置导入和自动更新见 docs/ops/deployment.md。
 services:
   probe:
     image: ${MOSHIRO_IMAGE:-registry.oeo.one/moshiro/moshiro-probe}:${MOSHIRO_VERSION:-0.1.1}
