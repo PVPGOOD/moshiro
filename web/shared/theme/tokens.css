@@ -48,6 +48,10 @@
   --glass-shade: var(--app-shadow); /* 投影 */
   --glass-veil: var(--app-bg);     /* 盖在背景图上的那层底色 */
 
+  /* 雪花的颜色：亮色背景是白的，纯白的雪看不见，所以用偏蓝的灰；暗色就是白色 */
+  --weather-core: #f3f7ff; /* 不用纯白：带一点点冷色的白 */
+  --weather-halo: #bfd0f0; /* 粒子边缘羽化出去的颜色 */
+
   --chart-1: #2a5da8;
   --chart-2: #b9770e;
   --chart-3: #a23e2c;
@@ -78,11 +82,15 @@
   --app-scrim: #000000;
 
   /* 暗色的玻璃：偏蓝紫的冷色深蓝灰（和背景插画的色调一致），描边和上沿反光用白色，投影用带一点蓝的近黑 */
-  --glass-tint: #1b1e2d;
+  /* 暗色的玻璃和盖在背景图上的底色：从背景图自己的平均色算出来（见 display/src/backgroundTint.ts 写进 --bg-tint 的值，压暗、降低饱和度），不再是固定的蓝；没算出来之前用下面的回退色 */
+  --glass-tint: var(--bg-tint, #1d1c24);
   --glass-light: #ffffff;
   --glass-line: #ffffff;
   --glass-shade: #04061a;
-  --glass-veil: #12141d;
+  --glass-veil: var(--bg-veil-tint, #131217);
+
+  --weather-core: #e6edfb;
+  --weather-halo: #b4c4ea;
 
   --app-bg: #181714;
   --app-card: #211f1b;

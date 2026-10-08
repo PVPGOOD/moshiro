@@ -6,7 +6,12 @@ import { SourceButton, ThemeToggle } from '@shared/ui'
 import { Compare } from './pages/Compare'
 import { Line } from './pages/Line'
 import { Overview } from './pages/Overview'
+import { useBackgroundTint } from './backgroundTint'
 import { useBackgroundParallax } from './parallax'
+import { Weather } from './weather/Weather'
+import { AppearancePanel } from './AppearancePanel'
+import { useAppearanceVars } from './appearance'
+import { snow } from './weather/presets'
 
 function LineRoute() {
   const { id } = useParams()
@@ -16,12 +21,15 @@ function LineRoute() {
 export function App() {
   const background = useRef<HTMLDivElement>(null)
   useBackgroundParallax(background)
+  useBackgroundTint()
+  useAppearanceVars()
   const location = useLocation()
   const ipv6 = location.pathname.endsWith('~ipv6') || new URLSearchParams(location.search).get('ip_version') === 'ipv6'
   const familyQuery = ipv6 ? '?ip_version=ipv6' : ''
   return (
     <>
       <div ref={background} className="bg-layer" aria-hidden="true" />
+      <Weather preset={snow} />
       <header className="topbar">
         <div className="inner">
           <NavLink to={`/${familyQuery}`} className="brand">
@@ -46,6 +54,7 @@ export function App() {
         <Route path="/compare" element={<Compare />} />
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>
+      <AppearancePanel />
       <footer className="site-foot">
         国家和运营商由 <a href="https://ip.007995.xyz/" target="_blank" rel="noreferrer">ip.007995.xyz</a> 查询
         <BuildFooter />
