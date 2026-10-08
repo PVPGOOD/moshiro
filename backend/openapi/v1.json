@@ -5000,6 +5000,40 @@
         }
       }
     },
+    "/install/quadlet/{file}": {
+      "get": {
+        "tags": [
+          "ops"
+        ],
+        "summary": "The static Podman Quadlet unit of agent or probe (agent.container, probe.container; same bytes for everyone)",
+        "operationId": "install_quadlet",
+        "parameters": [
+          {
+            "name": "file",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDto"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/install.ps1": {
       "get": {
         "tags": [
@@ -6095,7 +6129,8 @@
           "token",
           "plaintext",
           "install_commands",
-          "compose"
+          "compose",
+          "quadlet"
         ],
         "type": "object",
         "properties": {
@@ -6110,6 +6145,9 @@
           },
           "compose": {
             "$ref": "#/components/schemas/ComposeInstallDto"
+          },
+          "quadlet": {
+            "$ref": "#/components/schemas/QuadletInstallDto"
           }
         }
       },
@@ -8517,6 +8555,29 @@
               "null",
               "string"
             ]
+          }
+        }
+      },
+      "QuadletInstallDto": {
+        "required": [
+          "env",
+          "url",
+          "sha256",
+          "command"
+        ],
+        "type": "object",
+        "properties": {
+          "env": {
+            "type": "string"
+          },
+          "url": {
+            "type": "string"
+          },
+          "sha256": {
+            "type": "string"
+          },
+          "command": {
+            "type": "string"
           }
         }
       },
