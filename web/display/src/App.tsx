@@ -6,6 +6,7 @@ import { SourceButton, ThemeToggle } from '@shared/ui'
 import { Compare } from './pages/Compare'
 import { Line } from './pages/Line'
 import { Overview } from './pages/Overview'
+import { useBackgroundParallax } from './parallax'
 
 function LineRoute() {
   const { id } = useParams()
@@ -13,21 +14,24 @@ function LineRoute() {
 }
 
 export function App() {
+  const background = useRef<HTMLDivElement>(null)
+  useBackgroundParallax(background)
   const location = useLocation()
   const ipv6 = location.pathname.endsWith('~ipv6') || new URLSearchParams(location.search).get('ip_version') === 'ipv6'
   const familyQuery = ipv6 ? '?ip_version=ipv6' : ''
   return (
     <>
+      <div ref={background} className="bg-layer" aria-hidden="true" />
       <header className="topbar">
         <div className="inner">
-          <nav className="topnav">
-            <NavLink to={`/${familyQuery}`} end className={({ isActive }) => (isActive ? 'active' : '')}>
-              总览
-            </NavLink>
           <NavLink to={`/${familyQuery}`} className="brand">
             <img className="brand-logo" src={avatar} alt="" width={36} height={36} />
             <span>MoShiro</span>
           </NavLink>
+          <nav className="topnav">
+            <NavLink to={`/${familyQuery}`} end className={({ isActive }) => (isActive ? 'active' : '')}>
+              总览
+            </NavLink>
             <NavLink to={`/compare${familyQuery}`} className={({ isActive }) => (isActive ? 'active' : '')}>
               对比
             </NavLink>

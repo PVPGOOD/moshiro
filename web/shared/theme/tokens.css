@@ -41,6 +41,13 @@
   --app-scrim: #1f1d18;
   --app-shadow: #1f1d18;
 
+  /* 亚克力（毛玻璃）用色：展示端所有玻璃面都从这五个取色，比例、模糊和阴影在 display.css 的「亚克力规范」里 */
+  --glass-tint: var(--app-card);   /* 玻璃底色 */
+  --glass-light: var(--app-card);  /* 上沿的反光色 */
+  --glass-line: var(--app-ink);    /* 细描边、标题栏的分隔线 */
+  --glass-shade: var(--app-shadow); /* 投影 */
+  --glass-veil: var(--app-bg);     /* 盖在背景图上的那层底色 */
+
   --chart-1: #2a5da8;
   --chart-2: #b9770e;
   --chart-3: #a23e2c;
@@ -69,6 +76,13 @@
   /* 暗色下的阴影和遮罩要用纯黑，不然和深色背景差不多，看不出层次 */
   --app-shadow: #000000;
   --app-scrim: #000000;
+
+  /* 暗色的玻璃：偏蓝紫的冷色深蓝灰（和背景插画的色调一致），描边和上沿反光用白色，投影用带一点蓝的近黑 */
+  --glass-tint: #1b1e2d;
+  --glass-light: #ffffff;
+  --glass-line: #ffffff;
+  --glass-shade: #04061a;
+  --glass-veil: #12141d;
 
   --app-bg: #181714;
   --app-card: #211f1b;
