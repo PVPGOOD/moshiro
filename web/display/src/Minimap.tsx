@@ -209,7 +209,8 @@ export function Minimap({ domainStart, domainMin, t, values, fromMs, toMs, onSel
           <path d={path} />
         </svg>
         {ticks
-          .filter((x) => x.midnight)
+          // Outer edges already have date labels; only draw midnight markers inside the selected domain.
+          .filter((x) => x.midnight && x.frac > 0 && x.frac < 1)
           .map((x) => (
             <div key={x.frac} className="midnight" style={{ left: `${x.frac * 100}%` }} />
           ))}

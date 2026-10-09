@@ -107,11 +107,13 @@ interface Props {
   nowMs: number
   /** 这一天里数据的跨度（毫秒）；未知或没有数据是 `null`。 */
   spanMs: number | null
+  /** 跟时长快捷键和刻度选项放在同一行的辅助控件。 */
+  toolbar?: ReactNode
   /** 放在日期和档位下面（缩略图）。 */
   children?: ReactNode
 }
 
-export function RangePicker({ dayStart, fromMs, toMs, onChange, onWindow, scale, onScale, sinceMs, nowMs, spanMs, children }: Props) {
+export function RangePicker({ dayStart, fromMs, toMs, onChange, onWindow, scale, onScale, sinceMs, nowMs, spanMs, toolbar, children }: Props) {
   const picker = useRef<HTMLInputElement>(null)
   const today = dayBounds(nowMs).start
   const firstDay = sinceMs === null ? today : dayBounds(sinceMs).start
@@ -157,7 +159,7 @@ export function RangePicker({ dayStart, fromMs, toMs, onChange, onWindow, scale,
         ) : null}
       </div>
       {children}
-      <div className="row wrap" style={{ marginTop: 8, justifyContent: 'space-between' }}>
+      <div className="row wrap range-toolbar" style={{ marginTop: 8, justifyContent: 'space-between' }}>
         <Segmented
           options={WINDOWS.map((w) => {
             const ok = available.includes(w.value)
@@ -166,14 +168,17 @@ export function RangePicker({ dayStart, fromMs, toMs, onChange, onWindow, scale,
           value={active}
           onChange={onWindow}
         />
-        <Segmented<'24' | '48'>
-          options={[
-            { value: '24', label: '24 小时刻度', title: '缩略图显示一天' },
-            { value: '48', label: '48 小时刻度', title: '缩略图显示连续两天，选区可以跨零点' },
-          ]}
-          value={String(scale) as '24' | '48'}
-          onChange={(v) => onScale(v === '48' ? 48 : 24)}
-        />
+        <div className="range-toolbar-right">
+          {toolbar}
+          <Segmented<'24' | '48'>
+            options={[
+              { value: '24', label: '24 小时刻度', title: '缩略图显示一天' },
+              { value: '48', label: '48 小时刻度', title: '缩略图显示连续两天，选区可以跨零点' },
+            ]}
+            value={String(scale) as '24' | '48'}
+            onChange={(v) => onScale(v === '48' ? 48 : 24)}
+          />
+        </div>
       </div>
     </div>
   )

@@ -16,6 +16,9 @@ export default defineConfig(({ mode }) => {
     server: {
       port: 5173,
       strictPort: true,
+      // WSL cannot reliably receive inotify events for source files on /mnt/c.
+      // Poll only in WSL so Windows edits trigger HMR without slowing native hosts.
+      watch: process.env.WSL_DISTRO_NAME ? { usePolling: true, interval: 500 } : undefined,
       fs: { allow: ['..'] },
       proxy: {
         // 开发时管理端是另一个 Vite 服务（5175）；和线上一样用同源的 /admin/ 访问它

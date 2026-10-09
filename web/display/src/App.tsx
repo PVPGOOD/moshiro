@@ -5,6 +5,7 @@ import { NavLink, Navigate, Route, Routes, useLocation, useParams } from 'react-
 import { SourceButton, ThemeToggle } from '@shared/ui'
 import { Compare } from './pages/Compare'
 import { Line } from './pages/Line'
+import { Host } from './pages/Host'
 import { Overview } from './pages/Overview'
 import { useBackgroundTint } from './backgroundTint'
 import { useBackgroundParallax } from './parallax'
@@ -51,6 +52,7 @@ export function App() {
       <Routes>
         <Route path="/" element={<Overview />} />
         <Route path="/line/:id" element={<LineRoute />} />
+        <Route path="/host/:id" element={<Host />} />
         <Route path="/compare" element={<Compare />} />
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>
