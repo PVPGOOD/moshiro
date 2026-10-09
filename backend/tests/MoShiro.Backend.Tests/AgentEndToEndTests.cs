@@ -6,8 +6,7 @@ using MoShiro.TestSupport;
 namespace MoShiro.Backend.Tests;
 
 /// <summary>真实的后端 + 真实的 Agent（进程内）+ 假 Probe：覆盖 Agent 与 Backend 的链路、Probe 与 Agent 的点对点会话和数据面。</summary>
-[Collection("backend")]
-public sealed class AgentEndToEndTests
+public sealed class AgentEndToEndTests : IClassFixture<BackendFixture>
 {
     private readonly BackendFixture _backend;
 

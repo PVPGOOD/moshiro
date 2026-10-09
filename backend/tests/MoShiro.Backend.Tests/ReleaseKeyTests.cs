@@ -11,8 +11,7 @@ namespace MoShiro.Backend.Tests;
 /// 可信资产来源：官方发布密钥始终信任；部署的人可以另外导入自己的发布公钥（默认没有），用自己的私钥给自己构建的清单签名。
 /// 面板只收公钥，拒绝私钥；删除之后只有它签过的清单不再被接受，已登记的也丢掉。
 /// </summary>
-[Collection("probe-e2e")]
-public sealed class ReleaseKeyTests
+public sealed class ReleaseKeyTests : IClassFixture<BackendFixture>
 {
     private static long s_seq = TimeProvider.System.GetUtcNow().ToUnixTimeSeconds() * 1000 + 500_000;
 

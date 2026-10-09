@@ -4,8 +4,7 @@ using System.Text.Json.Nodes;
 
 namespace MoShiro.Backend.Tests;
 
-[Collection("backend")]
-public sealed class ApiBasicsTests
+public sealed class ApiBasicsTests : IClassFixture<BackendFixture>
 {
     private readonly BackendFixture _backend;
 
@@ -226,9 +225,3 @@ public sealed class ApiBasicsTests
         Assert.Contains("moshiro_analysis_queue_length", text);
     }
 }
-
-[CollectionDefinition("backend")]
-public sealed class BackendCollection : ICollectionFixture<BackendFixture>;
-
-[CollectionDefinition("probe-e2e")]
-public sealed class ProbeEndToEndCollection : ICollectionFixture<BackendFixture>;

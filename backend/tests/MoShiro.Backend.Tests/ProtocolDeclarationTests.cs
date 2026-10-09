@@ -12,8 +12,7 @@ namespace MoShiro.Backend.Tests;
 /// 二进制通道都有对应的收件箱，文档里写了每一个方法。新增方法绕不过声明，声明了没人处理也会被发现。
 /// 注册处理函数时路由器本身还会核对方向、类型和角色，不符就在启动时失败。
 /// </summary>
-[Collection("probe-e2e")]
-public sealed class ProtocolDeclarationTests
+public sealed class ProtocolDeclarationTests : IClassFixture<BackendFixture>
 {
     private static readonly MethodTable s_table = MoShiroMethodTable.Table;
 

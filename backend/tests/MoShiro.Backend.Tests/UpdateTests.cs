@@ -5,8 +5,7 @@ using MoShiro.TestSupport;
 
 namespace MoShiro.Backend.Tests;
 
-[Collection("probe-e2e")]
-public sealed class UpdateTests
+public sealed class UpdateTests : IClassFixture<BackendFixture>
 {
     private const string Digest = "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
 

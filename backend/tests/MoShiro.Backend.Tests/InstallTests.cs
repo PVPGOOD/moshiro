@@ -7,8 +7,7 @@ namespace MoShiro.Backend.Tests;
 /// 一行安装：Agent 和 Probe 共用同一份<b>静态</b>脚本（所有人拿到的字节都一样，所以哈希固定、可以先核对再执行），
 /// 面板地址、角色、一次性代码都走命令里的环境变量；脚本再向面板取 CI 签名的发布清单来验证镜像。
 /// </summary>
-[Collection("probe-e2e")]
-public sealed class InstallTests
+public sealed class InstallTests : IClassFixture<BackendFixture>
 {
     private readonly BackendFixture _backend;
 

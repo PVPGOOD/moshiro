@@ -6,8 +6,7 @@ using MoShiro.TestSupport;
 
 namespace MoShiro.Backend.Tests;
 
-[Collection("backend")]
-public sealed class OnDemandTestsTests
+public sealed class OnDemandTestsTests : IClassFixture<BackendFixture>
 {
     private readonly BackendFixture _backend;
 

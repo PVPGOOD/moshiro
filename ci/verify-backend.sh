@@ -14,8 +14,8 @@ set -euo pipefail
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 mode="${1:-fast}"
 case "$mode" in
-  fast) filter=(--filter-not-trait "Category=Slow") ;;
-  slow) filter=(--filter-trait "Category=Slow") ;;
+  fast) filter=(--filter-not-trait "Category=Slow"); test_timeout=300 ;;
+  slow) filter=(--filter-trait "Category=Slow"); test_timeout=900 ;;
   *) echo "usage: verify-backend.sh [fast|slow]" >&2; exit 2 ;;
 esac
 cache="${MOSHIRO_CI_CACHE:-/home/justme/woodpecker/cache/backend-tests}"
@@ -70,9 +70,43 @@ quic_runtime="$cache/quic-runtime"
 bash "$root/ci/fetch-quic-test-runtime.sh" "$quic_runtime"
 export LD_LIBRARY_PATH="$quic_runtime/runtime${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 status=0
-# 别的程序集里没有匹配的测试会因为「零个测试」返回 8，忽略它
-(cd "$src/backend" && dotnet test --solution MoShiro.slnx -c Release --no-build "${filter[@]}" --ignore-exit-code 8) 2>&1 | tee "$log" || status=${PIPESTATUS[0]}
+# Each test module can spawn its own testhost. Run the whole command in a new
+# session and time out its process group, so orphaned testhosts cannot keep the
+# Woodpecker step and the shared cache lock alive.
+if ! command -v setsid >/dev/null 2>&1; then
+  echo "setsid is required to enforce the backend test timeout" >&2
+  exit 2
+fi
+
+run_with_timeout() {
+  local seconds="$1" marker="$cache/test-timeout.marker" test_pid watcher_pid result=0
+  shift
+  rm -f "$marker"
+  (
+    cd "$src/backend"
+    setsid "$@" &
+    test_pid=$!
+    setsid bash -c 'sleep "$1"; : > "$2"; kill -TERM -- "-$3" 2>/dev/null || true' _ "$seconds" "$marker" "$test_pid" >/dev/null 2>&1 &
+    watcher_pid=$!
+    wait "$test_pid" || result=$?
+    if [[ -f "$marker" ]]; then
+      kill -KILL -- "-$test_pid" 2>/dev/null || true
+      result=124
+    fi
+    kill -TERM -- "-$watcher_pid" 2>/dev/null || true
+    wait "$watcher_pid" 2>/dev/null || true
+    rm -f "$marker"
+    return "$result"
+  )
+}
+
+# Ignore exit 8 from other assemblies with no matching tests; both suites have a hard wall-clock cap.
+run_with_timeout "$test_timeout" dotnet test --solution MoShiro.slnx -c Release --no-build --max-parallel-test-modules 16 "${filter[@]}" --ignore-exit-code 8 2>&1 | tee "$log" || status=${PIPESTATUS[0]}
 [[ "$status" == 0 ]] && exit 0
+if [[ "$status" == 124 || "$status" == 137 ]]; then
+  echo "backend tests exceeded the ${test_timeout}s timeout" >&2
+  exit "$status"
+fi
 
 # 个别端到端测试会偶发失败（比如 Hy2 阶梯测试里探针掉线）：失败的测试单独重跑（最多两次），重跑通过就当通过（日志里留着第一次的失败）；
 # 失败太多说明是真的坏了，不重跑
@@ -87,7 +121,7 @@ for name in "${failed[@]}"; do
   for attempt in 1 2; do
     echo "retrying $name (attempt $attempt of 2)"
     # 过滤要带通配符；别的程序集里没有匹配的测试，会因为「零个测试」返回 8，忽略它
-    if (cd "$src/backend" && dotnet test --solution MoShiro.slnx -c Release --no-build --filter-method "*$name*" --ignore-exit-code 8); then
+    if run_with_timeout 90 dotnet test --solution MoShiro.slnx -c Release --no-build --max-parallel-test-modules 16 --filter-method "*$name*" --ignore-exit-code 8; then
       passed=true
       break
     fi

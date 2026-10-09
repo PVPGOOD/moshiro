@@ -7,8 +7,7 @@ using MoShiro.TestSupport;
 
 namespace MoShiro.Backend.Tests;
 
-[Collection("backend")]
-public sealed class IngestAndQueryTests
+public sealed class IngestAndQueryTests : IClassFixture<BackendFixture>
 {
     private const long Minute = 60_000;
 

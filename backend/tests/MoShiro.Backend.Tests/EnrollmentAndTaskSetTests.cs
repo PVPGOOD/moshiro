@@ -5,8 +5,7 @@ using MoShiro.TestSupport;
 
 namespace MoShiro.Backend.Tests;
 
-[Collection("backend")]
-public sealed class EnrollmentAndTaskSetTests
+public sealed class EnrollmentAndTaskSetTests : IClassFixture<BackendFixture>
 {
     private readonly BackendFixture _backend;
 

@@ -86,8 +86,7 @@ public sealed class SoftwarePasskey : IDisposable
 }
 
 /// <summary>passkey 登录：注册、登录、拒绝各种错误的断言、只能管理自己的 passkey。设计见 docs/security/access.md 第 4 节。</summary>
-[Collection("probe-e2e")]
-public sealed class PasskeyTests
+public sealed class PasskeyTests : IClassFixture<BackendFixture>
 {
     private readonly BackendFixture _backend;
 

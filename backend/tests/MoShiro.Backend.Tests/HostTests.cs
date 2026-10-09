@@ -115,8 +115,7 @@ public sealed class HostSamplerTests
     }
 }
 
-[Collection("backend")]
-public sealed class HostStatusTests
+public sealed class HostStatusTests : IClassFixture<BackendFixture>
 {
     private readonly BackendFixture _backend;
 

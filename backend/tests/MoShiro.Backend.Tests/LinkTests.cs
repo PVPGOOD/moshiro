@@ -4,8 +4,7 @@ using MoShiro.TestSupport;
 
 namespace MoShiro.Backend.Tests;
 
-[Collection("probe-e2e")]
-public sealed class LinkTests
+public sealed class LinkTests : IClassFixture<BackendFixture>
 {
     private readonly BackendFixture _backend;
 

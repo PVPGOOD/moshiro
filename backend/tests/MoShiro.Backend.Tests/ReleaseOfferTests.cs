@@ -11,8 +11,7 @@ namespace MoShiro.Backend.Tests;
 /// CI 登记清单不需要令牌，但清单必须带 CI 发布密钥的有效签名：令牌存在面板的数据库里，清库、重装或还没有 passkey 的时候就拿不到，
 /// 而清单本来就是签名的，面板直接验签更简单，也没有长期令牌可偷。
 /// </summary>
-[Collection("probe-e2e")]
-public sealed class ReleaseOfferTests
+public sealed class ReleaseOfferTests : IClassFixture<BackendFixture>
 {
     // openssl 生成的测试密钥对和签名（`openssl dgst -sha256 -sign`，DER）：证明验签接受 CI 脚本实际产出的格式
     private const string TestKey = "-----BEGIN PUBLIC KEY-----\nMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEQwlE2KjYWszeaTsng6CfPxhOqeIV\n+7dm940f7XfHJr9A6/OTiZ2YnhFWWipZ4Z4poPtb6hMW04tIARO8+Km34w==\n-----END PUBLIC KEY-----";

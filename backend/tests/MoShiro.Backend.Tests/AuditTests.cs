@@ -4,8 +4,7 @@ using System.Text.Json.Nodes;
 namespace MoShiro.Backend.Tests;
 
 /// <summary>审计日志：写操作、登录成败都会记一行；谁做的（用户名或 key:令牌名）、结果、细节。</summary>
-[Collection("probe-e2e")]
-public sealed class AuditTests
+public sealed class AuditTests : IClassFixture<BackendFixture>
 {
     private readonly BackendFixture _backend;
 
