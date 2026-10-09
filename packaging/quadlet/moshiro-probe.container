@@ -40,6 +40,7 @@ Environment=HOST_PROC=/host/proc
 Environment=HOST_SYS=/host/sys
 Environment=HOST_ROOT=/host/root
 Environment=MOSHIRO_NETWORK_SCOPE=host
+Environment=LD_LIBRARY_PATH=/usr/local/bin
 # 告诉节点：退出之后外面会重新拉取，所以「更新」就是退出（没有这一行，节点不报告更新状态）
 Environment=MOSHIRO_UPDATE=restart
 EnvironmentFile=%h/.config/moshiro/probe.env
