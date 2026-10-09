@@ -8,13 +8,14 @@ clone:
     settings:
       lfs: false
 
+# 带 [CI] 的推送会出镜像，慢测试放在 dev-image 里、等镜像构建完再跑（不和 AOT 编译抢内存）；这个 workflow 管其余的：PR 和没带 [CI] 的推送
 when:
   - event: pull_request
   - event: push
     branch: main
+    evaluate: 'not (CI_COMMIT_MESSAGE contains "[CI]")'
 
-# 等 verify 编译完、快的测试过了再跑（共用它的增量编译缓存，不重新编译）；
-# 不挡出镜像：dev-image 只等 verify 和 web-build，这个和出镜像并行，失败照样红
+# 等 verify 编译完、快的测试过了再跑（共用它的增量编译缓存，不重新编译）
 depends_on:
   - verify
 
