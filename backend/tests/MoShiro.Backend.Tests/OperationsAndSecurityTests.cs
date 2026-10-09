@@ -179,7 +179,9 @@ public sealed class OperationsAndSecurityTests
         Assert.Equal("fleet_protocol_violation", (await agent.RequestRawAsync("fleet.exec")).Error!.Data!.Code);
     }
 
+    // 慢的端到端测试（真实时间的阶梯、要等测量块出来）：CI 里单独一批跑（Category=Slow），不拦着出镜像，见 ci/verify-backend.sh
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task ARepeatOffender_IsDisconnected_AndANodeCannotInitiateWhatOnlyTheBackendMay()
     {
         await using AgentSimulator agent = await _backend.ConnectAgentAsync();

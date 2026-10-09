@@ -221,6 +221,7 @@ public sealed class HostStatusTests
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task AProbeThatTurnsReportingOff_SendsNothing()
     {
         await _backend.SiteMustBePublicAsync();

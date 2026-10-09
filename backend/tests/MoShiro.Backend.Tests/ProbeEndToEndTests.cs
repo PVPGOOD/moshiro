@@ -3,7 +3,9 @@ using System.Text.Json.Nodes;
 namespace MoShiro.Backend.Tests;
 
 /// <summary>真实的后端 + 真实的 Agent + 真实的 Probe（都在进程内，回环网络）。</summary>
+// 慢的端到端测试（真实时间的阶梯、要等测量块出来）：CI 里单独一批跑（Category=Slow），不拦着出镜像，见 ci/verify-backend.sh
 [Collection("probe-e2e")]
+[Trait("Category", "Slow")]
 public sealed class ProbeEndToEndTests
 {
     private readonly BackendFixture _backend;

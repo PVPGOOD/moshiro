@@ -23,5 +23,5 @@ steps:
     environment:
       NUGET_PACKAGES: /home/justme/.nuget/packages
     commands:
-      # 增量编译 + 测试（把后端源码同步到固定目录，只重编译变了的项目），见 ci/verify-backend.sh
-      - bash ci/verify-backend.sh
+      # 增量编译 + 快的那批测试（约 20 秒）；慢的端到端测试在 e2e workflow 里和出镜像并行跑。见 ci/verify-backend.sh
+      - bash ci/verify-backend.sh fast

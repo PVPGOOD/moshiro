@@ -67,6 +67,7 @@ public sealed class OnDemandTestsTests
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task Hy2Ladder_RunsEndToEnd_AndProducesAResultWithScores()
     {
         await using AgentSimulator agent = await AgentWithProbeAsync();

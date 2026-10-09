@@ -257,7 +257,9 @@ public sealed class AgentEndToEndTests
         }
     }
 
+    // 慢的端到端测试（真实时间的阶梯、要等测量块出来）：CI 里单独一批跑（Category=Slow），不拦着出镜像，见 ci/verify-backend.sh
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task Hy2Ladder_EndToEnd_AgentSendsTheTrain_ProbeReportsReceipts_AndTheTestSucceeds()
     {
         await using AgentHarness agent = await AgentHarness.StartAsync(_backend);
