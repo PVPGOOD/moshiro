@@ -36,7 +36,7 @@ source "$root/ci/version.sh"
 moshiro_apply_version
 registry="${ZOT_REGISTRY:-registry.oeo.one}"
 repository="$registry/moshiro-dev/moshiro-$component"
-work="$root/.release/dev-image-build"
+work="$root/.release/dev-image-build/$component-$arch"
 base_home="/home/justme/woodpecker/buildah-home/dev-image-build-$component-$arch"
 # 镜像标签不带 v（和正式版一致）：latest 和 <版本>；构建信息和清单里的 tag 带 v
 image_version="$MOSHIRO_VERSION"
