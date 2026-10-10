@@ -33,4 +33,6 @@
   <Import Project="Sdk.targets" Sdk="Microsoft.NET.Sdk" />
   <Import Project="Sdk.targets" Sdk="StuDev.AotAnywhere"
           Condition="'$(UseAotAnywhere)' == 'true'" />
+  <Import Project="..\..\..\shared\MoShiro.Measurement\StaticMsQuic.targets"
+          Condition="'$(StaticMsQuic)' == 'true'" />
 </Project>

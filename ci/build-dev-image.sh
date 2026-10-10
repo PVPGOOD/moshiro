@@ -113,7 +113,7 @@ mkdir -p "$nuget_cache"
 commit_epoch="$(git -C "$root" show -s --format=%ct "$CI_COMMIT_SHA")"
 built_at="$(date -u -d "@$commit_epoch" +%Y-%m-%dT%H:%M:%SZ)"
 
-python3 "$root/ci/stage-node-image.py" "$component" "$context"
+python3 "$root/ci/stage-node-image.py" "$component" "$node_rid" "$context"
 run_bounded 30m buildah bud --layers --network host --tls-verify=true --arch "$arch" \
   --volume "$nuget_cache:/root/.nuget/packages:rw" \
   --build-arg "APP_VERSION=$image_version" \
