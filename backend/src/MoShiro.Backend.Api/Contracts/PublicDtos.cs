@@ -48,7 +48,10 @@ public sealed record QuicLineHealthDto(
     uint? TransportCongestionEvents,
     uint? TransportEcnCongestionEvents,
     ushort? PathMtu,
-    DateTimeOffset At);
+    DateTimeOffset At,
+    string State = "connecting",
+    int RetryAttempt = 0,
+    long? RetryInMs = null);
 
 public sealed record OverviewDto(string Range, DateTimeOffset From, DateTimeOffset To, string Step, string Source, bool Degraded, IReadOnlyList<OverviewLineDto> Lines);
 

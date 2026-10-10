@@ -8,9 +8,41 @@ namespace MoShiro.Backend.Application;
 /// <summary>某个 Probe 现在连着的一个 Agent（Agent 上报）。</summary>
 public sealed record ProbeConnection(NodeId AgentId, string AgentName, bool AgentOnline, string? Version, string? Remote, long SinceMs, string IpVersion = IpVersions.V4);
 
-public sealed record ProbeView(ProbeRecord Probe, bool Online, IReadOnlyList<ProbeConnection> Connections)
+public sealed record ProbeView(ProbeRecord Probe, bool Online, IReadOnlyList<ProbeConnection> Connections, ProbeRuntimeSnapshot? Runtime = null)
 {
     public bool Revoked => Probe.RevokedAtMs is not null;
+
+    public NodeRuntimeStatus RuntimeStatus
+    {
+        get
+        {
+            if (Revoked)
+            {
+                return NodeRuntimeStatus.Maintenance;
+            }
+            if (!Online)
+            {
+                if (Runtime?.DisconnectReason == "updating")
+                {
+                    return NodeRuntimeStatus.Updating;
+                }
+                if (Runtime?.DisconnectReason == "stopping")
+                {
+                    return Runtime.Heartbeat?.Update?.State == "applying" ? NodeRuntimeStatus.Updating : NodeRuntimeStatus.Stopping;
+                }
+                return NodeRuntimeStatus.Offline;
+            }
+            if (Runtime?.Heartbeat?.Update?.State == "applying")
+            {
+                return NodeRuntimeStatus.Updating;
+            }
+            if (Runtime?.Heartbeat is null)
+            {
+                return NodeRuntimeStatus.Initializing;
+            }
+            return Runtime.Heartbeat.RuntimeStatus;
+        }
+    }
 }
 
 /// <summary>
@@ -28,13 +60,15 @@ public sealed partial class ProbeService
     private readonly TimeProvider _time;
     private readonly NodeInfoService _nodes;
     private readonly LinkService _links;
+    private readonly ProbeRuntime _probeRuntime;
 
     private readonly NodeOwnerService _owners;
 
-    public ProbeService(NodeOwnerService owners, IProbeStore probes, IAgentStore agents, AgentRuntime runtime, IAgentGateway gateway, TimeProvider time, NodeInfoService nodes, LinkService links)
+    public ProbeService(NodeOwnerService owners, IProbeStore probes, IAgentStore agents, AgentRuntime runtime, IAgentGateway gateway, TimeProvider time, NodeInfoService nodes, LinkService links, ProbeRuntime probeRuntime)
     {
         _owners = owners;
         _links = links;
+        _probeRuntime = probeRuntime;
         _nodes = nodes;
         _probes = probes;
         _agents = agents;
@@ -133,7 +167,7 @@ public sealed partial class ProbeService
             }
         }
 
-        return new ProbeView(probe, _gateway.IsOnline(new NodeId(probe.Id)), [.. connections.OrderBy(c => c.AgentName, StringComparer.Ordinal)]);
+        return new ProbeView(probe, _gateway.IsOnline(new NodeId(probe.Id)), [.. connections.OrderBy(c => c.AgentName, StringComparer.Ordinal)], _probeRuntime.Get(probe.Id));
     }
 
     [GeneratedRegex(@"^[\p{L}\p{M}\p{N}._-]{1,64}$")]

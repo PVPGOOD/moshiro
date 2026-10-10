@@ -36,6 +36,20 @@ public sealed class AgentEndToEndTests : IClassFixture<BackendFixture>
 
         await using ProbeSimulator probe = await agent.ConnectProbeAsync();
         await BackendFixture.EventuallyAsync(async () => (await AgentViewAsync(agent))["probe_connected"]!.GetValue<bool>());
+        await BackendFixture.EventuallyAsync(async () => (await AgentViewAsync(agent))["runtime_status"]!.GetValue<string>() == "running");
+    }
+
+    [Fact]
+    public async Task Agent_OrderlyShutdownIsReportedAsStoppingRatherThanOffline()
+    {
+        AgentHarness agent = await AgentHarness.StartAsync(_backend);
+        await BackendFixture.EventuallyAsync(async () => (await AgentViewAsync(agent))["runtime_status"]!.GetValue<string>() == "running");
+
+        await agent.DisposeAsync();
+
+        await BackendFixture.EventuallyAsync(async () => !(await AgentViewAsync(agent))["online"]!.GetValue<bool>());
+        JsonNode final = await AgentViewAsync(agent);
+        Assert.Equal("stopping", final["runtime_status"]!.GetValue<string>());
     }
 
     [Fact]

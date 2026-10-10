@@ -13,6 +13,7 @@ public sealed class AgentRuntimeState
     private readonly object _gate = new();
     private int _endpointChanges;
     private IReadOnlyList<ConnectedProbeInfo> _probes = [];
+    private string? _lastDisconnectReason;
 
     /// <summary>当前连着这个 Agent 的 Probe（每个 Probe 一项）。</summary>
     public IReadOnlyList<ConnectedProbeInfo> Probes => Volatile.Read(ref _probes);
@@ -59,6 +60,17 @@ public sealed class AgentRuntimeState
     public long LastHeartbeatAtMs { get; set; }
 
     public int EndpointChanges => Volatile.Read(ref _endpointChanges);
+
+    public string? LastDisconnectReason => Volatile.Read(ref _lastDisconnectReason);
+
+    public void MarkOnline()
+    {
+        Volatile.Write(ref _lastDisconnectReason, null);
+        LastHeartbeat = null;
+        LastHeartbeatAtMs = 0;
+    }
+
+    public void MarkOffline(string? reason) => Volatile.Write(ref _lastDisconnectReason, reason);
 
     public void CountEndpointChange() => Interlocked.Increment(ref _endpointChanges);
 }

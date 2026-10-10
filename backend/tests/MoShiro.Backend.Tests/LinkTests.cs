@@ -77,4 +77,19 @@ public sealed class LinkTests : IClassFixture<BackendFixture>
         using HttpResponseMessage noAgent = await SetLinkAsync(probe, "agt_missing", false);
         Assert.Equal(HttpStatusCode.NotFound, noAgent.StatusCode);
     }
+
+    [Fact]
+    public async Task Links_RetryEnablesPairAndReportsWhenProbeIsOffline()
+    {
+        await using AgentSimulator agent = await _backend.ConnectAgentAsync();
+        string probe = await _backend.CreateProbeIdAsync();
+
+        using HttpResponseMessage response = await _backend.Admin.PostAsync($"/api/admin/links/{probe}/{agent.NodeId.Value}/retry", BackendFixture.Json(new JsonObject()));
+        Assert.Equal(HttpStatusCode.Accepted, response.StatusCode);
+        JsonNode body = JsonNode.Parse(await response.Content.ReadAsStringAsync())!;
+        Assert.False(body["queued"]!.GetValue<bool>());
+        Assert.True(body["link"]!["linked"]!.GetValue<bool>());
+        Assert.Equal("probe_unavailable", body["link"]!["connection_state"]!.GetValue<string>());
+        Assert.Contains("Probe 状态", body["link"]!["connection_reason"]!.GetValue<string>());
+    }
 }

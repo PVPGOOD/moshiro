@@ -30,6 +30,9 @@ public interface IAgentGateway
 
     ValueTask DisconnectAsync(NodeId agent, string reason, CancellationToken ct);
 
+    /// <summary>Notify an online Probe to immediately retry all IP paths to an Agent.</summary>
+    ValueTask<bool> NotifyProbeLinkRetryAsync(NodeId probe, NodeId agent, CancellationToken ct) => ValueTask.FromResult(false);
+
     /// <summary>把发布清单和签名原样交给节点（通知，不等回复）。</summary>
     ValueTask NotifyUpdateOfferAsync(NodeId node, string manifest, string signature, CancellationToken ct);
 

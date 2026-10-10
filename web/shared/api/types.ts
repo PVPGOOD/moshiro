@@ -7,6 +7,7 @@ type NarrowValue<V> = unknown extends V ? string : number extends V ? Exclude<V,
 type Narrow<T> = { [K in keyof T]: NarrowValue<T[K]> }
 
 export type AgentDto = Narrow<S['AgentDto']>
+export type NodeRuntimeStatus = S['NodeRuntimeStatus']
 export type AgentIpv6Dto = Narrow<S['AgentIpv6Dto']>
 export type ConnectedProbeDto = Narrow<S['ConnectedProbeDto']>
 export type ProbeDto = Narrow<S['ProbeDto']>
@@ -24,6 +25,7 @@ export type ReleaseDto = Narrow<S['ReleaseDto']>
 export type ReleaseKeysDto = Narrow<S['ReleaseKeysDto']>
 export type ReleaseKeyDto = Narrow<S['ReleaseKeyDto']>
 export type LinkDto = Narrow<S['LinkDto']>
+export type LinkRetryDto = Narrow<S['LinkRetryDto']>
 export type LinkMatrixDto = Narrow<S['LinkMatrixDto']>
 export type OverviewDto = Narrow<S['OverviewDto']>
 export type OverviewLineDto = Narrow<S['OverviewLineDto']>

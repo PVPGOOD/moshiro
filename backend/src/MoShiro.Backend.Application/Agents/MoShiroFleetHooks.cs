@@ -71,11 +71,13 @@ public sealed class MoShiroNodeEventSink : INodeEventSink
     private readonly IProbeStore _probes;
     private readonly NodeOwnerService _owners;
     private readonly ProbeQuicRuntime _quicRuntime;
+    private readonly ProbeRuntime _probeRuntime;
 
-    public MoShiroNodeEventSink(IAgentStore agents, AgentRuntime runtime, IEventStore events, LiveHub live, AgentService service, NodeInfoService nodes, ReleaseService releases, ScheduleService schedule, IProbeStore probes, NodeOwnerService owners, ProbeQuicRuntime quicRuntime)
+    public MoShiroNodeEventSink(IAgentStore agents, AgentRuntime runtime, IEventStore events, LiveHub live, AgentService service, NodeInfoService nodes, ReleaseService releases, ScheduleService schedule, IProbeStore probes, NodeOwnerService owners, ProbeQuicRuntime quicRuntime, ProbeRuntime probeRuntime)
     {
         _owners = owners;
         _quicRuntime = quicRuntime;
+        _probeRuntime = probeRuntime;
         _releases = releases;
         _schedule = schedule;
         _probes = probes;
@@ -99,10 +101,12 @@ public sealed class MoShiroNodeEventSink : INodeEventSink
         switch (nodeEvent.Kind)
         {
             case NodeEventKind.Online:
+                _runtime.Get(id).MarkOnline();
                 _live.Publish(new NodeSignal("agent", id.Value, true, nodeEvent.AtMs));
                 await _events.AddAsync(id, "agent_online", nodeEvent.AtMs, null, ct);
                 break;
             case NodeEventKind.Offline:
+                _runtime.Get(id).MarkOffline(nodeEvent.Reason);
                 _runtime.MarkOffline(id);
                 _releases.RecordStatus(id, null);
                 _live.Publish(new NodeSignal("agent", id.Value, false, nodeEvent.AtMs));
@@ -143,6 +147,7 @@ public sealed class MoShiroNodeEventSink : INodeEventSink
         switch (nodeEvent.Kind)
         {
             case NodeEventKind.Online:
+                _probeRuntime.MarkOnline(id.Value);
                 _live.Publish(new NodeSignal("probe", id.Value, true, nodeEvent.AtMs));
                 break;
             case NodeEventKind.Hello:
@@ -170,6 +175,7 @@ public sealed class MoShiroNodeEventSink : INodeEventSink
             case NodeEventKind.Offline:
                 _live.Publish(new NodeSignal("probe", id.Value, false, nodeEvent.AtMs));
                 _releases.RecordStatus(id, null);
+                _probeRuntime.MarkOffline(id.Value, nodeEvent.Reason);
                 _quicRuntime.MarkProbeOffline(id.Value, nodeEvent.AtMs);
                 break;
             case NodeEventKind.Heartbeat when nodeEvent.Extra is { } extra:
@@ -177,6 +183,10 @@ public sealed class MoShiroNodeEventSink : INodeEventSink
                 {
                     ProbeHeartbeatExtra? heartbeat = extra.Deserialize(MoShiroJsonContext.Default.ProbeHeartbeatExtra);
                     _releases.RecordStatus(id, heartbeat?.Update);
+                    if (heartbeat is not null)
+                    {
+                        _probeRuntime.RecordHeartbeat(id.Value, nodeEvent.AtMs, heartbeat);
+                    }
                     if (heartbeat?.QuicLinks is { } quicLinks)
                     {
                         _quicRuntime.Replace(id.Value, nodeEvent.AtMs, quicLinks);

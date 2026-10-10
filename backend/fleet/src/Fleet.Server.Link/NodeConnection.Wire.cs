@@ -17,6 +17,7 @@ internal sealed partial class NodeConnection
             ValueWebSocketReceiveResult result = await _socket.ReceiveAsync(buffer, ct);
             if (result.MessageType == WebSocketMessageType.Close)
             {
+                _closeReason ??= _socket.CloseStatusDescription;
                 return null;
             }
 
