@@ -28,6 +28,7 @@ MoShiro 的两条控制链路都建立在 Fleet 之上：
 
 | 方法 | 方向 | 类型 | 参数与结果 |
 | --- | --- | --- | --- |
+| `moshiro.probe.link_retry` | B→P | 通知 | `agent_id`：Probe 立即重试到该 Agent 的已配置 IP 路径；若列表尚未同步，Probe 在列表更新后补发一次 |
 | `moshiro.test.run` | B→A | 请求 | `test_id`、`probe_id`（在哪个 Probe 上跑）、`plan`、`phases[]` → `accepted`，或错误 `test_busy`、`probe_offline` |
 | `moshiro.probe.disconnect` | B→A | 请求 | `probe_id` → `accepted`（Agent 是否真的有这个会话）；Agent 关闭该 Probe 的会话 |
 | `moshiro.test.cancel` | B→A | 请求 | `test_id` |
