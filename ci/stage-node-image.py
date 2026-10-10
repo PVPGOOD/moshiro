@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Stage source and restore files for the Linux amd64 Agent or Probe image build."""
+"""Stage source and restore files for a Linux Agent or Probe image build."""
 
 from __future__ import annotations
 
