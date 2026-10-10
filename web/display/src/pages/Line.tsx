@@ -286,28 +286,15 @@ export function Line() {
 
       <PageError error={line.error ?? series.error} />
 
-      {!s && (loadingNow || !line.error) && !series.error ? (
-        // 还没有数据：先摆出占位，每块上面有进度条
-        <div className="stack" style={{ marginTop: 24 }}>
-          <div className="tiles">
-            {Array.from({ length: 12 }, (_, i) => (
-              <div className="skeleton has-loading" key={i}>
-                <LoadingBar active />
-              </div>
-            ))}
-          </div>
-          <div className="skeleton chart has-loading">
-            <LoadingBar active />
-          </div>
-          <div className="grid cols-2">
-            {[0, 1].map((i) => (
-              <div className="skeleton chart has-loading" key={i}>
-                <LoadingBar active />
-              </div>
-            ))}
-          </div>
+      {!s && loadingNow && !line.error && !series.error ? (
+        <div className="line-loading-state has-loading" role="status" aria-live="polite">
+          <LoadingBar active />
+          <Spinner />
+          <span>正在加载线路数据…</span>
         </div>
       ) : null}
+
+      {!s && !loadingNow && !series.error && line.data ? <div className="line-empty-state">所选时间段暂无测量数据。</div> : null}
 
       {s ? (
         <div className="stack line-metrics" style={{ marginTop: 16 }}>
