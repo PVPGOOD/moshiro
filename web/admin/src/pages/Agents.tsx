@@ -5,23 +5,17 @@ import { api } from '@shared/api/client'
 import type { AgentDto, CreatedJoinTokenDto, JoinTokenDto, Page } from '@shared/api/types'
 import { fmtAgo, fmtTime } from '@shared/format'
 import { useQuery } from '@shared/hooks'
-import { NodeTag, useNodeInfos } from '@shared/nodes'
+import { NodeTag, RuntimeStatusChip, useNodeInfos } from '@shared/nodes'
 import { Chip, Confirm, Dialog, Dot, Empty, ErrorNotice, Field, Segmented, Spinner, useAction } from '@shared/ui'
 import { OwnerPicker } from './OwnerPicker'
 import { JoinTokenCreated } from './JoinTokenCreated'
 
-export const STATUS: Record<string, { label: string; tone: 'ok' | 'warn' | 'bad' }> = {
-  active: { label: '已启用', tone: 'ok' },
-  pending: { label: '待审批', tone: 'warn' },
-  disabled: { label: '已停用', tone: 'bad' },
-}
-
-export function AgentStatus({ agent }: { agent: Pick<AgentDto, 'status' | 'online'> }) {
-  const s = STATUS[agent.status] ?? { label: agent.status, tone: 'warn' as const }
+export function AgentStatus({ agent }: { agent: Pick<AgentDto, 'status' | 'online' | 'runtime_status'> }) {
   return (
     <span className="row" style={{ gap: 8 }}>
       <Dot tone={agent.online ? 'ok' : 'bad'} />
-      <Chip tone={s.tone}>{s.label}</Chip>
+      <RuntimeStatusChip status={agent.runtime_status} />
+      {agent.status === 'pending' ? <Chip tone="warn">待审批</Chip> : null}
     </span>
   )
 }

@@ -12,6 +12,7 @@ import { Setup } from './Setup'
 import { AgentDetail } from './pages/AgentDetail'
 import { Agents } from './pages/Agents'
 import { Probes } from './pages/Probes'
+import { ProbeDetail } from './pages/ProbeDetail'
 import { System } from './pages/System'
 import { Tasks } from './pages/Tasks'
 import { Tests } from './pages/Tests'
@@ -286,6 +287,7 @@ export function App() {
           <Route path="/agents" element={<Agents />} />
           <Route path="/agents/:id" element={<AgentDetail />} />
           <Route path="/probes" element={<Probes />} />
+          <Route path="/probes/:id" element={<ProbeDetail />} />
           <Route path="/tasks" element={<Tasks />} />
           <Route path="/tests" element={<Tests />} />
           <Route path="/system" element={<System />} />

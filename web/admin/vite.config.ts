@@ -17,6 +17,8 @@ export default defineConfig(({ mode }) => {
       // 5174 常被 Docker Desktop 占用，管理端用 5175；端口被占时直接报错，不悄悄换到别的端口
       port: 5175,
       strictPort: true,
+      // WSL 在 /mnt/c 上收不到可靠的 inotify 事件，需要轮询以保证 Windows 编辑能触发 HMR。
+      watch: process.env.WSL_DISTRO_NAME ? { usePolling: true, interval: 500 } : undefined,
       fs: { allow: ['..'] },
       proxy: {
         '/api': { target: backend, changeOrigin: true, secure: true, cookieDomainRewrite: '' },

@@ -5,7 +5,7 @@ import { api } from '@shared/api/client'
 import type { CreatedJoinTokenDto, LinkDto, LinkMatrixDto, Page, ProbeDto } from '@shared/api/types'
 import { fmtAgo, fmtTime } from '@shared/format'
 import { useQuery } from '@shared/hooks'
-import { NodeTag, useNodeInfos } from '@shared/nodes'
+import { NodeTag, RuntimeStatusChip, runtimeStatusLabel, useNodeInfos } from '@shared/nodes'
 import { IPV6_STATES } from '@shared/ipVersions'
 import { Chip, Confirm, Dialog, Empty, ErrorNotice, Field, Spinner, useAction } from '@shared/ui'
 import { JoinTokenCreated } from './JoinTokenCreated'
@@ -17,15 +17,17 @@ import { OwnerPicker } from './OwnerPicker'
  */
 function LinkMatrix() {
   const matrix = useQuery(() => api.get<LinkMatrixDto>('/api/admin/links'), [], 8000)
-  const probeState = useQuery(() => api.get<Page<ProbeDto>>('/api/admin/probes'), [], 8000)
   const { busy, run } = useAction()
   const items = matrix.data?.items ?? []
-  const onlineByProbe = new Map((probeState.data?.items ?? []).map((probe) => [probe.id, probe.online]))
   const probes = [...new Map(items.map((i) => [i.probe_id, i.probe_name])).entries()]
   const agents = [...new Map(items.map((i) => [i.agent_id, i.agent_name])).entries()]
   const cell = (probeId: string, agentId: string) => items.find((i) => i.probe_id === probeId && i.agent_id === agentId)
   const set = async (link: LinkDto, enabled: boolean | null) => {
     await run(() => api.put(`/api/admin/links/${link.probe_id}/${link.agent_id}`, { enabled }))
+    matrix.reload()
+  }
+  const retry = async (link: LinkDto) => {
+    await run(() => api.post(`/api/admin/links/${link.probe_id}/${link.agent_id}/retry`), '已要求 Probe 立即重试；若 Probe 离线，恢复后会自动重连')
     matrix.reload()
   }
   const setAuto = async (on: boolean) => {
@@ -60,16 +62,13 @@ function LinkMatrix() {
               {agents.map(([agentId]) => {
                 const link = cell(probeId, agentId)
                 if (!link) return <td key={agentId} />
-                const probeOnline = onlineByProbe.get(probeId)
                 const tone = link.connected ? 'ok' : link.linked ? 'warn' : ''
-                const text = link.connected ? '已连接' : !link.linked ? '不连' : probeOnline === false ? 'Probe 离线' : '待连接'
+                const text = link.connected ? '已连接' : !link.linked ? '未连接' : link.connection_state === 'retry_wait' ? '重试等待' : link.connection_state === 'waiting_report' ? '等待状态' : link.connection_state === 'control_disconnected' ? '控制连接失败' : link.connection_state === 'quic_connecting' ? 'QUIC 握手中' : link.probe_runtime_status !== 'running' ? runtimeStatusLabel(link.probe_runtime_status) : link.agent_runtime_status !== 'running' ? runtimeStatusLabel(link.agent_runtime_status) : '连接中'
                 const statusHint = link.connected
                   ? 'Probe 已和 Agent 建立测量会话'
                   : !link.linked
                     ? '这条线路已关闭'
-                    : probeOnline === false
-                      ? 'Probe 当前没有连接到面板；Probe 上线后才会尝试连接 Agent'
-                      : '线路已启用，等待 Probe 与 Agent 建立测量会话'
+                    : [link.connection_reason, link.last_error, link.retry_in_ms ? `约 ${Math.ceil(link.retry_in_ms / 1000)} 秒后自动重试` : null].filter(Boolean).join('；') || `Probe：${runtimeStatusLabel(link.probe_runtime_status)}；Agent：${runtimeStatusLabel(link.agent_runtime_status)}`
                 return (
                   <td key={agentId}>
                     <span className="row" style={{ gap: 6 }}>
@@ -86,7 +85,13 @@ function LinkMatrix() {
                           </button>
                         </>
                       ) : null}
+                      {link.linked && !link.connected ? (
+                        <button type="button" className="btn small" disabled={busy} title={statusHint} onClick={() => retry(link)}>
+                          立即重试
+                        </button>
+                      ) : null}
                     </span>
+                    {!link.connected && link.linked && link.connection_reason ? <div className="faint" style={{ marginTop: 4, maxWidth: 320 }} title={link.last_error ?? undefined}>{link.connection_reason}</div> : null}
                   </td>
                 )
               })}
@@ -254,14 +259,16 @@ export function Probes() {
         {list.map((p) => (
           <div key={p.id} className="card">
             <div className="row wrap">
-              <span style={{ fontSize: 18, fontWeight: 700 }}>{p.name}</span>
+              <Link to={`/probes/${encodeURIComponent(p.id)}`} style={{ fontSize: 18, fontWeight: 700, color: 'inherit', textDecoration: 'none' }}>
+                {p.name}
+              </Link>
               <NodeTag info={infos.get(p.id)} />
               <Chip tone={p.ipv6?.state === 'ready' ? 'ok' : 'warn'}>{p.ipv6 ? IPV6_STATES[p.ipv6.state] ?? 'IPv6 状态未知' : '等待 IPv6 诊断'}</Chip>
               {p.revoked ? (
                 <Chip tone="bad">已吊销</Chip>
               ) : (
                 <>
-                  <Chip tone={p.online ? 'ok' : ''}>{p.online ? '已连面板' : '未连面板'}</Chip>
+                  <RuntimeStatusChip status={p.runtime_status} />
                   <Chip tone={p.connections.length > 0 ? 'ok' : ''}>{p.connections.length > 0 ? `连着 ${new Set(p.connections.map((c) => c.agent_id)).size} 个 Agent` : '没有连接'}</Chip>
                 </>
               )}
