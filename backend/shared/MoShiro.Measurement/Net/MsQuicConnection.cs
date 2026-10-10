@@ -346,11 +346,22 @@ internal sealed class MsQuicConnection : IAsyncDisposable, IDatagramConnection
                     connection._connected.TrySetResult();
                     break;
                 case ConnectionEventShutdownByTransport:
-                case ConnectionEventShutdownByPeer:
-                    connection._connected.TrySetException(new IOException("QUIC connection closed during handshake."));
+                {
+                    uint status = unchecked((uint)Marshal.ReadInt32(eventPointer, IntPtr.Size));
+                    ulong errorCode = unchecked((ulong)Marshal.ReadInt64(eventPointer, IntPtr.Size * 2));
+                    connection._log.Error("MsQuic QUIC transport shutdown", ("status", $"0x{status:X8}"), ("error_code", errorCode));
+                    connection._connected.TrySetException(new IOException($"QUIC connection closed during handshake (transport status 0x{status:X8}, error code {errorCode})."));
                     break;
+                }
+                case ConnectionEventShutdownByPeer:
+                {
+                    ulong errorCode = unchecked((ulong)Marshal.ReadInt64(eventPointer, IntPtr.Size));
+                    connection._log.Warn("MsQuic QUIC peer shutdown", ("error_code", errorCode));
+                    connection._connected.TrySetException(new IOException($"QUIC connection closed during handshake by peer (error code {errorCode})."));
+                    break;
+                }
                 case ConnectionEventShutdownComplete:
-                    connection.OnShutdownComplete(handle);
+                    connection.OnShutdownComplete(handle, eventPointer);
                     break;
                 case ConnectionEventPeerAddressChanged:
                 {
@@ -467,7 +478,14 @@ internal sealed class MsQuicConnection : IAsyncDisposable, IDatagramConnection
         }
 
         using X509Certificate2 peerCertificate = X509CertificateLoader.LoadCertificate(der);
-        bool valid = ExportSubjectPublicKeyInfo(peerCertificate).AsSpan().SequenceEqual(_expectedPeerSpki);
+        byte[] actualSpki = ExportSubjectPublicKeyInfo(peerCertificate);
+        bool valid = actualSpki.AsSpan().SequenceEqual(_expectedPeerSpki);
+        if (!valid)
+        {
+            _log.Error("MsQuic peer certificate SPKI mismatch",
+                ("expected_sha256", Convert.ToHexStringLower(SHA256.HashData(_expectedPeerSpki))),
+                ("actual_sha256", Convert.ToHexStringLower(SHA256.HashData(actualSpki))));
+        }
         return valid ? 0 : OperatingSystem.IsWindows() ? 0x80004005u : 1u;
     }
 
@@ -513,8 +531,16 @@ internal sealed class MsQuicConnection : IAsyncDisposable, IDatagramConnection
         state.Release();
     }
 
-    private void OnShutdownComplete(nint handle)
+    private void OnShutdownComplete(nint handle, nint eventPointer)
     {
+        if (!_connected.Task.IsCompletedSuccessfully)
+        {
+            byte flags = Marshal.ReadByte(eventPointer, IntPtr.Size);
+            _log.Warn("MsQuic shutdown completed before handshake notification",
+                ("handshake_completed", (flags & 1) != 0),
+                ("peer_acknowledged", (flags & 2) != 0));
+        }
+
         if (Interlocked.Exchange(ref _handle, 0) == 0)
         {
             return;

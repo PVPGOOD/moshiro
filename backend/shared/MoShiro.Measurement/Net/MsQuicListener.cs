@@ -15,7 +15,7 @@ internal sealed class MsQuicListener : IAsyncDisposable
     private const uint ListenerLocalAddress = 0x04000000;
     private static readonly MsQuicApi.ListenerCallback s_callback = OnListenerEvent;
 
-    private readonly IPAddress _bindAddress;
+    private readonly IReadOnlyList<IPAddress> _bindAddresses;
     private readonly IReadOnlyList<int> _ports;
     private readonly MsQuicDatagramCallback _datagramHandler;
     private readonly INodeLog _log;
@@ -36,7 +36,12 @@ internal sealed class MsQuicListener : IAsyncDisposable
         INodeLog log,
         Action<IPEndPoint>? peerAddressChanged)
     {
-        _bindAddress = bindAddress;
+        // MsQuic opens dual-mode wildcard sockets, but filters incoming connections using
+        // the address family supplied to ListenerStart. An IPv6Any listener alone rejects
+        // IPv4-mapped connections with TLS alert 120 (no_application_protocol).
+        _bindAddresses = OperatingSystem.IsLinux() && bindAddress.Equals(IPAddress.IPv6Any)
+            ? [IPAddress.Any, IPAddress.IPv6Any]
+            : [bindAddress];
         _ports = ports.Count == 0 ? [7443] : ports;
         _certificate = certificate;
         _datagramHandler = datagramHandler;
@@ -59,17 +64,22 @@ internal sealed class MsQuicListener : IAsyncDisposable
         {
             _configuration = MsQuicApi.ConfigurationOpen(_registration, QuicAlpn.Value);
             MsQuicConnection.LoadServerCredentials(_configuration, _certificate);
-            var bound = new List<int>(_ports.Count);
+            var bound = new List<int>(_ports.Count * _bindAddresses.Count);
             foreach (int port in _ports)
             {
-                nint listener = MsQuicApi.ListenerOpen(_registration, s_callback, GCHandle.ToIntPtr(_self));
-                _listeners.Add(listener);
-                byte[] address = Serialize(new IPEndPoint(_bindAddress, port));
-                MsQuicApi.ListenerStart(listener, QuicAlpn.Value, address);
-                bound.Add(ReadPort(MsQuicApi.GetAddress(listener, ListenerLocalAddress)));
+                int effectivePort = port;
+                foreach (IPAddress bindAddress in _bindAddresses)
+                {
+                    nint listener = MsQuicApi.ListenerOpen(_registration, s_callback, GCHandle.ToIntPtr(_self));
+                    _listeners.Add(listener);
+                    byte[] address = Serialize(new IPEndPoint(bindAddress, effectivePort));
+                    MsQuicApi.ListenerStart(listener, QuicAlpn.Value, address);
+                    effectivePort = ReadPort(MsQuicApi.GetAddress(listener, ListenerLocalAddress));
+                    bound.Add(effectivePort);
+                }
             }
 
-            BoundPorts = bound;
+            BoundPorts = bound.Distinct().ToArray();
         }
         catch
         {
