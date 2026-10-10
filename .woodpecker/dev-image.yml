@@ -41,7 +41,6 @@ steps:
   - name: build-linux-amd64-agent
     image: bash
     environment:
-      NUGET_PACKAGES: /home/justme/.nuget/packages
       ZOT_REGISTRY: registry.oeo.one
       ZOT_USERNAME: justme
       ZOT_SECRET:
@@ -56,7 +55,6 @@ steps:
   - name: build-linux-amd64-probe
     image: bash
     environment:
-      NUGET_PACKAGES: /home/justme/.nuget/packages
       ZOT_REGISTRY: registry.oeo.one
       ZOT_USERNAME: justme
       ZOT_SECRET:
@@ -72,7 +70,6 @@ steps:
   - name: build-linux-arm64-agent
     image: bash
     environment:
-      NUGET_PACKAGES: /home/justme/.nuget/packages
       ZOT_REGISTRY: registry.oeo.one
       ZOT_USERNAME: justme
       ZOT_SECRET:
@@ -87,7 +84,6 @@ steps:
   - name: build-linux-arm64-probe
     image: bash
     environment:
-      NUGET_PACKAGES: /home/justme/.nuget/packages
       ZOT_REGISTRY: registry.oeo.one
       ZOT_USERNAME: justme
       ZOT_SECRET:
