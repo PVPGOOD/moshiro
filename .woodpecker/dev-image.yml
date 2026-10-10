@@ -26,7 +26,7 @@ steps:
   - name: build-linux-amd64-backend
     image: bash
     environment:
-      NUGET_PACKAGES: /home/justme/.nuget/packages
+      NUGET_PACKAGES: /home/justme/woodpecker/cache/nuget/packages
       ZOT_REGISTRY: registry.oeo.one
       ZOT_USERNAME: justme
       ZOT_SECRET:
@@ -41,7 +41,6 @@ steps:
   - name: build-linux-amd64-agent
     image: bash
     environment:
-      NUGET_PACKAGES: /home/justme/.nuget/packages
       ZOT_REGISTRY: registry.oeo.one
       ZOT_USERNAME: justme
       ZOT_SECRET:
@@ -56,7 +55,6 @@ steps:
   - name: build-linux-amd64-probe
     image: bash
     environment:
-      NUGET_PACKAGES: /home/justme/.nuget/packages
       ZOT_REGISTRY: registry.oeo.one
       ZOT_USERNAME: justme
       ZOT_SECRET:
@@ -68,11 +66,10 @@ steps:
       - bash ci/build-dev-image.sh probe
     depends_on: []
 
-  # Build both node architectures in parallel; each multi-architecture index waits for both of its images.
+  # Build both node architectures in parallel; publish both indexes together after all four builds.
   - name: build-linux-arm64-agent
     image: bash
     environment:
-      NUGET_PACKAGES: /home/justme/.nuget/packages
       ZOT_REGISTRY: registry.oeo.one
       ZOT_USERNAME: justme
       ZOT_SECRET:
@@ -87,7 +84,6 @@ steps:
   - name: build-linux-arm64-probe
     image: bash
     environment:
-      NUGET_PACKAGES: /home/justme/.nuget/packages
       ZOT_REGISTRY: registry.oeo.one
       ZOT_USERNAME: justme
       ZOT_SECRET:
@@ -99,7 +95,7 @@ steps:
       - bash ci/build-dev-image.sh probe arm64
     depends_on: []
 
-  - name: publish-linux-agent-multiarch
+  - name: publish-linux-node-indexes
     image: bash
     environment:
       ZOT_REGISTRY: registry.oeo.one
@@ -110,38 +106,9 @@ steps:
       RELEASE_SIGNING_KEY:
         from_secret: release_signing_key
     commands:
-      - bash ci/publish-dev-node-index.sh agent
+      - bash ci/publish-dev-node-indexes.sh
     depends_on:
       - build-linux-amd64-agent
-      - build-linux-arm64-agent
-
-  - name: publish-linux-probe-multiarch
-    image: bash
-    environment:
-      ZOT_REGISTRY: registry.oeo.one
-      ZOT_USERNAME: justme
-      ZOT_SECRET:
-        from_secret: zot_secret
-      RELEASE_API_URL: https://mo.oeo.one
-      RELEASE_SIGNING_KEY:
-        from_secret: release_signing_key
-    commands:
-      - bash ci/publish-dev-node-index.sh probe
-    depends_on:
       - build-linux-amd64-probe
+      - build-linux-arm64-agent
       - build-linux-arm64-probe
-
-  # 慢的端到端测试：等 Backend 和两个节点多架构索引都推送完再跑，不和 NativeAOT 编译抢内存。
-  # 它失败不影响已经推出去的镜像，只让流水线变红。没带 [CI] 的推送由 e2e.yml 跑。
-  - name: backend-e2e-tests
-    image: bash
-    when:
-      - evaluate: 'not (CI_COMMIT_MESSAGE contains "[SKIP TESTS]")'
-    environment:
-      NUGET_PACKAGES: /home/justme/.nuget/packages
-    commands:
-      - bash ci/verify-backend.sh slow
-    depends_on:
-      - build-linux-amd64-backend
-      - publish-linux-agent-multiarch
-      - publish-linux-probe-multiarch

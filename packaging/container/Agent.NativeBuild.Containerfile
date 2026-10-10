@@ -1,5 +1,6 @@
 # AotAnywhere cross-links both Alpine architectures on the native amd64 runner.
-FROM --platform=linux/amd64 mcr.microsoft.com/dotnet/sdk:10.0-noble-aot AS build
+ARG NATIVEAOT_BUILDER_IMAGE=localhost/moshiro-dotnet10-nativeaot-aotanywhere:ci
+FROM --platform=linux/amd64 ${NATIVEAOT_BUILDER_IMAGE} AS build
 
 WORKDIR /src/backend
 COPY restore/backend/ ./

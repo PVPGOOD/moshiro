@@ -21,6 +21,13 @@ esac
 cache="${MOSHIRO_CI_CACHE:-/home/justme/woodpecker/cache/backend-tests}"
 src="$cache/src"
 mkdir -p "$cache"
+# NuGet defaults to /tmp/NuGetScratch<user> on Linux and chmods that shared
+# path to 0700. Some Woodpecker container runtimes expose /tmp on a filesystem
+# that rejects chmod; keep NuGet's private scratch directory on the writable CI
+# cache filesystem instead. This workflow already serializes access with flock.
+export NUGET_SCRATCH="${NUGET_SCRATCH:-$cache/nuget-scratch}"
+mkdir -p "$NUGET_SCRATCH"
+chmod 700 "$NUGET_SCRATCH"
 
 # .NET 第一次运行的欢迎信息、遥测、开发证书，在每条流水线的临时 HOME 里都要白做一遍
 export DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_NOLOGO=1 DOTNET_SKIP_FIRST_TIME_EXPERIENCE=1 DOTNET_GENERATE_ASPNET_CERTIFICATE=false
@@ -66,38 +73,30 @@ fi
 
 # 测试在缓存目录里跑完整的解决方案（不再重复编译）
 log="$cache/last-test.log"
-quic_runtime="$cache/quic-runtime"
-bash "$root/ci/fetch-quic-test-runtime.sh" "$quic_runtime"
-export LD_LIBRARY_PATH="$quic_runtime/runtime${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+if [[ -n "${MOSHIRO_QUIC_TEST_RUNTIME:-}" ]]; then
+  quic_runtime="$MOSHIRO_QUIC_TEST_RUNTIME"
+else
+  quic_runtime="$cache/quic-runtime/runtime"
+  bash "$root/ci/fetch-quic-test-runtime.sh" "$cache/quic-runtime"
+fi
+export LD_LIBRARY_PATH="$quic_runtime${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 status=0
 # Each test module can spawn its own testhost. Run the whole command in a new
 # session and time out its process group, so orphaned testhosts cannot keep the
 # Woodpecker step and the shared cache lock alive.
-if ! command -v setsid >/dev/null 2>&1; then
-  echo "setsid is required to enforce the backend test timeout" >&2
+if ! command -v python3 >/dev/null 2>&1; then
+  echo "python3 is required to enforce the backend test timeout" >&2
   exit 2
 fi
 
 run_with_timeout() {
-  local seconds="$1" marker="$cache/test-timeout.marker" test_pid watcher_pid result=0
+  local seconds="$1"
   shift
-  rm -f "$marker"
-  (
-    cd "$src/backend"
-    setsid "$@" &
-    test_pid=$!
-    setsid bash -c 'sleep "$1"; : > "$2"; kill -TERM -- "-$3" 2>/dev/null || true' _ "$seconds" "$marker" "$test_pid" >/dev/null 2>&1 &
-    watcher_pid=$!
-    wait "$test_pid" || result=$?
-    if [[ -f "$marker" ]]; then
-      kill -KILL -- "-$test_pid" 2>/dev/null || true
-      result=124
-    fi
-    kill -TERM -- "-$watcher_pid" 2>/dev/null || true
-    wait "$watcher_pid" 2>/dev/null || true
-    rm -f "$marker"
-    return "$result"
-  )
+  # A Python supervisor creates the test's session directly and owns its PID.
+  # This avoids setsid(1) forking away from the PID tracked by the old shell
+  # watchdog, which could leave testhosts alive (and holding the cache lock)
+  # after Woodpecker canceled the step.
+  (cd "$src/backend" && python3 "$root/ci/run-with-timeout.py" "$seconds" "$@")
 }
 
 # Ignore exit 8 from other assemblies with no matching tests; both suites have a hard wall-clock cap.
