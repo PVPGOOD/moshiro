@@ -184,6 +184,7 @@ public sealed class HostStatusTests : IClassFixture<BackendFixture>
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task ARealProbeReportsItsHostStatus_LikeAnAgent_NeverCarriesModelsOrAddresses_AndDisappearsWhenRevoked()
     {
         await _backend.SiteMustBePublicAsync();
