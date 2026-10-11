@@ -234,7 +234,7 @@ export function Overview() {
   }
 
   return (
-    <main className="page">
+    <main className="page overview-page">
       <section className="hero">
         <h1>总览</h1>
         <p className="sub">
