@@ -50,9 +50,13 @@ export function Host() {
       <section className="hero">
         <h1>{node?.name ?? id}</h1>
         <div className="row wrap" style={{ marginTop: 12 }}>
-          {info?.country ? <Flag code={info.country} /> : null}
-          {info?.isp_key ? <IspIcon ispKey={info.isp_key} name={info.isp_name} /> : null}
-          {info?.os_name ? <span className="row"><OsIcon os={info.os} name={info.os_name} />{[info.os_name, info.arch].filter(Boolean).join(' / ')}</span> : null}
+          {info?.country || info?.isp_key || info?.os_name ? (
+            <span className="node-tag">
+              {info.country ? <Flag code={info.country} /> : null}
+              {info.isp_key ? <IspIcon ispKey={info.isp_key} name={info.isp_name} /> : null}
+              {info.os_name ? <span className="plat"><OsIcon os={info.os} name={info.os_name} />{[info.os_name, info.arch].filter(Boolean).join(' / ')}</span> : null}
+            </span>
+          ) : null}
           {node ? <><Chip>{node.kind === 'agent' ? 'Agent' : 'Probe'}</Chip><Dot tone={node.online ? 'ok' : 'bad'} /><span className="muted">{node.online ? (node.stale ? '状态数据暂未更新' : '在线') : '离线'}</span></> : <span className="muted">节点信息加载中…</span>}
           {node?.last_seen_at && !node.online ? <span className="faint">最后在线 {fmtAgo(node.last_seen_at)}</span> : null}
           <span className={`live-dot ${live ? 'on' : ''}`} title={live ? '实时更新中' : '实时连接中断，正在重连'} />

@@ -23,6 +23,9 @@ public static class AgentEndpoints
         group.MapGet("/agents/{id}", GetAsync)
             .Api("agents_get", "One agent", AgentsTag).Returns<AgentDto>().ProducesProblems(401, 403, 404)
             .Requires(Capability.FleetRead);
+        group.MapGet("/nodes/{id}/logs", ListNodeLogsAsync)
+            .Api("node_runtime_logs", "Recent Agent or Probe runtime logs", "admin-nodes").Returns<NodeRuntimeLogsDto>().ProducesProblems(401, 403)
+            .Requires(Capability.FleetRead);
         group.MapPatch("/agents/{id}", PatchAsync)
             .Accepts<AgentPatchRequest>("application/merge-patch+json", "application/json")
             .Api("agents_update", "Update name, labels, public host or visibility (merge-patch, If-Match supported)", AgentsTag)
@@ -83,6 +86,14 @@ public static class AgentEndpoints
 
     private static async Task<IResult> ListAsync(AgentService agents, CancellationToken ct) =>
         TypedResults.Json(new PageDto<AgentDto>([.. (await agents.ListAsync(ct)).Select(Mappers.ToDto)], null), ApiJsonContext.Default.PageDtoAgentDto);
+
+    private static Microsoft.AspNetCore.Http.HttpResults.JsonHttpResult<NodeRuntimeLogsDto> ListNodeLogsAsync(NodeRuntimeLogService logs, string id, int? limit) =>
+        TypedResults.Json(
+            ToDto(logs.List(new NodeId(id), Math.Clamp(limit ?? 100, 1, 200))),
+            ApiJsonContext.Default.NodeRuntimeLogsDto);
+
+    private static NodeRuntimeLogsDto ToDto(NodeRuntimeLogSnapshot snapshot) =>
+        new([.. snapshot.Items.Select(item => new NodeRuntimeLogDto(item.Id, Mappers.Time(item.AtUtcMs), item.Level, item.Message, item.Fields))], snapshot.Dropped);
 
     private static async Task<IResult> GetAsync(HttpContext http, AgentService agents, string id, CancellationToken ct)
     {

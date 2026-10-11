@@ -3,7 +3,7 @@ using Fleet.Hosting;
 using MoShiro.Probe;
 
 TimeProvider time = TimeProvider.System;
-INodeLog log = new ConsoleNodeLog(time);
+INodeLog log = new BufferedNodeLog(new ConsoleNodeLog(time), time);
 
 if (PlatformCheck.VerifyCrypto() is { } problem)
 {

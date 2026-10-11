@@ -72,9 +72,11 @@ public sealed class MoShiroNodeEventSink : INodeEventSink
     private readonly NodeOwnerService _owners;
     private readonly ProbeQuicRuntime _quicRuntime;
     private readonly ProbeRuntime _probeRuntime;
+    private readonly NodeRuntimeLogService _nodeLogs;
 
-    public MoShiroNodeEventSink(IAgentStore agents, AgentRuntime runtime, IEventStore events, LiveHub live, AgentService service, NodeInfoService nodes, ReleaseService releases, ScheduleService schedule, IProbeStore probes, NodeOwnerService owners, ProbeQuicRuntime quicRuntime, ProbeRuntime probeRuntime)
+    public MoShiroNodeEventSink(IAgentStore agents, AgentRuntime runtime, IEventStore events, LiveHub live, AgentService service, NodeInfoService nodes, ReleaseService releases, ScheduleService schedule, IProbeStore probes, NodeOwnerService owners, ProbeQuicRuntime quicRuntime, ProbeRuntime probeRuntime, NodeRuntimeLogService nodeLogs)
     {
+        _nodeLogs = nodeLogs;
         _owners = owners;
         _quicRuntime = quicRuntime;
         _probeRuntime = probeRuntime;
@@ -125,6 +127,7 @@ public sealed class MoShiroNodeEventSink : INodeEventSink
                     _releases.RecordStatus(id, beat?.Update);
                     if (beat is not null)
                     {
+                        _nodeLogs.Append(id, beat.RuntimeLogs, beat.DroppedRuntimeLogs ?? 0);
                         state.ReplaceProbes(beat.Probes.Select(p => new ConnectedProbeInfo(p.Id.Value, p.Version, p.Remote, p.SinceUtcMs, p.IpVersion)));
                         foreach (ConnectedProbe p in beat.Probes)
                         {
@@ -185,6 +188,7 @@ public sealed class MoShiroNodeEventSink : INodeEventSink
                     _releases.RecordStatus(id, heartbeat?.Update);
                     if (heartbeat is not null)
                     {
+                        _nodeLogs.Append(id, heartbeat.RuntimeLogs, heartbeat.DroppedRuntimeLogs ?? 0);
                         _probeRuntime.RecordHeartbeat(id.Value, nodeEvent.AtMs, heartbeat);
                     }
                     if (heartbeat?.QuicLinks is { } quicLinks)

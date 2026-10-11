@@ -8,6 +8,7 @@ import { useQuery } from '@shared/hooks'
 import { Chip, Confirm, Dialog, Empty, ErrorNotice, Field, Spinner, useAction } from '@shared/ui'
 import { AgentStatus } from './Agents'
 import { IPV6_STATES } from '@shared/ipVersions'
+import { RuntimeLogs } from '../RuntimeLogs'
 
 function EditDialog({ agent, onClose, onSaved }: { agent: AgentDto; onClose: () => void; onSaved: () => void }) {
   const { busy, run } = useAction()
@@ -358,6 +359,7 @@ export function AgentDetail() {
               </table>
             )}
           </div>
+          <RuntimeLogs nodeId={a.id} />
         </div>
       ) : null}
 

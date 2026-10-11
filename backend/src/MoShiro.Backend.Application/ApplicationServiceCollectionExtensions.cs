@@ -17,6 +17,7 @@ public static class ApplicationServiceCollectionExtensions
 
         services.AddSingleton<AgentRuntime>();
         services.AddSingleton<ProbeRuntime>();
+        services.AddSingleton<NodeRuntimeLogService>();
         services.AddSingleton<ProbeQuicRuntime>();
         services.AddSingleton<LiveHub>();
         services.AddSingleton<HotLayer>();

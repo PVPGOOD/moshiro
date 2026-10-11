@@ -7,6 +7,7 @@ import { useQuery } from '@shared/hooks'
 import { NodeTag, RuntimeStatusChip, useNodeInfos } from '@shared/nodes'
 import { IPV6_STATES } from '@shared/ipVersions'
 import { Chip, Dot, Empty, ErrorNotice, Spinner } from '@shared/ui'
+import { RuntimeLogs } from '../RuntimeLogs'
 
 export function ProbeDetail() {
   const { id = '' } = useParams()
@@ -111,6 +112,7 @@ export function ProbeDetail() {
               )}
             </section>
           </div>
+          <RuntimeLogs nodeId={p.id} />
         </div>
       ) : null}
     </>

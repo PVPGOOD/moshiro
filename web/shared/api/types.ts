@@ -7,6 +7,7 @@ type NarrowValue<V> = unknown extends V ? string : number extends V ? Exclude<V,
 type Narrow<T> = { [K in keyof T]: NarrowValue<T[K]> }
 
 export type AgentDto = Narrow<S['AgentDto']>
+export type NodeRuntimeLogsDto = Narrow<S['NodeRuntimeLogsDto']>
 export type NodeRuntimeStatus = S['NodeRuntimeStatus']
 export type AgentIpv6Dto = Narrow<S['AgentIpv6Dto']>
 export type ConnectedProbeDto = Narrow<S['ConnectedProbeDto']>

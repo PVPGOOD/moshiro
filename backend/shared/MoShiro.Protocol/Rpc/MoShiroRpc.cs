@@ -322,6 +322,12 @@ public sealed class ProbeHeartbeatExtra
 
     [JsonPropertyName("update")]
     public UpdateStatus? Update { get; set; }
+
+    [JsonPropertyName("runtime_logs")]
+    public List<NodeLogRecord>? RuntimeLogs { get; set; }
+
+    [JsonPropertyName("dropped_runtime_logs")]
+    public long? DroppedRuntimeLogs { get; set; }
 }
 
 /// <summary>Probe's rolling QUIC connection health snapshot for one Agent/IP path.</summary>
@@ -546,6 +552,12 @@ public sealed class AgentHeartbeatExtra
 
     [JsonPropertyName("update")]
     public UpdateStatus? Update { get; set; }
+
+    [JsonPropertyName("runtime_logs")]
+    public List<NodeLogRecord>? RuntimeLogs { get; set; }
+
+    [JsonPropertyName("dropped_runtime_logs")]
+    public long? DroppedRuntimeLogs { get; set; }
 }
 
 /// <summary>Agent 下发给 Probe 的一条线路任务（期望状态类型 <c>line_task_set</c> 里的一项）。</summary>

@@ -17,6 +17,54 @@
   overflow: auto;
 }
 
+.runtime-logs {
+  display: grid;
+  gap: 1px;
+  max-height: 520px;
+  overflow: auto;
+  border-radius: var(--r-card);
+  background: var(--app-outline-soft);
+}
+
+.runtime-log {
+  display: grid;
+  grid-template-columns: 150px auto minmax(0, 1fr);
+  align-items: start;
+  gap: 10px;
+  padding: 9px 10px;
+  background: var(--app-card);
+  font-size: 13px;
+}
+
+.runtime-log-message {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.runtime-log-fields {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  margin-top: 4px;
+  color: var(--app-ink-muted);
+  font-size: 11px;
+}
+
+.runtime-log-fields b {
+  color: var(--app-ink-faint);
+  font-weight: 500;
+}
+
+@media (max-width: 700px) {
+  .runtime-log {
+    grid-template-columns: 1fr auto;
+  }
+
+  .runtime-log-message {
+    grid-column: 1 / -1;
+  }
+}
+
 .side .brand {
   padding: 8px 14px 16px;
   font-size: 18px;
