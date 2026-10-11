@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Net.WebSockets;
 using System.Text.Json;
 using System.Text.Json.Serialization.Metadata;
 using System.Threading.Channels;
@@ -58,6 +59,7 @@ public sealed class RpcSession<TContext> : IAsyncDisposable
     private long _lastReceive;
     private int _violations;
     private bool _violated;
+    private string? _transportFailure;
 
     public RpcSession(IRpcTransport transport, RpcRouter<TContext> router, TContext context, TimeProvider time, RpcSessionOptions? options = null)
     {
@@ -75,6 +77,9 @@ public sealed class RpcSession<TContext> : IAsyncDisposable
 
     /// <summary>对端上一次发来任何帧到现在的时间。静默死亡（断电、进程被冻结）的对端不会关闭连接，调用方据此设置空闲超时。</summary>
     public TimeSpan IdleFor => _time.GetElapsedTime(Volatile.Read(ref _lastReceive));
+
+    /// <summary>The first transport send failure observed by this session, if any.</summary>
+    public string? TransportFailure => Volatile.Read(ref _transportFailure);
 
     /// <summary>读帧并分发，直到连接关闭或被取消。</summary>
     public async Task RunAsync(CancellationToken ct)
@@ -197,11 +202,11 @@ public sealed class RpcSession<TContext> : IAsyncDisposable
             _router.CheckSend(message.Method, message.Id is null ? MethodKind.Notification : MethodKind.Request);
         }
 
-        return _transport.SendAsync(new RpcFrame(FrameKind.Text, JsonSerializer.SerializeToUtf8Bytes(message, FleetRpcContext.Default.RpcMessage)), ct);
+        return SendTransportAsync(new RpcFrame(FrameKind.Text, JsonSerializer.SerializeToUtf8Bytes(message, FleetRpcContext.Default.RpcMessage)), ct);
     }
 
     public ValueTask SendBinaryAsync(ReadOnlyMemory<byte> frame, CancellationToken ct) =>
-        _transport.SendAsync(new RpcFrame(FrameKind.Binary, frame), ct);
+        SendTransportAsync(new RpcFrame(FrameKind.Binary, frame), ct);
 
     public ValueTask CloseAsync(string reason, CancellationToken ct) => _transport.CloseAsync(reason, ct);
 
@@ -236,6 +241,30 @@ public sealed class RpcSession<TContext> : IAsyncDisposable
         catch (OperationCanceledException)
         {
             // 会话结束
+        }
+    }
+
+    private async ValueTask SendTransportAsync(RpcFrame frame, CancellationToken ct)
+    {
+        try
+        {
+            await _transport.SendAsync(frame, ct);
+        }
+        catch (Exception ex) when (!ct.IsCancellationRequested && ex is WebSocketException or IOException or TimeoutException or ObjectDisposedException)
+        {
+            Interlocked.CompareExchange(ref _transportFailure, ex.Message, null);
+            try
+            {
+                // A failed send must also stop the receive loop. Otherwise callers that log and swallow this
+                // exception can leave the session marked connected forever on an already-aborted socket.
+                _stop.Cancel();
+            }
+            catch (ObjectDisposedException)
+            {
+                // Disposal raced with the failed send.
+            }
+
+            throw;
         }
     }
 
