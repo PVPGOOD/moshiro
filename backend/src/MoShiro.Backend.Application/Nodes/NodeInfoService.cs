@@ -93,6 +93,25 @@ public sealed class NodeInfoService
         await SaveAsync(current with { Info = i with { Os = os, OsName = name, Arch = arch, Version = version, Tag = tag, Commit = commit, BuiltAt = builtAt }, UpdatedAtMs = Now() }, ct);
     }
 
+    /// <summary>Keep the displayed build version aligned with the authenticated Fleet hello, even if platform metadata is absent.</summary>
+    public async ValueTask SetVersionAsync(string nodeId, string kind, string? version, CancellationToken ct)
+    {
+        string? clean = Clean(version, 32);
+        if (clean is null)
+        {
+            return;
+        }
+
+        await EnsureLoadedAsync(ct);
+        NodeMeta current = _cache.TryGetValue(nodeId, out NodeMeta? found) ? found : Empty(nodeId, kind);
+        if (current.Info.Version == clean)
+        {
+            return;
+        }
+
+        await SaveAsync(current with { Info = current.Info with { Version = clean }, UpdatedAtMs = Now() }, ct);
+    }
+
     /// <summary>
     /// 节点从某个地址连上来了：查一次它的国家和运营商。已经查过同一个地址（并且没过期）就什么也不做；
     /// 私有地址不查；查询失败或服务关着，不影响别的，隔一阵再试。
