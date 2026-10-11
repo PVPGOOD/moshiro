@@ -128,13 +128,16 @@ public sealed class QuicDatagramTransport : IDisposable, IAsyncDisposable
     public void Unregister(uint streamId) => _router.Unregister(streamId);
 
     /// <summary>Sends one measurement datagram on the connection for the supplied session.</summary>
-    public void Send(DataSession session, EndPoint target, ReadOnlySpan<byte> packet)
+    public bool Send(DataSession session, EndPoint target, ReadOnlySpan<byte> packet)
     {
         _ = target; // A QUIC connection owns its path; the Agent learns it from authenticated datagrams.
         if (session.DatagramConnection?.Send(packet) == true)
         {
             _router.Counters.PacketOut();
+            return true;
         }
+
+        return false;
     }
 
     public async Task RunAsync(CancellationToken ct)

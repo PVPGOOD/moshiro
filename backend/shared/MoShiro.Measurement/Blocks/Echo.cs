@@ -1,5 +1,6 @@
 using System.Net;
 using System.Net.Sockets;
+using Fleet.Core;
 using MoShiro.Protocol;
 
 namespace MoShiro.Measurement;
@@ -26,6 +27,7 @@ internal sealed class EchoRows
     private readonly int _t4;
     private readonly long _graceUs;
     private readonly bool _settleOnReply;
+    private long _discarded;
 
     public EchoRows(KindSpec kind, int capacity, long graceUs, bool settleOnReply)
     {
@@ -38,7 +40,7 @@ internal sealed class EchoRows
         _t4 = _log.Store.ColumnIndex("t4");
     }
 
-    public long Count => _log.Count;
+    public long Count => _log.Count - Interlocked.Read(ref _discarded);
 
     public uint Add(int size, long t1Us)
     {
@@ -56,6 +58,17 @@ internal sealed class EchoRows
         }
     }
 
+    public bool Discard(uint seq)
+    {
+        if (!_log.Store.Remove(seq))
+        {
+            return false;
+        }
+
+        Interlocked.Increment(ref _discarded);
+        return true;
+    }
+
     public RawStream? Take(long nowUs, bool all) =>
         _log.Take(
             key => (_settleOnReply && _log.Store.IsSet(key, _t4)) || (_log.Store.TryGet(key, _t1, out long t1) && t1 <= nowUs - _graceUs),
@@ -68,6 +81,8 @@ internal sealed class EchoRows
 public sealed class DatagramEchoDialer : BlockBase
 {
     private readonly EchoRows _rows;
+    private readonly object _gate = new();
+    private long _nextSendFailureWarningUs;
 
     public DatagramEchoDialer(BlockEnv env, BlockSpec spec)
         : base(env, spec)
@@ -92,9 +107,21 @@ public sealed class DatagramEchoDialer : BlockBase
             while (await timer.WaitForNextTickAsync(ct))
             {
                 long t1 = Env.Clock.NowUs();
-                uint seq = _rows.Add(size, t1);
-                MeasurementDatagram.Write(packet, new MeasurementDatagramHeader(MeasurementDatagramType.EchoRequest, session.SessionId, Spec.StreamId, seq, t1), session.Key);
-                datagrams.Send(session, target, packet);
+                lock (_gate)
+                {
+                    uint seq = _rows.Add(size, t1);
+                    MeasurementDatagram.Write(packet, new MeasurementDatagramHeader(MeasurementDatagramType.EchoRequest, session.SessionId, Spec.StreamId, seq, t1), session.Key);
+                    if (!datagrams.Send(session, target, packet))
+                    {
+                        _rows.Discard(seq);
+                        if (t1 >= _nextSendFailureWarningUs)
+                        {
+                            Env.Log.Warn("QUIC echo datagram was not queued; omitted from loss samples",
+                                ("stream", Spec.StreamId), ("seq", seq), ("bytes", size));
+                            _nextSendFailureWarningUs = t1 + 5_000_000;
+                        }
+                    }
+                }
             }
         }
         catch (OperationCanceledException)
@@ -109,7 +136,12 @@ public sealed class DatagramEchoDialer : BlockBase
 
     public override int Flush(FlushMode mode, long peerProduced = 0)
     {
-        RawStream? stream = _rows.Take(Env.Clock.NowUs(), mode == FlushMode.All);
+        RawStream? stream;
+        lock (_gate)
+        {
+            stream = _rows.Take(Env.Clock.NowUs(), mode == FlushMode.All);
+        }
+
         if (stream is null)
         {
             return 0;
@@ -123,7 +155,10 @@ public sealed class DatagramEchoDialer : BlockBase
     {
         if (delivery.Header.Type == MeasurementDatagramType.EchoReply)
         {
-            _rows.Reply(delivery.Header.Seq, delivery.ReceiveUs);
+            lock (_gate)
+            {
+                _rows.Reply(delivery.Header.Seq, delivery.ReceiveUs);
+            }
         }
     }
 }
