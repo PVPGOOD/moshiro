@@ -26,6 +26,7 @@ public sealed class NodeInfoService
     private readonly TimeProvider _time;
     private readonly ConcurrentDictionary<string, NodeMeta> _cache = new();
     private readonly ConcurrentDictionary<string, byte> _inflight = new();
+    private readonly ConcurrentDictionary<string, long> _lastTry = new();
     private Task? _load;
 
     public NodeInfoService(INodeMetaStore store, IGeoLookup geo, TimeProvider time)
@@ -119,6 +120,7 @@ public sealed class NodeInfoService
     public async ValueTask ObserveAddressAsync(string nodeId, string kind, string? host, CancellationToken ct)
     {
         host = host?.Trim();
+        _lastTry[nodeId] = Now();
         if (string.IsNullOrEmpty(host) || !IsPublic(host) || !_inflight.TryAdd(nodeId, 0))
         {
             return;
@@ -160,6 +162,17 @@ public sealed class NodeInfoService
         {
             _inflight.TryRemove(nodeId, out _);
         }
+    }
+
+    /// <summary>国家还没查到、并且离上一次尝试已经过了重试间隔：调用方可以再查一次（心跳里调，不会每次都真去查）。</summary>
+    public bool ShouldRetryGeo(string nodeId)
+    {
+        if (_cache.TryGetValue(nodeId, out NodeMeta? meta) && (meta.Info.Country is not null || meta.Info.IspManual))
+        {
+            return false;
+        }
+
+        return !_lastTry.TryGetValue(nodeId, out long at) || Now() - at >= s_retryAfter.TotalMilliseconds;
     }
 
     /// <summary>Agent 报告某个 Probe 连着它：在后台用 Probe 的来源地址查国家和运营商（系统信息是 Probe 自己连上面板时报的）。出错只吞掉。</summary>
