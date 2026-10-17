@@ -27,7 +27,7 @@ public static class StorageServiceCollectionExtensions
         services.AddSingleton<IRawStore, SqliteRawStore>();
         services.AddSingleton<IMetricStore, SqliteMetricStore>();
         services.AddSingleton<IStorageHealth, SqliteStorageHealth>();
-        services.AddSingleton<IBackendUpdateFiles, BackendUpdateFiles>();
+        services.AddSingleton<IDatabaseBackup, SqliteDatabaseBackup>();
         return services;
     }
 }
