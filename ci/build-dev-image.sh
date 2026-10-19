@@ -96,6 +96,7 @@ if [[ "$component" == backend ]]; then
     ZOT_IMAGE_REPOSITORY="$repository" \
     IMAGE_TAGS="latest,$image_version" \
     IMAGE_PUBLISH=true \
+    MOSHIRO_PUSH_GATE="$root/ci/wait-for-checks.sh" \
     run_bounded 30m bash "$root/ci/release-linux.sh" "$arch" backend
   exit 0
 fi
@@ -149,6 +150,9 @@ run_bounded 30m buildah bud --layers --network host --tls-verify=true --ulimit n
   --build-arg "MOSHIRO_TAG=$MOSHIRO_TAG" --build-arg "MOSHIRO_COMMIT=${CI_COMMIT_SHA:0:10}" --build-arg "MOSHIRO_BUILT_AT=$built_at" \
   -f "$context/Containerfile" \
   -t "$local_image" "$context"
+
+# 构建和测试是并行的：镜像已经好了，推送之前等 verify 和 web-build 都过（任何一个失败就不推）
+bash "$root/ci/wait-for-checks.sh"
 
 logged_in=false
 for attempt in 1 2 3 4; do
