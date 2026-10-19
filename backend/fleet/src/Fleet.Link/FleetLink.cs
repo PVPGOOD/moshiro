@@ -279,6 +279,7 @@ public sealed class FleetLink
             Task cancellation = Task.Delay(Timeout.Infinite, ct);
             Task finished = await Task.WhenAny(run, pump, heartbeat, cancellation);
             string finishedReason = DescribeFinishedTask(finished, run, pump, heartbeat, session.TransportFailure);
+            _session = null; // 链路已经结束：上报方不能再往这条会话上写，收尾卡住时也一样
             if (ct.IsCancellationRequested)
             {
                 try
@@ -295,15 +296,15 @@ public sealed class FleetLink
             }
 
             await sessionCts.CancelAsync();
-            await Task.WhenAll(Quiet(run), Quiet(pump), Quiet(heartbeat));
+            await Bounded.WaitAsync(Task.WhenAll(Quiet(run), Quiet(pump), Quiet(heartbeat)), Bounded.Teardown, _time);
             return finishedReason;
         }
         finally
         {
             _session = null;
             await sessionCts.CancelAsync();
-            await Quiet(run);
-            await session.DisposeAsync();
+            await Bounded.WaitAsync(Quiet(run), Bounded.Teardown, _time);
+            await Bounded.WaitAsync(session.DisposeAsync().AsTask(), Bounded.Teardown, _time);
         }
     }
 
