@@ -96,6 +96,10 @@ public sealed class IngestAndQueryTests : IClassFixture<BackendFixture>
             Assert.Equal(600, anchored["summary"]!["samples"]!["udp_echo"]!.GetValue<long>());
             Assert.False(anchored["live"]!.GetValue<bool>());
 
+            // 这个窗口是以“最后一个样本”为终点的绝对区间，但线路恢复之后同一个地址的内容就变了：不能被浏览器永久缓存
+            using HttpResponseMessage raw = await _backend.Admin.GetAsync($"/api/public/lines/{_backend.Line(id)}/series?range=5m&step=10s&metrics=loss.total&anchor=latest");
+            Assert.Equal("no-store", raw.Headers.CacheControl!.ToString());
+
             // anchor=now is the default behaviour; anything else is rejected
             JsonNode explicitNow = await SeriesAsync(id, "range=5m&step=10s&metrics=loss.total&anchor=now");
             Assert.Null(explicitNow["summary"]!["samples"]!["udp_echo"]);
