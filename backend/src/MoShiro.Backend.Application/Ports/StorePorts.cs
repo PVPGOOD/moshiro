@@ -213,6 +213,9 @@ public interface IMetricStore
     /// <summary>这条序列在某一层里最早的窗口起点；没有数据返回 null。</summary>
     ValueTask<long?> EarliestAsync(MetricLevel level, NodeId agentId, string series, CancellationToken ct);
 
+    /// <summary>这条序列在某一层里最晚的窗口起点；没有数据返回 null。</summary>
+    ValueTask<long?> LatestAsync(MetricLevel level, NodeId agentId, string series, CancellationToken ct);
+
     ValueTask<IReadOnlyList<MetricRow>> ReadAgentsAsync(MetricLevel level, IReadOnlyCollection<NodeId> agentIds, string series, long fromMs, long toMs, CancellationToken ct);
 
     ValueTask<int> DeleteOlderThanAsync(MetricLevel level, long cutoffMs, CancellationToken ct);
