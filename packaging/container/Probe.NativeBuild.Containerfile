@@ -29,7 +29,8 @@ RUN dotnet publish probe/src/MoShiro.Probe -m:3 -c Release -r "$NODE_RID" \
     --self-contained true --no-restore -p:PublishAot=true -p:UseAotAnywhere=true \
     -p:StaticMsQuic=true -p:StaticExecutable=true -p:RuntimeFrameworkVersion=10.0.12 -p:InvariantGlobalization=true \
     -p:UseAppHost=true -p:StripSymbols=true \
-    -p:DebugType=none -p:DebugSymbols=false --artifacts-path /artifacts -o /out/enroll
+    -p:DebugType=none -p:DebugSymbols=false --artifacts-path /artifacts -o /out/enroll \
+    && rm -rf /artifacts
 RUN test -x /out/probe/moshiro-probe && test -x /out/enroll/fleet-enroll \
     && test "$(stat -c%s /out/probe/moshiro-probe)" -gt 2000000 \
     && test "$(stat -c%s /out/enroll/fleet-enroll)" -gt 2000000 \
