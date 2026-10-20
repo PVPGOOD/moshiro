@@ -1839,14 +1839,8 @@
   background: color-mix(in srgb, var(--app-ink) 7%, transparent);
 }
 
-.agent-card .line-link.disconnected,
-.agent-card .line-link.disconnected:hover {
-  filter: grayscale(1);
-  opacity: 0.62;
-}
-
-.line-range.disconnected-label {
-  color: var(--app-ink-faint);
+.line-range.connection-issue {
+  color: var(--app-warn);
 }
 
 
@@ -2017,12 +2011,6 @@ input {
 
 .line-card .line-name .arrow {
   color: var(--app-ink-faint);
-}
-
-.line-no-data {
-  padding: 8px 2px 2px;
-  color: var(--app-ink-faint);
-  font-size: 12px;
 }
 
 /* 线路面板：按三网分组 */
