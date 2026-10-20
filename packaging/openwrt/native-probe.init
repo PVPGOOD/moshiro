@@ -1,0 +1,21 @@
+#!/bin/sh /etc/rc.common
+START=95
+STOP=10
+USE_PROCD=1
+
+start_service() {
+	[ -f /etc/moshiro/probe.json ] || return 1
+	mkdir -p /var/run/moshiro-probe
+	chown moshiro:moshiro /var/run/moshiro-probe
+	chmod 750 /var/run/moshiro-probe
+	procd_open_instance
+	procd_set_param command /usr/lib/moshiro-native/current/moshiro-probe --config /etc/moshiro/probe.json
+	procd_set_param env LD_LIBRARY_PATH=/usr/lib/moshiro-native/current MOSHIRO_UPDATE=openwrt
+	procd_set_param user moshiro
+	procd_set_param group moshiro
+	procd_set_param respawn 3600 5 0
+	procd_set_param stdout 1
+	procd_set_param stderr 1
+	procd_set_param limits nofile=4096
+	procd_close_instance
+}

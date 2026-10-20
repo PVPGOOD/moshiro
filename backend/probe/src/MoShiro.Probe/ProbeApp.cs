@@ -41,6 +41,7 @@ public sealed class ProbeApp : IDisposable
         directory.Changed += () => _changed.Release();
 
         RestartUpdater? update = RestartUpdater.FromEnvironment("probe", reason => restart?.RequestNow(reason), time, log);
+        OpenWrtUpdater? nativeUpdate = OpenWrtUpdater.FromEnvironment(time, log);
         var options = new FleetLinkOptions
         {
             Server = new Uri(file.Fleet.Server),
@@ -52,7 +53,7 @@ public sealed class ProbeApp : IDisposable
             ShutdownReason = () => restart?.NowReason == "update" ? "updating" : "stopping",
             HeartbeatExtra = () =>
             {
-                UpdateStatus? updateStatus = update?.Status();
+                UpdateStatus? updateStatus = nativeUpdate?.Status() ?? update?.Status();
                 NodeRuntimeStatus runtimeStatus = updateStatus?.State == "applying" ? NodeRuntimeStatus.Updating : _env.Directory.Agents.Count == 0 ? NodeRuntimeStatus.ProbePaused : NodeRuntimeStatus.Running;
                 NodeLogBatch logBatch = _logBatchSource?.TakeBatch(16) ?? new NodeLogBatch([], 0);
                 return JsonSerializer.SerializeToElement(new ProbeHeartbeatExtra
@@ -84,11 +85,13 @@ public sealed class ProbeApp : IDisposable
             .OnNotify(MoShiroMethods.UpdateOffer, MoShiroJsonContext.Default.UpdateOfferParams, (_, offer, _) =>
             {
                 update?.Offer(offer);
+                nativeUpdate?.Offer();
                 return ValueTask.CompletedTask;
             })
             .OnNotify(MoShiroMethods.UpdateApply, MoShiroJsonContext.Default.UpdateOfferParams, (_, _, _) =>
             {
                 update?.RequestApply();
+                nativeUpdate?.RequestApply();
                 return ValueTask.CompletedTask;
             })
             .OnNotify(MoShiroMethods.Schedule, MoShiroJsonContext.Default.ScheduleParams, (_, schedule, _) =>

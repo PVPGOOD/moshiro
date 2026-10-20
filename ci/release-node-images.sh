@@ -70,6 +70,11 @@ build_arch_image() {
   install -m 0755 "$work/fleet-enroll" "$context/app/fleet-enroll"
   install -m 0755 "$work/moshiro-$component" "$context/app/moshiro-$component"
   install -m 0644 "$work"/lib*.so.* "$context/app/"
+  if [[ "$component" == probe && -n "${RELEASE_SIGNING_KEY:-}" && "$version" != *-* ]]; then
+    native_rid=linux-musl-x64
+    [[ "$arch" != arm64 ]] || native_rid=linux-musl-arm64
+    bash "$root/ci/publish-openwrt.sh" release "$native_rid" "$context/app"
+  fi
   : > "$context/config/.keep"
   install -m 0755 "$root/packaging/container/entrypoint.sh" "$context/entrypoint.sh"
 

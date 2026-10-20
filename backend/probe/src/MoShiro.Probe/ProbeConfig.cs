@@ -84,6 +84,7 @@ public sealed class ProbeLimits
 
 [JsonSerializable(typeof(ProbeFile))]
 [JsonSerializable(typeof(AgentsCache))]
+[JsonSerializable(typeof(OpenWrtHealth))]
 public sealed partial class ProbeConfigContext : JsonSerializerContext;
 
 /// <summary><c>agents.json</c>：最近一次从面板同步到的 Agent 列表（配置，不是测量数据）；面板连不上时 Probe 靠它继续测量。</summary>

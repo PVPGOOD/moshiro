@@ -5020,6 +5020,18 @@
         }
       }
     },
+    "/install/openwrt.sh": {
+      "get": {
+        "tags": [
+          "moshiro-backend"
+        ],
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        }
+      }
+    },
     "/install": {
       "get": {
         "tags": [
@@ -6879,6 +6891,10 @@
           },
           "windows": {
             "type": "string"
+          },
+          "openwrt": {
+            "type": "string",
+            "default": ""
           }
         }
       },
@@ -10129,6 +10145,9 @@
     },
     {
       "name": "ops"
+    },
+    {
+      "name": "moshiro-backend"
     },
     {
       "name": "release"

@@ -70,6 +70,15 @@ public sealed class TrustTests : IClassFixture<BackendFixture>
         Assert.Contains("shasum -a 256 -c -", commands["macos"]!.GetValue<string>(), StringComparison.Ordinal);
         string windowsSha = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(await _backend.Anonymous.GetStringAsync("/install.ps1"))));
         Assert.Contains($"-ne '{windowsSha}'", commands["windows"]!.GetValue<string>(), StringComparison.Ordinal);
+        string openwrt = commands["openwrt"]!.GetValue<string>();
+        string nativeScript = await _backend.Anonymous.GetStringAsync("/install/openwrt.sh");
+        string nativeSha = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(nativeScript)));
+        Assert.Contains($"echo \"{nativeSha}  $f\" | sha256sum -c -", openwrt, StringComparison.Ordinal);
+        Assert.Contains($"MOSHIRO_CODE='{code}'", openwrt, StringComparison.Ordinal);
+        Assert.Contains($"MOSHIRO_GENESIS='{op.Genesis}'", openwrt, StringComparison.Ordinal);
+        Assert.Contains(op.Passkey.Id, openwrt, StringComparison.Ordinal);
+        Assert.Contains("MOSHIRO_CHANNEL='release'", openwrt, StringComparison.Ordinal);
+        Assert.EndsWith("sh \"$f\" install", openwrt, StringComparison.Ordinal);
     }
 
     [Fact]
