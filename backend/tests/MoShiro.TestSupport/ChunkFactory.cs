@@ -79,7 +79,7 @@ public static class ChunkFactory
         var builder = new StreamBuilder(Kinds.TcpEcho.FindStream("tcp_info")!);
         foreach ((long ts, byte side, uint srtt, uint retrans, uint segs) in samples)
         {
-            builder.Add(ts, side, srtt, srtt / 4, 10, retrans, segs, segs * 100L);
+            builder.Add(ts, side, srtt, srtt / 4, 10, retrans, segs, segs * 100L, null);
         }
 
         return builder.Build();

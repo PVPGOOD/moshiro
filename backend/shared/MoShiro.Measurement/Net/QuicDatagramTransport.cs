@@ -60,19 +60,7 @@ public sealed class QuicDatagramTransport : IDisposable, IAsyncDisposable
 
     public double? HandshakeDurationMs => _client?.HandshakeDurationMs;
 
-    public QuicTransportSnapshot? GetTransportSnapshot()
-    {
-        if (_client is null || !_client.TryGetStatistics(out MsQuicApi.QuicStatisticsV2 stats))
-        {
-            return null;
-        }
-
-        ulong lost = stats.SendSuspectedLostPackets >= stats.SendSpuriousLostPackets
-            ? stats.SendSuspectedLostPackets - stats.SendSpuriousLostPackets
-            : 0;
-        double? packetLossRate = stats.SendTotalPackets > 0 ? lost * 100.0 / stats.SendTotalPackets : null;
-        return new QuicTransportSnapshot(packetLossRate, stats.SendTotalPackets, stats.SendCongestionCount, stats.SendEcnCongestionCount, stats.SendPathMtu);
-    }
+    public QuicTransportSnapshot? GetTransportSnapshot() => _client?.TransportSnapshot;
 
     public void Bind()
     {
