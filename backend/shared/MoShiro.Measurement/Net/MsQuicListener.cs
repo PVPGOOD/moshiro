@@ -76,6 +76,8 @@ internal sealed class MsQuicListener : IAsyncDisposable
                     MsQuicApi.ListenerStart(listener, QuicAlpn.Value, address);
                     effectivePort = ReadPort(MsQuicApi.GetAddress(listener, ListenerLocalAddress));
                     bound.Add(effectivePort);
+                    _log.Info("QUIC listener ready", ("bind", bindAddress), ("port", effectivePort),
+                        ("ip_version", bindAddress.AddressFamily == AddressFamily.InterNetworkV6 ? "ipv6" : "ipv4"));
                 }
             }
 
@@ -131,7 +133,6 @@ internal sealed class MsQuicListener : IAsyncDisposable
             }
 
             nint connectionHandle = Marshal.ReadIntPtr(@event, IntPtr.Size * 2);
-            owner._log.Info("accepted MsQuic QUIC connection");
             MsQuicConnection? connection = null;
             connection = MsQuicConnection.Accept(
                 connectionHandle,

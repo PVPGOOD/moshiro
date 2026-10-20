@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.Net;
 using System.Net.Sockets;
+using Fleet.Core;
 using MoShiro.Protocol;
 
 namespace MoShiro.Measurement;
@@ -46,13 +47,16 @@ internal sealed class MeasurementDatagramRouter
     private readonly IDataSessions _sessions;
     private readonly IAdmission? _admission;
     private readonly MonoClock _clock;
+    private readonly INodeLog _log;
+    private long _lastDropLog;
     private readonly ConcurrentDictionary<uint, QuicDatagramHandler> _handlers = new();
 
-    public MeasurementDatagramRouter(IDataSessions sessions, IAdmission? admission, MonoClock clock, DataPlaneCounters counters)
+    public MeasurementDatagramRouter(IDataSessions sessions, IAdmission? admission, MonoClock clock, DataPlaneCounters counters, INodeLog? log = null)
     {
         _sessions = sessions;
         _admission = admission;
         _clock = clock;
+        _log = log ?? NullNodeLog.Instance;
         Counters = counters;
     }
 
@@ -69,17 +73,34 @@ internal sealed class MeasurementDatagramRouter
         if (datagram.Length > payload.Length)
         {
             Counters.DropInvalid();
+            LogDrop(connection, "oversize", datagram.Length);
             return;
         }
 
         datagram.CopyTo(payload);
         payload = payload[..datagram.Length];
-        if (!MeasurementDatagram.TryParseHeader(payload, out MeasurementDatagramHeader header)
-            || !_handlers.TryGetValue(header.StreamId, out QuicDatagramHandler? handler)
-            || _sessions.Find(header.SessionId) is not { } session
-            || !MeasurementDatagram.VerifyMac(payload, session.Key))
+        if (!MeasurementDatagram.TryParseHeader(payload, out MeasurementDatagramHeader header))
         {
             Counters.DropInvalid();
+            LogDrop(connection, "invalid_header", datagram.Length);
+            return;
+        }
+        if (!_handlers.TryGetValue(header.StreamId, out QuicDatagramHandler? handler))
+        {
+            Counters.DropInvalid();
+            LogDrop(connection, "unknown_stream", datagram.Length, header.StreamId);
+            return;
+        }
+        if (_sessions.Find(header.SessionId) is not { } session)
+        {
+            Counters.DropInvalid();
+            LogDrop(connection, "unknown_session", datagram.Length, header.StreamId);
+            return;
+        }
+        if (!MeasurementDatagram.VerifyMac(payload, session.Key))
+        {
+            Counters.DropInvalid();
+            LogDrop(connection, "invalid_mac", datagram.Length, header.StreamId);
             return;
         }
 
@@ -87,6 +108,7 @@ internal sealed class MeasurementDatagramRouter
         if (remote is null)
         {
             Counters.DropInvalid();
+            LogDrop(connection, "missing_remote", datagram.Length, header.StreamId);
             return;
         }
 
@@ -97,14 +119,35 @@ internal sealed class MeasurementDatagramRouter
             {
                 case Admission.Invalid:
                     Counters.DropInvalid();
+                    LogDrop(connection, "admission_invalid", datagram.Length, header.StreamId);
                     return;
                 case Admission.RateLimited:
                     Counters.DropRateLimited();
+                    LogDrop(connection, "rate_limited", datagram.Length, header.StreamId);
                     return;
             }
         }
 
         session.BindDatagramConnection(connection);
+        connection.NoteAuthenticatedDatagram(session.DiagnosticPeerId, header.StreamId);
         handler(new QuicDatagramDelivery(header, payload, receiveUs, session, connection, Counters));
+    }
+
+    private void LogDrop(MsQuicConnection connection, string reason, int bytes, uint? stream = null)
+    {
+        // One bounded throttle for this transport, regardless of attacker-controlled sources/streams.
+        long now = _clock.Time.GetTimestamp();
+        long previous = Interlocked.Read(ref _lastDropLog);
+        if (previous != 0 && _clock.Time.GetElapsedTime(previous - 1, now) < TimeSpan.FromSeconds(30))
+        {
+            return;
+        }
+        if (Interlocked.CompareExchange(ref _lastDropLog, now + 1, previous) != previous)
+        {
+            return;
+        }
+        _log.Warn("measurement datagram dropped", ("phase", "measurement"), ("reason", reason),
+            ("quic_id", connection.DiagnosticId), ("remote", connection.RemoteEndPoint), ("bytes", bytes), ("stream", stream),
+            ("invalid_total", Counters.DroppedInvalid), ("rate_limited_total", Counters.DroppedRateLimited));
     }
 }

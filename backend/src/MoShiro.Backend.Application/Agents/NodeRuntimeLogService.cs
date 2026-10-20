@@ -78,7 +78,7 @@ public sealed class NodeRuntimeLogService(TimeProvider time)
             return safe;
         }
 
-        foreach ((string key, string value) in fields.Take(8))
+        foreach ((string key, string value) in fields.Take(20))
         {
             string safeKey = Truncate(key, 48);
             string lower = key.ToLowerInvariant();
