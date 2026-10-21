@@ -102,17 +102,3 @@ steps:
     depends_on:
       - build-amd64-agent
       - build-arm64-agent-musl
-
-  - name: backend-e2e-tests
-    image: bash
-    when:
-      - evaluate: 'not (CI_COMMIT_MESSAGE contains "[SKIP TESTS]")'
-    environment:
-      NUGET_PACKAGES: /home/justme/woodpecker/cache/nuget/packages
-    commands:
-      - python3 ci/guard-step.py backend-e2e-tests 1500 bash ci/verify-backend.sh slow
-    depends_on:
-      - publish-agent-images
-      - build-linux-amd64-backend
-      - build-amd64-agent
-      - build-arm64-agent

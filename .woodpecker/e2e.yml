@@ -8,7 +8,7 @@ clone:
     settings:
       lfs: false
 
-# 带 [CI] 的推送会出镜像，慢测试放在 dev-image 里、等镜像构建完再跑（不和 AOT 编译抢内存）；这个 workflow 管其余的：PR 和没带 [CI] 的推送
+# 带 [CI] 的推送只出镜像，不跑慢测试；这个 workflow 管其余的：PR 和没带 [CI] 的推送
 when:
   - event: pull_request
   - event: push
