@@ -1437,6 +1437,12 @@
   margin-left: auto;
 }
 
+.line-mini-direction-head > .line-mini-direction-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 .line-mini-tcp {
   margin-top: 2px;
   padding-top: 5px;
