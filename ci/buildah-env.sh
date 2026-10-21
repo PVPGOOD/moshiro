@@ -30,3 +30,9 @@ moshiro_setup_buildah() {
   exec {info_fd}>&-
   echo "Buildah store: $store_home/.local/share/containers/storage ($BUILDAH_ISOLATION)"
 }
+
+# 镜像 ID。同一个 ID 可以有好几个标签（内容相同的还原镜像会累积不同提交的标签），而 buildah images <名字> 会把这个镜像的每个标签各打一行，
+# 只认一行的比较会因此全部失败；这里去重后只取一个。找不到时输出为空，返回码总是 0。
+moshiro_image_id() {
+  buildah images --noheading --no-trunc --format '{{.ID}}' "$1" 2>/dev/null | sort -u | head -n 1 || true
+}
