@@ -1,13 +1,13 @@
-import { LinkBoard } from './LinkBoard'
+import { LinkBoard, type LineQuality } from './LinkBoard'
 import { api } from '@shared/api/client'
-import type { LinkDto, LinkMatrixDto } from '@shared/api/types'
+import type { LinkDto, LinkMatrixDto, OverviewDto } from '@shared/api/types'
 import { useQuery } from '@shared/hooks'
 import { runtimeStatusLabel } from '@shared/nodes'
 import { Chip, Empty, ErrorNotice, Spinner, useAction } from '@shared/ui'
 
 /**
- * 线路：Agent 之间的有向线路。自动连接开着时所有可达 Agent 相互连接，关着时只连手动选中的；
- * 每一对都可以手动强制开或关（点一下切换，「↺」回到自动）。来源 Agent 始终是主动拨出的一方。
+ * 线路：Agent 之间的线路，一对 Agent 一条。自动连接开着时所有可达的 Agent 两两相连，关着时只连手动选中的；
+ * 每一对都可以手动强制开或关（点一下切换，「↺」回到自动）。拨号的一方由面板决定（不监听的拨监听的；都监听时 id 较小的拨）。
  */
 /** 线路连接状态：control_* 是与 Agent 的控制连接（断开即失联），task_* 是测量用的 QUIC 数据通道。 */
 const CONNECTION_LABELS: Record<string, string> = {
@@ -20,6 +20,9 @@ const CONNECTION_LABELS: Record<string, string> = {
 
 export function Links({ dialerId }: { dialerId?: string }) {
   const matrix = useQuery(() => api.get<LinkMatrixDto>('/api/admin/links'), [], 8000)
+  // 线路质量：画板上每条线写近 3 小时的 RTT 中位数和丢包，没有数据就只显示连接状态
+  const overview = useQuery(() => (dialerId ? Promise.resolve(null) : api.get<OverviewDto>('/api/public/overview', { range: '3h', metrics: 'rtt.p50,loss.total', ip_version: 'ipv4' })), [dialerId], 30_000)
+  const quality: Record<string, LineQuality> = Object.fromEntries((overview.data?.lines ?? []).map((line) => [line.id, { rtt: line.summary.metrics['rtt.p50'] ?? null, loss: line.summary.metrics['loss.total'] ?? null }]))
   const { busy, run } = useAction()
   const items = matrix.data?.items ?? []
   const dialers = (matrix.data?.nodes ?? []).filter((n) => !dialerId || n.id === dialerId).map((n) => [n.id, n.name] as const)
@@ -43,14 +46,14 @@ export function Links({ dialerId }: { dialerId?: string }) {
       <div className={`row${dialerId ? '' : ' link-board-header'}`} style={{ marginBottom: 12 }}>
         <b>{dialerId ? '拨出连接' : 'Agent 节点画板'}</b>
         {matrix.loading && !matrix.data ? <Spinner /> : null}
-        <span className="muted">{dialerId ? '点格子调整单方向的连接策略。' : 'Agent 默认相互探测，点击连线管理方向。'}</span>
+        <span className="muted">{dialerId ? '点格子调整单方向的连接策略。' : '每对 Agent 一条线路，只测一次 RTT；点击连线查看质量或开关。'}</span>
         {!dialerId ? <label className="switch right">
           <input type="checkbox" checked={matrix.data?.auto_link ?? true} disabled={busy} onChange={(e) => setAuto(e.target.checked)} />
           自动连接 {matrix.data?.auto_link === false ? '关' : '开'}
         </label> : null}
       </div>
       <ErrorNotice error={matrix.error} />
-      {!dialerId && matrix.data ? <LinkBoard data={matrix.data} busy={busy} onSet={set} onRetry={retry} /> : null}
+      {!dialerId && matrix.data ? <LinkBoard data={matrix.data} quality={quality} busy={busy} onSet={set} onRetry={retry} /> : null}
       {dialerId && matrix.data && items.length === 0 ? <Empty>尚无可连接的线路，请添加并启用其他 Agent。</Empty> : null}
       {dialerId ? <table className="table">
         <thead>

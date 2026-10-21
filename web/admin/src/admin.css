@@ -375,13 +375,28 @@
 }
 
 .link-board-edge.connected,
-.link-board-legend .connected {
+.link-board-edge.good,
+.link-board-legend .good {
   color: var(--app-ok);
+}
+
+.link-board-edge.fair,
+.link-board-legend .fair {
+  color: var(--app-warn);
+}
+
+.link-board-edge.poor,
+.link-board-legend .poor {
+  color: var(--app-bad);
 }
 
 .link-board-edge.pending,
 .link-board-legend .pending {
   color: var(--app-warn);
+}
+
+.link-board-edge.dim {
+  opacity: 0.2;
 }
 
 .link-board-edge.selected,
@@ -400,6 +415,11 @@
   stroke-dasharray: 6 6;
 }
 
+.link-board-edge.pending .link-board-edge-line {
+  stroke-dasharray: 2 6;
+  stroke-linecap: round;
+}
+
 .link-board-edge.selected .link-board-edge-line,
 .link-board-edge:hover .link-board-edge-line,
 .link-board-edge:focus-visible .link-board-edge-line {
@@ -411,22 +431,6 @@
   stroke-width: 22;
   fill: none;
   pointer-events: stroke;
-}
-
-.link-board-arrow.connected {
-  fill: var(--app-ok);
-}
-
-.link-board-arrow.pending {
-  fill: var(--app-warn);
-}
-
-.link-board-arrow.disabled {
-  fill: var(--app-ink-faint);
-}
-
-.link-board-arrow.selected {
-  fill: var(--app-accent);
 }
 
 .link-board-edge-label rect {
@@ -561,6 +565,10 @@
 
 .link-board-legend .disabled::before {
   border-top-style: dashed;
+}
+
+.link-board-legend .pending::before {
+  border-top-style: dotted;
 }
 
 .link-board-empty {
