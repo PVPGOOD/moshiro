@@ -27,11 +27,8 @@
   <Folder Name="/backend/agent/src/">
     <Project Path="backend/agent/src/MoShiro.Agent/MoShiro.Agent.csproj" />
   </Folder>
-  <Folder Name="/backend/probe/src/">
-    <Project Path="backend/probe/src/MoShiro.Probe/MoShiro.Probe.csproj" />
-  </Folder>
-  <Folder Name="/backend/probe/tests/">
-    <Project Path="backend/probe/tests/MoShiro.Probe.Tests/MoShiro.Probe.Tests.csproj" />
+  <Folder Name="/backend/agent/tests/">
+    <Project Path="backend/agent/tests/MoShiro.Agent.Tests/MoShiro.Agent.Tests.csproj" />
   </Folder>
   <Folder Name="/backend/src/">
     <Project Path="backend/src/MoShiro.Backend.Analysis/MoShiro.Backend.Analysis.csproj" />

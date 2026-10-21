@@ -8,27 +8,26 @@ using MoShiro.Protocol;
 
 namespace MoShiro.Backend.Api;
 
-/// <summary>Agent 管理：列表、修改、审批、启停、接管、删除；加入令牌；Probe 身份。</summary>
+/// <summary>节点管理：列表、修改、审批、启停、接管、删除；加入令牌。</summary>
 public static class AgentEndpoints
 {
     private const string AgentsTag = "admin-agents";
     private const string TokensTag = "admin-join-tokens";
-    private const string ProbeTag = "admin-probe";
 
     public static void Map(RouteGroupBuilder group)
     {
         group.MapGet("/agents", ListAsync)
-            .Api("agents_list", "All agents including pending and disabled ones", AgentsTag).Returns<PageDto<AgentDto>>().ProducesProblems(401, 403)
+            .Api("agents_list", "All nodes (agents) including pending and disabled ones; each says whether it listens, which dialers are connected to it and which listeners it dials", AgentsTag).Returns<PageDto<AgentDto>>().ProducesProblems(401, 403)
             .Requires(Capability.FleetRead);
         group.MapGet("/agents/{id}", GetAsync)
             .Api("agents_get", "One agent", AgentsTag).Returns<AgentDto>().ProducesProblems(401, 403, 404)
             .Requires(Capability.FleetRead);
         group.MapGet("/nodes/{id}/logs", ListNodeLogsAsync)
-            .Api("node_runtime_logs", "Recent Agent or Probe runtime logs", "admin-nodes").Returns<NodeRuntimeLogsDto>().ProducesProblems(401, 403)
+            .Api("node_runtime_logs", "Recent runtime logs of a node", "admin-nodes").Returns<NodeRuntimeLogsDto>().ProducesProblems(401, 403)
             .Requires(Capability.FleetRead);
         group.MapPatch("/agents/{id}", PatchAsync)
             .Accepts<AgentPatchRequest>("application/merge-patch+json", "application/json")
-            .Api("agents_update", "Update name, labels, public host or visibility (merge-patch, If-Match supported)", AgentsTag)
+            .Api("agents_update", "Update name, labels, public host, ISP or visibility (merge-patch, If-Match supported)", AgentsTag)
             .Returns<AgentDto>().ProducesProblems(400, 401, 403, 404, 409, 412)
             .Requires(Capability.FleetWrite);
         group.MapPost("/agents/{id}/approve", (HttpContext http, AgentService agents, string id) => TransitionAsync(http, id, (nodeId, ct) => agents.ApproveAsync(nodeId, ct)))
@@ -53,7 +52,7 @@ public static class AgentEndpoints
             .Api("join_tokens_list", "Join tokens", TokensTag).Returns<PageDto<JoinTokenDto>>().ProducesProblems(401, 403)
             .Requires(Capability.FleetRead);
         group.MapPost("/join-tokens", CreateTokenAsync)
-            .Api("join_tokens_create", "Create a join token for an agent or a probe (role); the plaintext is returned only once", TokensTag)
+            .Api("join_tokens_create", "Create a join token for an agent; the plaintext is returned only once", TokensTag)
             .Returns<CreatedJoinTokenDto>(StatusCodes.Status201Created).ProducesProblems(400, 401, 403)
             .Requires(Capability.FleetEnroll);
         group.MapDelete("/join-tokens/{id}", RevokeTokenAsync)
@@ -61,25 +60,8 @@ public static class AgentEndpoints
             .Returns<object>(StatusCodes.Status204NoContent).ProducesProblems(401, 403)
             .Requires(Capability.FleetEnroll);
 
-        group.MapGet("/probes", ListProbesAsync)
-            .Api("probes_list", "All probes, with the agents each one is connected to", ProbeTag).Returns<PageDto<ProbeDto>>().ProducesProblems(401, 403)
-            .Requires(Capability.FleetRead);
-        group.MapGet("/probes/{id}", GetProbeAsync)
-            .Api("probes_get", "One probe", ProbeTag).Returns<ProbeDto>().ProducesProblems(401, 403, 404)
-            .Requires(Capability.FleetRead);
-        group.MapPatch("/probes/{id}", PatchProbeAsync)
-            .Api("probes_update", "Rename a probe", ProbeTag).Returns<ProbeDto>().ProducesProblems(400, 401, 403, 404, 409)
-            .Requires(Capability.FleetWrite);
-        group.MapPost("/probes/{id}/revoke", RevokeProbeAsync)
-            .Api("probes_revoke", "Revoke a probe: every agent drops its session and refuses it; history stays until it expires", ProbeTag)
-            .Returns<ProbeDto>().ProducesProblems(401, 403, 404)
-            .Requires(Capability.FleetRevoke);
-        group.MapDelete("/probes/{id}", DeleteProbeAsync)
-            .Api("probes_delete", "Delete a probe and its lines; stored data expires with the retention policy", ProbeTag)
-            .Returns<object>(StatusCodes.Status204NoContent).ProducesProblems(401, 403)
-            .Requires(Capability.FleetRevoke);
-        group.MapPost("/agents/{id}/probes/{probe_id}/disconnect", DisconnectProbeAsync)
-            .Api("agents_probe_disconnect", "Make an agent drop one probe's session (the probe reconnects unless it is revoked)", AgentsTag)
+        group.MapPost("/agents/{id}/dialers/{dialer_id}/disconnect", DisconnectDialerAsync)
+            .Api("agents_dialer_disconnect", "Make a listening node drop one dialer's session (the dialer reconnects unless it is disabled)", AgentsTag)
             .Returns<object>(StatusCodes.Status204NoContent).ProducesProblems(401, 403, 404, 409)
             .Requires(Capability.FleetWrite);
     }
@@ -107,13 +89,23 @@ public static class AgentEndpoints
         return TypedResults.Json(Mappers.ToDto(view), ApiJsonContext.Default.AgentDto);
     }
 
-    private static async Task<IResult> PatchAsync(HttpContext http, AgentService agents, AgentPatchRequest request, string id, CancellationToken ct)
+    private static async Task<IResult> PatchAsync(HttpContext http, AgentService agents, NodeInfoService nodes, AgentPatchRequest request, string id, CancellationToken ct)
     {
+        if (request.Isp is not null && request.Isp != "auto" && IspClassifier.NameOf(request.Isp) is null)
+        {
+            return Problems.From(http, ValidationError.Single("isp", "must be telecom, unicom, mobile, broadnet, other or auto"));
+        }
+
         Result<AgentView> result = await agents.PatchAsync(
             new NodeId(id), new AgentPatch { Name = request.Name, Labels = request.Labels, PublicHost = request.PublicHost, Ipv6Host = request.Ipv6Host, PublicHostAuto = request.PublicHostAuto, Ipv6HostAuto = request.Ipv6HostAuto, PublicVisible = request.PublicVisible }, Concurrency.ExpectedRowVersion(http), ct);
         if (!result.TryGet(out AgentView? view, out FleetError? error))
         {
             return Problems.From(http, error);
+        }
+
+        if (request.Isp is not null)
+        {
+            await nodes.SetIspAsync(id, request.Isp == "auto" ? null : request.Isp, ct);
         }
 
         Concurrency.SetETag(http, view.Agent.RowVersion);
@@ -182,62 +174,14 @@ public static class AgentEndpoints
         return TypedResults.NoContent();
     }
 
-    private static async Task<IResult> ListProbesAsync(ProbeService probes, CancellationToken ct) =>
-        TypedResults.Json(new PageDto<ProbeDto>([.. (await probes.ListAsync(ct)).Select(Mappers.ToDto)], null), ApiJsonContext.Default.PageDtoProbeDto);
-
-    private static async Task<IResult> GetProbeAsync(HttpContext http, ProbeService probes, string id, CancellationToken ct) =>
-        await probes.GetAsync(id, ct) is { } view
-            ? TypedResults.Json(Mappers.ToDto(view), ApiJsonContext.Default.ProbeDto)
-            : Problems.Create(http, MoShiroErrors.ProbeNotFound, "probe not found");
-
-    private static async Task<IResult> PatchProbeAsync(HttpContext http, ProbeService probes, NodeInfoService nodes, PatchProbeRequest request, string id, CancellationToken ct)
+    private static async Task<IResult> DisconnectDialerAsync(HttpContext http, AgentService agents, string id, string dialer_id, CancellationToken ct)
     {
-        if (request.Name is null && request.Isp is null)
-        {
-            return Problems.From(http, ValidationError.Single("name", "name or isp is required"));
-        }
-
-        if (request.Isp is not null && request.Isp != "auto" && IspClassifier.NameOf(request.Isp) is null)
-        {
-            return Problems.From(http, ValidationError.Single("isp", "must be telecom, unicom, mobile, broadnet, other or auto"));
-        }
-
-        Result<ProbeView> result = request.Name is null
-            ? (await probes.GetAsync(id, ct) is { } existing ? Result<ProbeView>.Ok(existing) : Result<ProbeView>.Fail(MoShiroErrors.ProbeNotFound, "probe not found"))
-            : await probes.RenameAsync(id, request.Name, ct);
-        if (!result.TryGet(out ProbeView? view, out FleetError? error))
-        {
-            return Problems.From(http, error);
-        }
-
-        if (request.Isp is not null)
-        {
-            await nodes.SetIspAsync(id, NodeKinds.Probe, request.Isp == "auto" ? null : request.Isp, ct);
-        }
-
-        return TypedResults.Json(Mappers.ToDto(view), ApiJsonContext.Default.ProbeDto);
-    }
-
-    private static async Task<IResult> RevokeProbeAsync(HttpContext http, ProbeService probes, string id, CancellationToken ct)
-    {
-        Result<ProbeView> result = await probes.RevokeAsync(id, ct);
-        return result.TryGet(out ProbeView? view, out FleetError? error) ? TypedResults.Json(Mappers.ToDto(view), ApiJsonContext.Default.ProbeDto) : Problems.From(http, error);
-    }
-
-    private static async Task<IResult> DeleteProbeAsync(ProbeService probes, string id, CancellationToken ct)
-    {
-        await probes.DeleteAsync(id, ct);
-        return TypedResults.NoContent();
-    }
-
-    private static async Task<IResult> DisconnectProbeAsync(HttpContext http, ProbeService probes, string id, string probe_id, CancellationToken ct)
-    {
-        Result<bool> result = await probes.DisconnectAsync(probe_id, new NodeId(id), ct);
+        Result<bool> result = await agents.DisconnectDialerAsync(new NodeId(id), new NodeId(dialer_id), ct);
         if (!result.TryGet(out bool dropped, out FleetError? error))
         {
             return Problems.From(http, error);
         }
 
-        return dropped ? TypedResults.NoContent() : Problems.Create(http, MoShiroErrors.ProbeOffline, "this probe has no session with this agent");
+        return dropped ? TypedResults.NoContent() : Problems.Create(http, MoShiroErrors.DialerOffline, "this dialer has no session with this node");
     }
 }

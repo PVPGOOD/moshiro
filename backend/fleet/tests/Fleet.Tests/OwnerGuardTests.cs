@@ -4,7 +4,7 @@ using Fleet.Identity;
 
 namespace Fleet.Tests;
 
-/// <summary>节点自己要求有属主（passkey）：Agent 和 Probe 共用这一份，没有属主就不运行。</summary>
+/// <summary>节点自己要求有属主（passkey）：拨号方和监听方共用这一份，没有属主就不运行。</summary>
 public sealed class OwnerGuardTests : IDisposable
 {
     private readonly TestAuthenticator _alice = new();

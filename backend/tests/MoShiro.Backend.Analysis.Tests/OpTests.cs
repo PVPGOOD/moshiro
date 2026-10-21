@@ -187,7 +187,7 @@ public sealed class OpTests
     [Fact]
     public void Retrans_UsesKernelCounterDeltas()
     {
-        long baseUs = ChunkFactory.ProbeUs(0);
+        long baseUs = ChunkFactory.DialerUs(0);
         RawStream info = ChunkFactory.TcpInfo(
         [
             (baseUs, 0, 40_000u, 0u, 100u),
@@ -203,7 +203,7 @@ public sealed class OpTests
     [Fact]
     public void Retrans_CounterResetNeverGoesNegative()
     {
-        long baseUs = ChunkFactory.ProbeUs(0);
+        long baseUs = ChunkFactory.DialerUs(0);
         RawStream info = ChunkFactory.TcpInfo([(baseUs, 0, 1u, 10u, 100u), (baseUs + 1_000_000, 0, 1u, 0u, 50u), (baseUs + 2_000_000, 0, 1u, 1u, 150u)]);
         RawChunk chunk = ChunkFactory.Echo(s_agent, "tcp_echo", T0, 10, 100, _ => new EchoPacket(false, false, 20_000, 20_000), extraStreams: [info]);
         var retrans = (RatioAcc)EvaluateOneBucket(chunk, "tcp.retrans").Items["tcp.retrans"];
@@ -214,7 +214,7 @@ public sealed class OpTests
     [Fact]
     public void Retrans_InterleavedConnections_DoNotCreateFalseRetransmissions()
     {
-        long ts = ChunkFactory.ProbeUs(0);
+        long ts = ChunkFactory.DialerUs(0);
         var builder = new StreamBuilder(Kinds.TcpEcho.FindStream("tcp_info")!);
         builder.Add(ts, 0, 40_000, 0, 10, 10, 1000, 0, 1);
         builder.Add(ts + 1_000_000, 0, 40_000, 0, 10, 20, 1100, 0, 2);
@@ -230,7 +230,7 @@ public sealed class OpTests
     [Fact]
     public void Retrans_OutOfOrderSamples_DoNotMoveTheBaselineBackwards()
     {
-        long ts = ChunkFactory.ProbeUs(0);
+        long ts = ChunkFactory.DialerUs(0);
         RawStream info = ChunkFactory.TcpInfo([
             (ts, 0, 40_000u, 0u, 100u),
             (ts + 2_000_000, 0, 40_000u, 2u, 300u),
@@ -247,7 +247,7 @@ public sealed class OpTests
     [Fact]
     public void Retrans_EqualConnectionIdsOnDifferentSides_AreIndependent()
     {
-        long ts = ChunkFactory.ProbeUs(0);
+        long ts = ChunkFactory.DialerUs(0);
         var builder = new StreamBuilder(Kinds.TcpEcho.FindStream("tcp_info")!);
         builder.Add(ts, 0, 40_000, 0, 10, 10, 1000, 0, 1);
         builder.Add(ts, 1, 40_000, 0, 10, 100, 2000, 0, 1);

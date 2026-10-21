@@ -23,37 +23,37 @@ public enum ColumnEnc
     Delta,
 }
 
-/// <summary>时间列的时钟归属：Probe、Agent 各自的单调时钟（微秒），或所在一侧的本地时钟。</summary>
+/// <summary>时间列的时钟归属：拨号方、监听方各自的单调时钟（微秒），或所在一侧的本地时钟。</summary>
 public enum ColumnRole
 {
     None,
-    TsProbe,
-    TsAgent,
+    TsDialer,
+    TsListener,
     TsLocal,
 }
 
 public sealed record ColumnSpec(string Name, ColumnType Type, ColumnEnc Enc = ColumnEnc.Plain, bool Nullable = false, ColumnRole Role = ColumnRole.None);
 
-/// <summary>数据面上的一侧：Probe 永远是拨号方，Agent 永远是监听方。</summary>
+/// <summary>数据面上的一侧：拨号方发起连接，监听方接受连接。</summary>
 public enum Side
 {
-    Probe,
-    Agent,
+    Dialer,
+    Listener,
 }
 
 /// <summary>
 /// 一个记录流（一张表）。<see cref="Driver"/> 是行的主导方：行由它发出的包或事件决定，另一侧的列按 <see cref="Key"/>（例如 <c>seq</c>）补充，
 /// 缺失就是缺失（回显缺 t2/t3 表示上行丢失，单向数据流缺 t_recv 表示丢失）。没有 <see cref="Key"/> 的流只有主导方一侧的列，原样透传。
-/// 每一列属于哪一侧由它的时钟决定（<c>TsProbe</c> 属于 Probe，<c>TsAgent</c> 属于 Agent），其他列属于主导方。
+/// 每一列属于哪一侧由它的时钟决定（<c>TsDialer</c> 属于拨号方，<c>TsListener</c> 属于监听方），其他列属于主导方。
 /// <see cref="Union"/> 流是例外：两侧各自记录完整的行（行里有一列标明是哪一侧），合并时直接拼接，不连接。
-/// 这一条声明同时决定了两端各记录什么、Agent 怎么合并，新增一种记录流不需要写合并代码。
+/// 这一条声明同时决定了两端各记录什么、监听方怎么合并，新增一种记录流不需要写合并代码。
 /// </summary>
-public sealed record StreamSpec(string Name, IReadOnlyList<ColumnSpec> Columns, Side Driver = Side.Probe, string? Key = null, bool Union = false)
+public sealed record StreamSpec(string Name, IReadOnlyList<ColumnSpec> Columns, Side Driver = Side.Dialer, string? Key = null, bool Union = false)
 {
     public Side OwnerOf(ColumnSpec column) => column.Role switch
     {
-        ColumnRole.TsProbe => Side.Probe,
-        ColumnRole.TsAgent => Side.Agent,
+        ColumnRole.TsDialer => Side.Dialer,
+        ColumnRole.TsListener => Side.Listener,
         _ => Driver,
     };
 
@@ -70,7 +70,7 @@ public sealed record BlockSet(string Transport, string Pacer, string Payload, st
 
 /// <summary>
 /// 采集方法声明：积木组合 + 参数 + 记录的列 + 带宽预算。
-/// 这一条声明同时被 Probe/Agent（组装执行）、Backend（校验与目录）、Analysis（按列名读数据）使用。
+/// 这一条声明同时被拨号方和监听方（组装执行）、Backend（校验与目录）、Analysis（按列名读数据）使用。
 /// </summary>
 public sealed record KindSpec(
     string Id,
@@ -109,9 +109,9 @@ public static class Col
     /// <summary>单调递增的序号：差分编码。</summary>
     public static ColumnSpec Seq(string name) => new(name, ColumnType.U32, ColumnEnc.Delta);
 
-    public static ColumnSpec TsProbe(string name, bool nullable = false) => new(name, ColumnType.I64, ColumnEnc.Delta, nullable, ColumnRole.TsProbe);
+    public static ColumnSpec TsDialer(string name, bool nullable = false) => new(name, ColumnType.I64, ColumnEnc.Delta, nullable, ColumnRole.TsDialer);
 
-    public static ColumnSpec TsAgent(string name, bool nullable = false) => new(name, ColumnType.I64, ColumnEnc.Delta, nullable, ColumnRole.TsAgent);
+    public static ColumnSpec TsListener(string name, bool nullable = false) => new(name, ColumnType.I64, ColumnEnc.Delta, nullable, ColumnRole.TsListener);
 
     public static ColumnSpec TsLocal(string name) => new(name, ColumnType.I64, ColumnEnc.Delta, false, ColumnRole.TsLocal);
 }

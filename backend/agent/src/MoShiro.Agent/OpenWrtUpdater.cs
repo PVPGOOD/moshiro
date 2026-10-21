@@ -5,7 +5,7 @@ using Fleet.Hosting;
 using MoShiro.Measurement;
 using MoShiro.Protocol;
 
-namespace MoShiro.Probe;
+namespace MoShiro.Agent;
 
 /// <summary>
 /// Native supervisor bridge: writes only fixed wake-up flags and a health beacon in tmpfs.
@@ -29,7 +29,7 @@ public sealed class OpenWrtUpdater
 
     public static OpenWrtUpdater? FromEnvironment(TimeProvider time, INodeLog log) =>
         Environment.GetEnvironmentVariable(RestartUpdater.EnvironmentVariable) == "openwrt"
-            ? new OpenWrtUpdater("/var/run/moshiro-probe", "/var/run/moshiro-update/status.json", time, log)
+            ? new OpenWrtUpdater("/var/run/moshiro-agent", "/var/run/moshiro-update/status.json", time, log)
             : null;
 
     public void Offer() => Signal("check.request");
@@ -54,7 +54,7 @@ public sealed class OpenWrtUpdater
         try
         {
             var health = new OpenWrtHealth(BuildInfo.Version, Environment.ProcessId, _time.GetUtcNow().ToUnixTimeSeconds());
-            _runtime.Write("health.json", JsonSerializer.SerializeToUtf8Bytes(health, ProbeConfigContext.Default.OpenWrtHealth));
+            _runtime.Write("health.json", JsonSerializer.SerializeToUtf8Bytes(health, AgentConfigContext.Default.OpenWrtHealth));
             if (!File.Exists(_statusPath) || new FileInfo(_statusPath).Length > 8192)
             {
                 return null;

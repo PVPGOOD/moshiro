@@ -14,15 +14,15 @@ using MoShiro.Protocol;
 namespace MoShiro.TestSupport;
 
 /// <summary>
-/// 假 Probe：通过真实的点对点握手（TLS 固定证书 + 签名 + ECDH）连接真实的 Agent，接收 <c>line_task_set</c>，
-/// 通过 QUIC Datagram 发回显包、接收单向数据流、估计时钟偏移，并把 Probe 一侧的列块经发件箱通道 17 交给 Agent。
-/// 它实现 Probe 的协议职责，是将来真实 Probe 的参照。
+/// 拨号侧模拟器：通过真实的点对点握手（TLS 固定证书 + 签名 + ECDH）连接真实的 Agent，接收 <c>line_task_set</c>，
+/// 通过 QUIC Datagram 发回显包、接收单向数据流、估计时钟偏移，并把 拨号方一侧的列块经发件箱通道 17 交给 Agent。
+/// 它实现 Agent 拨号侧的协议职责，用于验证监听侧和数据合并行为。
 /// </summary>
-public sealed class ProbeSimulator : IAsyncDisposable
+public sealed class DialerSimulator : IAsyncDisposable
 {
     private readonly NodeIdentity _identity;
     private byte[]? _agentKey;
-    private readonly RpcRouter<ProbeSimulator> _router;
+    private readonly RpcRouter<DialerSimulator> _router;
     private readonly ConcurrentDictionary<Guid, TaskCompletionSource> _acks = new();
     private readonly ConcurrentDictionary<uint, EchoCollector> _echoes = new();
     private readonly ConcurrentDictionary<uint, TrainCollector> _trains = new();
@@ -30,27 +30,26 @@ public sealed class ProbeSimulator : IAsyncDisposable
     private readonly long _origin = TimeProvider.System.GetTimestamp();
     private readonly CancellationTokenSource _stop = new();
     private NodeId _agentId;
-    private RpcSession<ProbeSimulator>? _rpc;
+    private RpcSession<DialerSimulator>? _rpc;
     private QuicDatagramTransport? _quic;
     private DataSession? _dataSession;
     private IPEndPoint? _agentQuic;
     private PeerSessionInfo? _info;
-    private Task? _receiver;
     private Task? _run;
 
-    public ProbeSimulator(string probeId, NodeIdentity identity)
+    public DialerSimulator(string dialerId, NodeIdentity identity)
     {
-        ProbeId = probeId;
+        DialerId = dialerId;
         _identity = identity;
         _router = BuildRouter();
     }
 
-    public string ProbeId { get; }
+    public string DialerId { get; }
 
-    /// <summary>同一个身份的另一个假 Probe（模拟 Probe 重启：新的进程、新的会话，序号从 0 重新开始）。</summary>
-    public ProbeSimulator Restarted() => new(ProbeId, _identity);
+    /// <summary>同一个身份的另一个拨号侧模拟器（模拟 Dialer 重启：新的进程、新的会话，序号从 0 重新开始）。</summary>
+    public DialerSimulator Restarted() => new(DialerId, _identity);
 
-    /// <summary>true 时拒绝按需测试的阶段（用来测试 Agent 对 Probe 拒绝的处理）。</summary>
+    /// <summary>true 时拒绝按需测试的阶段（用来测试 Agent 对 Dialer 拒绝的处理）。</summary>
     public bool RefusePhases { get; set; }
 
     /// <summary>收到 phase_end 之后不交出列块，只报告 0 个（用来测试 Agent 的等待逻辑）。</summary>
@@ -73,7 +72,7 @@ public sealed class ProbeSimulator : IAsyncDisposable
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
         timeout.CancelAfter(TimeSpan.FromSeconds(10));
         _agentId = agentId;
-        (PeerSessionInfo info, TlsFrameTransport transport) = await PeerConnector.ConnectAsync(host, controlPort, agentPublicKey, _identity, ProbeId, "0.0.0-sim", 8 << 20, time ?? TimeProvider.System, timeout.Token);
+        (PeerSessionInfo info, TlsFrameTransport transport) = await PeerConnector.ConnectAsync(host, controlPort, agentPublicKey, _identity, DialerId, "0.0.0-sim", 8 << 20, time ?? TimeProvider.System, timeout.Token);
         _info = info;
         _agentKey = agentPublicKey;
         _dataSession = new DataSession(info.Credentials.SessionIdValue, info.Credentials.Key);
@@ -84,12 +83,10 @@ public sealed class ProbeSimulator : IAsyncDisposable
             new DataPlaneCounters(),
             new TestNodeLog(),
             _agentQuic,
-            agentPublicKey,
-            0);
-        _rpc = new RpcSession<ProbeSimulator>(transport, _router, this, time ?? TimeProvider.System);
+            agentPublicKey);
+        _rpc = new RpcSession<DialerSimulator>(transport, _router, this, time ?? TimeProvider.System);
         _rpc.OnBinary = (_, _) => ValueTask.CompletedTask;
         _run = _rpc.RunAsync(_stop.Token);
-        _receiver = _quic.RunAsync(_stop.Token);
         await SyncClockAsync(ct: timeout.Token);
         await _quic.ConnectAsync(timeout.Token);
     }
@@ -112,7 +109,7 @@ public sealed class ProbeSimulator : IAsyncDisposable
         throw new TimeoutException("the agent did not send the expected line task set");
     }
 
-    /// <summary>NTP 式的时钟同步：偏移 = Agent 时钟 − (往返中点的) Probe 时钟。取最小往返的一次。</summary>
+    /// <summary>NTP 式的时钟同步：偏移 = Agent 时钟 − (往返中点的) 拨号方时钟。取最小往返的一次。</summary>
     public async Task SyncClockAsync(int rounds = 3, CancellationToken ct = default)
     {
         long bestRoundTrip = long.MaxValue;
@@ -121,7 +118,7 @@ public sealed class ProbeSimulator : IAsyncDisposable
             long t0 = NowUs();
             Result<ClockResult> reply = await _rpc!.RequestAsync(
                 MoShiroMethods.Clock,
-                new ClockParams { ProbeMonoUs = t0 },
+                new ClockParams { DialerMonoUs = t0 },
                 MoShiroJsonContext.Default.ClockParams,
                 MoShiroJsonContext.Default.ClockResult,
                 ct,
@@ -136,7 +133,7 @@ public sealed class ProbeSimulator : IAsyncDisposable
             if (roundTrip < bestRoundTrip)
             {
                 bestRoundTrip = roundTrip;
-                ClockOffsetUs = reply.Value.AgentMonoUs - ((t0 + t1) / 2);
+                ClockOffsetUs = reply.Value.ListenerMonoUs - ((t0 + t1) / 2);
             }
         }
     }
@@ -163,7 +160,7 @@ public sealed class ProbeSimulator : IAsyncDisposable
         _echoes.TryRemove(task.StreamId, out _);
         _quic.Unregister(task.StreamId);
 
-        var msg = new StreamBuilder(new StreamSpec("msg", [Col.Seq("seq"), Col.U16("size"), Col.TsProbe("t1"), Col.TsProbe("t4", nullable: true)]));
+        var msg = new StreamBuilder(new StreamSpec("msg", [Col.Seq("seq"), Col.U16("size"), Col.TsDialer("t1"), Col.TsDialer("t4", nullable: true)]));
         foreach ((uint seq, long t1) in collector.Sent.OrderBy(p => p.Key))
         {
             msg.Add(seq, size, t1, collector.Received.TryGetValue(seq, out long t4) ? t4 : null);
@@ -198,7 +195,7 @@ public sealed class ProbeSimulator : IAsyncDisposable
         await stream.WriteAsync(auth, ct);
 
         long startUtc = TimeProvider.System.GetUtcNow().ToUnixTimeMilliseconds();
-        var msg = new StreamBuilder(new StreamSpec("msg", [Col.Seq("seq"), Col.U16("size"), Col.TsProbe("t1"), Col.TsProbe("t4", nullable: true)]));
+        var msg = new StreamBuilder(new StreamSpec("msg", [Col.Seq("seq"), Col.U16("size"), Col.TsDialer("t1"), Col.TsDialer("t4", nullable: true)]));
         int received = 0;
         for (uint seq = 0; seq < count; seq++)
         {
@@ -278,7 +275,7 @@ public sealed class ProbeSimulator : IAsyncDisposable
             }
         }
 
-        foreach (Task? task in new[] { _run, _receiver })
+        foreach (Task? task in new[] { _run })
         {
             if (task is not null)
             {
@@ -306,10 +303,10 @@ public sealed class ProbeSimulator : IAsyncDisposable
             TaskId = task,
             TestId = test,
             Phase = phase,
-            ProbeId = new ProbeId(ProbeId),
+            DialerId = new NodeId(DialerId),
             StartUtcMs = startUtcMs,
             DurationMs = durationMs,
-            Clock = new ChunkClock { ProbeOffsetUs = ClockOffsetUs },
+            Clock = new ChunkClock { DialerOffsetUs = ClockOffsetUs },
         };
         if (extra is not null)
         {
@@ -337,17 +334,17 @@ public sealed class ProbeSimulator : IAsyncDisposable
         }
     }
 
-    private RpcRouter<ProbeSimulator> BuildRouter() =>
-        new RpcRouter<ProbeSimulator>(RpcSide.Dialer, MoShiroMethodTable.Table)
+    private RpcRouter<DialerSimulator> BuildRouter() =>
+        new RpcRouter<DialerSimulator>(RpcSide.Dialer, MoShiroMethodTable.Table)
             .On(
                 FleetMethods.StateSync,
                 FleetRpcContext.Default.StateSyncParams,
                 FleetRpcContext.Default.StateSyncResult,
-                (probe, sync, _) =>
+                (dialer, sync, _) =>
                 {
                     if (sync.Type == LineTaskSet.StateType)
                     {
-                        probe._taskSets.Enqueue(sync.Doc.Deserialize(MoShiroJsonContext.Default.LineTaskSet)!);
+                        dialer._taskSets.Enqueue(sync.Doc.Deserialize(MoShiroJsonContext.Default.LineTaskSet)!);
                     }
 
                     return ValueTask.FromResult(Result<StateSyncResult>.Ok(new StateSyncResult { AppliedVersion = sync.Version }));
@@ -356,28 +353,28 @@ public sealed class ProbeSimulator : IAsyncDisposable
                 MoShiroMethods.TestPhase,
                 MoShiroJsonContext.Default.TestPhaseStartParams,
                 MoShiroJsonContext.Default.TestPhaseStartResult,
-                async (probe, start, ct) => Result<TestPhaseStartResult>.Ok(new TestPhaseStartResult { Accepted = await probe.StartPhaseAsync(start, ct) }))
+                async (dialer, start, ct) => Result<TestPhaseStartResult>.Ok(new TestPhaseStartResult { Accepted = await dialer.StartPhaseAsync(start, ct) }))
             .On(
                 MoShiroMethods.TestPhaseEnd,
                 MoShiroJsonContext.Default.TestPhaseEndParams,
                 MoShiroJsonContext.Default.TestPhaseEndResult,
-                async (probe, end, ct) => Result<TestPhaseEndResult>.Ok(new TestPhaseEndResult { Fragments = await probe.EndPhaseAsync(end, ct) }))
+                async (dialer, end, ct) => Result<TestPhaseEndResult>.Ok(new TestPhaseEndResult { Fragments = await dialer.EndPhaseAsync(end, ct) }))
             .OnNotify(
                 MoShiroMethods.TestAbort,
                 MoShiroJsonContext.Default.TestAbortParams,
-                (probe, abort, _) =>
+                (dialer, abort, _) =>
                 {
-                    probe.Aborts.Enqueue(abort.TestId);
+                    dialer.Aborts.Enqueue(abort.TestId);
                     return ValueTask.CompletedTask;
                 })
             .OnNotify(
                 FleetMethods.OutboxAck,
                 FleetRpcContext.Default.OutboxAckParams,
-                (probe, ack, _) =>
+                (dialer, ack, _) =>
                 {
                     foreach (string id in ack.Ids.Concat(ack.Duplicates))
                     {
-                        if (probe._acks.TryRemove(Guid.Parse(id), out TaskCompletionSource? waiter))
+                        if (dialer._acks.TryRemove(Guid.Parse(id), out TaskCompletionSource? waiter))
                         {
                             waiter.TrySetResult();
                         }
@@ -437,7 +434,7 @@ public sealed class ProbeSimulator : IAsyncDisposable
             for (uint from = 0; from < total || fragments == 0; from += PerFragment)
             {
                 uint to = (uint)Math.Min((long)from + PerFragment, total);
-                var pkt = new StreamBuilder(new StreamSpec("pkt", [Col.Seq("seq"), Col.TsProbe("t_recv", nullable: true)]));
+                var pkt = new StreamBuilder(new StreamSpec("pkt", [Col.Seq("seq"), Col.TsDialer("t_recv", nullable: true)]));
                 foreach ((uint seq, long recv) in train.Received.Where(p => p.Key >= from && p.Key < to).OrderBy(p => p.Key))
                 {
                     pkt.Add(seq, recv);

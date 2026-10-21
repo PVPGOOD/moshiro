@@ -8,9 +8,9 @@ namespace MoShiro.Agent;
 
 /// <summary>
 /// 按需测试的编排（<c>moshiro.test.run</c>）：Agent 是时间的主人。每个阶段：
-/// 登记数据面的流 → <c>moshiro.test.phase</c>（Probe 准备好自己一侧的角色）→ 运行（单向数据流由 Agent 发包，回显类等待 Probe 发包）
-/// → <c>moshiro.test.phase_end</c>（Probe 收尾，回复它交出的列块个数）→ 等所有列块合并上传 → <c>phase_done</c>。
-/// 同一时间只能运行 <c>max_concurrent_tests</c> 个测试；Probe 掉线或被取消时测试中止，已经上传的阶段数据保留。
+/// 登记数据面的流 → <c>moshiro.test.phase</c>（拨号方 准备好自己一侧的角色）→ 运行（单向数据流由 Agent 发包，回显类等待拨号方发包）
+/// → <c>moshiro.test.phase_end</c>（拨号方 收尾，回复它交出的列块个数）→ 等所有列块合并上传 → <c>phase_done</c>。
+/// 同一时间只能运行 <c>max_concurrent_tests</c> 个测试；拨号方 掉线或被取消时测试中止，已经上传的阶段数据保留。
 /// </summary>
 public sealed class TestRunner
 {
@@ -51,9 +51,9 @@ public sealed class TestRunner
             return Result<TestRunResult>.Fail(MoShiroErrors.ValidationFailed, "ip_version must be ipv4 or ipv6");
         }
 
-        if (_sessions.Get(run.ProbeId.Value, run.IpVersion) is not { } probe)
+        if (_sessions.Get(run.DialerId.Value, run.IpVersion) is not { } dialer)
         {
-            return Result<TestRunResult>.Fail(MoShiroErrors.ProbeOffline, $"probe {run.ProbeId.Value} is not connected to this agent");
+            return Result<TestRunResult>.Fail(MoShiroErrors.DialerOffline, $"dialer {run.DialerId.Value} is not connected to this agent");
         }
 
         if (run.Phases.Count == 0)
@@ -85,7 +85,7 @@ public sealed class TestRunner
             resolved.Add((phase, _tasks.Guard.CheckPhase(phase.Kind, phase.Params)));
         }
 
-        var running = new RunningTest(probe);
+        var running = new RunningTest(dialer);
         if (_running.Count >= _maxConcurrent || !_running.TryAdd(run.TestId.Value, running))
         {
             running.Dispose();
@@ -126,12 +126,12 @@ public sealed class TestRunner
         return false;
     }
 
-    /// <summary>某个 Probe 掉线：它上面的测试中止，状态是 failed / probe_offline；别的 Probe 上的测试不受影响。</summary>
-    public void ProbeLost(ProbeSession probe)
+    /// <summary>某个拨号方掉线：它上面的测试中止，状态是 failed / dialer_offline；别的拨号方上的测试不受影响。</summary>
+    public void DialerLost(DialerSession dialer)
     {
         foreach (RunningTest running in _running.Values)
         {
-            if (ReferenceEquals(running.Probe, probe))
+            if (ReferenceEquals(running.Dialer, dialer))
             {
                 running.Lost = true;
                 running.Cancel.Cancel();
@@ -147,26 +147,26 @@ public sealed class TestRunner
         int? lastPhase = null;
         try
         {
-            ProbeSession probe = running.Probe;
+            DialerSession dialer = running.Dialer;
             for (int index = 0; index < phases.Count; index++)
             {
                 lastPhase = index;
                 await _uplink.SendTestStatusAsync(test, TestStatuses.Running, index);
-                await RunPhaseAsync(probe, test, index, phases[index].Phase, phases[index].Decision, ct);
+                await RunPhaseAsync(dialer, test, index, phases[index].Phase, phases[index].Decision, ct);
                 await _uplink.SendTestStatusAsync(test, TestStatuses.PhaseDone, index);
             }
         }
         catch (OperationCanceledException)
         {
             finalStatus = running.Lost ? TestStatuses.Failed : TestStatuses.Aborted;
-            errorCode = running.Lost ? MoShiroErrors.ProbeOffline.Value : null;
-            await TryAbortProbeAsync(running.Probe, test);
+            errorCode = running.Lost ? MoShiroErrors.DialerOffline.Value : null;
+            await TryAbortDialerAsync(running.Dialer, test);
         }
         catch (TestFailure failure)
         {
             finalStatus = TestStatuses.Failed;
             errorCode = failure.Code;
-            await TryAbortProbeAsync(running.Probe, test);
+            await TryAbortDialerAsync(running.Dialer, test);
         }
         finally
         {
@@ -178,17 +178,17 @@ public sealed class TestRunner
         await _uplink.SendTestStatusAsync(test, finalStatus, lastPhase, errorCode);
     }
 
-    private async Task RunPhaseAsync(ProbeSession probe, TestId test, int index, TestPhase phase, TaskDecision decision, CancellationToken ct)
+    private async Task RunPhaseAsync(DialerSession dialer, TestId test, int index, TestPhase phase, TaskDecision decision, CancellationToken ct)
     {
         ParamValues values = decision.Resolved!;
-        var stream = new StreamInfo(_streams.Allocate(), phase.Kind, values) { TestId = test, Phase = index, Owner = probe };
+        var stream = new StreamInfo(_streams.Allocate(), phase.Kind, values) { TestId = test, Phase = index, Owner = dialer };
         int durationSeconds = phase.DurationSeconds > 0 ? phase.DurationSeconds : (int)(values.Values.ContainsKey("duration_s") ? values.GetInt("duration_s") : 10);
         var blockSpec = new BlockSpec(decision.Kind!, values, stream.Id, stream.Port, new FragmentScope(null, test, index));
-        stream.Running = RunningBlock.Start(BlockCatalog.Find(phase.Kind)!.Listener!(_env.WithSession(probe), blockSpec), blockSpec.Signature);
+        stream.Running = RunningBlock.Start(BlockCatalog.Find(phase.Kind)!.Listener!(_env.WithSession(dialer), blockSpec), blockSpec.Signature);
         _streams.Add(stream);
         try
         {
-            RpcSession<PeerContext> rpc = probe.Rpc ?? throw new TestFailure(MoShiroErrors.ProbeOffline.Value);
+            RpcSession<PeerContext> rpc = dialer.Rpc ?? throw new TestFailure(MoShiroErrors.DialerOffline.Value);
             var start = new TestPhaseStartParams
             {
                 TestId = test,
@@ -214,7 +214,7 @@ public sealed class TestRunner
                 }
                 catch (BlockFaultException)
                 {
-                    throw new TestFailure(MoShiroErrors.ProbeOffline.Value);
+                    throw new TestFailure(MoShiroErrors.DialerOffline.Value);
                 }
             }
             else
@@ -230,7 +230,7 @@ public sealed class TestRunner
                 throw new TestFailure(endError.Code.Value);
             }
 
-            // 列块是经 Probe 的发件箱至少一次送达的：全部合并上传之后才进入下一阶段（超时就带着已有的数据继续）
+            // 列块是经拨号方的发件箱至少一次送达的：全部合并上传之后才进入下一阶段（超时就带着已有的数据继续）
             DateTimeOffset deadline = _time.GetUtcNow() + s_fragmentWait;
             while (stream.FragmentsDone < finished.Fragments && _time.GetUtcNow() < deadline)
             {
@@ -246,13 +246,13 @@ public sealed class TestRunner
         {
             _streams.Remove(stream.Id);
             await stream.Running.StopAsync();
-            probe.ForgetStream(stream.Id);
+            dialer.ForgetStream(stream.Id);
         }
     }
 
-    private async Task TryAbortProbeAsync(ProbeSession probe, TestId test)
+    private async Task TryAbortDialerAsync(DialerSession dialer, TestId test)
     {
-        if (probe.Rpc is not { } rpc)
+        if (dialer.Rpc is not { } rpc)
         {
             return;
         }
@@ -267,15 +267,15 @@ public sealed class TestRunner
         }
     }
 
-    /// <summary>一个正在运行的测试：它在哪个 Probe 上、怎样取消、是不是因为 Probe 掉线而中止。</summary>
+    /// <summary>一个正在运行的测试：它在哪个拨号方上、怎样取消、是不是因为拨号方掉线而中止。</summary>
     private sealed class RunningTest : IDisposable
     {
-        public RunningTest(ProbeSession probe)
+        public RunningTest(DialerSession dialer)
         {
-            Probe = probe;
+            Dialer = dialer;
         }
 
-        public ProbeSession Probe { get; }
+        public DialerSession Dialer { get; }
 
         public CancellationTokenSource Cancel { get; } = new();
 

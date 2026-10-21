@@ -142,7 +142,7 @@ public static class TestEvaluator
                 step.JitterP95Ms = jh.Quantile(0.95);
             }
 
-            // 阶段的时长：从发送时间戳算（块头里的时长是 Probe 填的，每个块可能都带着整个阶段的时长，不能相加也不能取并集）
+            // 阶段的时长：从发送时间戳算（块头里的时长是 拨号方 填的，每个块可能都带着整个阶段的时长，不能相加也不能取并集）
             double spanSeconds = SendSpanSeconds(parts) ?? ((parts.Max(c => c.Header.StartUtcMs + c.Header.DurationMs) - parts.Min(c => c.Header.StartUtcMs)) / 1000.0);
             step.DeliveredMbps = spanSeconds > 0 ? bytes * 8 / spanSeconds / 1_000_000 : 0;
             steps.Add(step);
@@ -215,7 +215,7 @@ public static class TestEvaluator
                     continue;
                 }
 
-                long utcUs = (clock.UtcMs * 1000) + (send.Values[i] - clock.AgentMonoUs);
+                long utcUs = (clock.UtcMs * 1000) + (send.Values[i] - clock.ListenerMonoUs);
                 min = Math.Min(min, utcUs);
                 max = Math.Max(max, utcUs);
                 count++;

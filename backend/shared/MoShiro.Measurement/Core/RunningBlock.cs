@@ -1,6 +1,6 @@
 namespace MoShiro.Measurement;
 
-/// <summary>一个运行中的积木：自己的取消令牌和后台任务。Probe 和 Agent 共用。</summary>
+/// <summary>一个运行中的积木：自己的取消令牌和后台任务。拨号方和监听方共用。</summary>
 public sealed class RunningBlock : IDisposable
 {
     private readonly CancellationTokenSource _cts = new();

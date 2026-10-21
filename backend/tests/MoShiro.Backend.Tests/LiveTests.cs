@@ -52,8 +52,8 @@ public sealed class LiveTests : IClassFixture<BackendFixture>
     {
         await _backend.SiteMustBePublicAsync();
         await using AgentSimulator agent = await _backend.ConnectAgentAsync();
-        await agent.SendEventAsync(AgentEventKinds.ProbeConnected, _backend.DefaultProbeId);
-        await BackendFixture.EventuallyAsync(async () => (await _backend.GetJsonAsync(_backend.Admin, "/api/admin/agents/" + agent.NodeId.Value))["probe_connected"]!.GetValue<bool>());
+        await agent.SendEventAsync(AgentEventKinds.DialerConnected, _backend.DefaultDialerId);
+        await BackendFixture.EventuallyAsync(async () => (await _backend.GetJsonAsync(_backend.Admin, "/api/admin/agents/" + agent.NodeId.Value))["dialer_connected"]!.GetValue<bool>());
         using HttpResponseMessage accepted = await _backend.Admin.PostAsync(
             $"/api/admin/lines/{_backend.Line(agent.NodeId.Value)}/tests", BackendFixture.Json(new JsonObject { ["plan"] = "reality_session" }));
         string testId = JsonNode.Parse(await accepted.Content.ReadAsStringAsync())!["id"]!.GetValue<string>();

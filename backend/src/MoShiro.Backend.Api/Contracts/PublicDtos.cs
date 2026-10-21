@@ -19,19 +19,19 @@ public sealed record TestSummaryDto(string Id, string Plan, string Status, DateT
 public sealed record OverviewLineDto(
     string Id,
     string AgentId,
-    string ProbeId,
-    string ProbeName,
+    string DialerId,
+    string DialerName,
     string Name,
     IReadOnlyList<string> Labels,
     bool Online,
-    bool ProbeConnected,
+    bool DialerConnected,
     int EndpointChanges,
     SummaryDto Summary,
     TestSummaryDto? LastTest,
     string IpVersion = "ipv4",
     QuicLineHealthDto? QuicHealth = null);
 
-/// <summary>Latest QUIC session health reported by the Probe; cumulative counters reset when the Probe restarts.</summary>
+/// <summary>Latest QUIC data-channel health reported by the dialing node, plus the control-layer state it runs on; cumulative counters reset when that node restarts.</summary>
 public sealed record QuicLineHealthDto(
     bool Connected,
     long HandshakeAttempts,
@@ -51,7 +51,8 @@ public sealed record QuicLineHealthDto(
     DateTimeOffset At,
     string State = "connecting",
     int RetryAttempt = 0,
-    long? RetryInMs = null);
+    long? RetryInMs = null,
+    string ControlState = "dialing");
 
 public sealed record OverviewDto(string Range, DateTimeOffset From, DateTimeOffset To, string Step, string Source, bool Degraded, IReadOnlyList<OverviewLineDto> Lines);
 
@@ -59,7 +60,7 @@ public sealed record OverviewDto(string Range, DateTimeOffset From, DateTimeOffs
 public sealed record SeriesDto(
     string LineId,
     string AgentId,
-    string ProbeId,
+    string DialerId,
     DateTimeOffset From,
     DateTimeOffset To,
     string Step,
@@ -99,16 +100,16 @@ public sealed record HeatmapDto(
     IReadOnlyList<double> Edges,
     IReadOnlyList<IReadOnlyList<long>> Counts);
 
-/// <summary>一条线路 = 一对（Agent，Probe）；<c>id</c> 是 <c>&lt;agent_id&gt;~&lt;probe_id&gt;</c>。</summary>
+/// <summary>一条线路 = 一对（监听方，拨号方）；<c>agent_id</c> 是监听方，<c>id</c> 是 <c>&lt;agent_id&gt;~&lt;dialer_id&gt;</c>。</summary>
 public sealed record LineDto(
     string Id,
     string AgentId,
-    string ProbeId,
-    string ProbeName,
+    string DialerId,
+    string DialerName,
     string Name,
     IReadOnlyList<string> Labels,
     bool Online,
-    bool ProbeConnected,
+    bool DialerConnected,
     DateTimeOffset? DataSince,
     IReadOnlyList<string> Kinds,
     TestSummaryDto? LastTest,
@@ -132,7 +133,7 @@ public sealed record TestResultDto(
 public sealed record TestDto(
     string Id,
     string AgentId,
-    string ProbeId,
+    string DialerId,
     string Plan,
     IReadOnlyList<string> Phases,
     string Status,
@@ -201,9 +202,9 @@ public sealed record HostDto(
     long? UptimeSeconds,
     DateTimeOffset At);
 
-/// <summary>一个节点（Agent 或 Probe）的最新主机状态；<c>stale</c> 表示超过 15 秒没有更新（离线，或者节点关闭了上报）。</summary>
+/// <summary>一个节点的最新主机状态；<c>stale</c> 表示超过 15 秒没有更新（离线，或者节点关闭了上报）。</summary>
 /// <summary>节点的展示信息：只有系统、架构、国家代码、运营商，没有任何地址；站点打开「显示构建信息」之后还有版本和 tag。</summary>
-public sealed record NodeInfoDto(string Id, string Kind, string? Os, string? OsName, string? Arch, string? Country, string? IspKey, string? IspName, string? Version = null, string? Tag = null, bool IspManual = false);
+public sealed record NodeInfoDto(string Id, string? Os, string? OsName, string? Arch, string? Country, string? IspKey, string? IspName, string? Version = null, string? Tag = null, bool IspManual = false);
 
 /// <summary>一个程序的构建信息：版本、tag、提交（短）和构建时间（UTC，ISO 8601）。没设置的是 <c>null</c>。</summary>
 public sealed record BuildDto(string Version, string? Tag, string? Commit, string? BuiltAt);
@@ -211,10 +212,9 @@ public sealed record BuildDto(string Version, string? Tag, string? Commit, strin
 /// <summary>公开的「关于」：站点没有打开「显示构建信息」时只有 <c>show_build: false</c>。</summary>
 public sealed record AboutDto(bool ShowBuild, BuildDto? Backend);
 
-/// <param name="Kind"><c>agent</c> 或 <c>probe</c>。</param>
-public sealed record HostItemDto(string Id, string Kind, string Name, bool Online, bool Stale, DateTimeOffset? LastSeenAt, HostDto? Host);
+public sealed record HostItemDto(string Id, string Name, bool Online, bool Stale, DateTimeOffset? LastSeenAt, HostDto? Host);
 
-public sealed record LiveHostDto(string Id, string Kind, bool Online, HostDto Host);
+public sealed record LiveHostDto(string Id, bool Online, HostDto Host);
 
 /// <summary>主机资源占用的历史（列式，按步长取平均）。</summary>
 public sealed record HostSeriesDto(string Id, DateTimeOffset From, DateTimeOffset To, string Step, IReadOnlyList<long> T, IReadOnlyDictionary<string, double?[]> Values);

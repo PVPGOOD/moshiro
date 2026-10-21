@@ -12,7 +12,6 @@
     <ProjectReference Include="..\MoShiro.TestSupport\MoShiro.TestSupport.csproj" />
     <ProjectReference Include="..\..\agent\src\MoShiro.Agent\MoShiro.Agent.csproj" />
     <ProjectReference Include="..\..\fleet\src\Fleet.Enrollment.Client\Fleet.Enrollment.Client.csproj" />
-    <ProjectReference Include="..\..\probe\src\MoShiro.Probe\MoShiro.Probe.csproj" />
   </ItemGroup>
   <ItemGroup>
     <Using Include="Xunit" />

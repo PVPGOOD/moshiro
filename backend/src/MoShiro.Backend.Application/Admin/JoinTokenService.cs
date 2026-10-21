@@ -4,10 +4,10 @@ using MoShiro.Protocol;
 
 namespace MoShiro.Backend.Application;
 
-/// <param name="Role"><c>agent</c>（默认）或 <c>probe</c>：用这个令牌注册出来的是哪种节点。</param>
+/// <param name="Role">节点安装角色，统一为 <c>agent</c>，默认监听并拨号。</param>
 public sealed record CreateJoinTokenRequest(string? Note, IReadOnlyList<string>? Labels, bool AutoApprove, int MaxUses, int ExpiresInHours, string Role = JoinTokenService.AgentRole, string? CreatedBy = null);
 
-/// <summary>各个系统上的一行安装命令：Linux 用 bash、macOS 用 zsh、Windows 用 PowerShell。命令里只有一次性代码，节点名字默认取主机名；Agent 和 Probe 是同一份脚本，角色由代码决定。</summary>
+/// <summary>各个系统上的一行安装命令：Linux 用 bash、macOS 用 zsh、Windows 用 PowerShell。命令里只有一次性代码，节点名字默认取主机名。</summary>
 public sealed record InstallCommands(string Linux, string Macos, string Windows, string Openwrt = "");
 
 /// <summary>
@@ -20,7 +20,7 @@ public sealed record InstallPlan(string? Genesis, IReadOnlyList<string> Controll
 
 /// <summary>
 /// compose 安装：<c>Env</c> 是要存成 <c>.env</c> 的内容（只有公开的值），<c>Url</c> 和 <c>Sha256</c> 是 compose 文件的下载地址和哈希，
-/// 三条命令（Linux 用 Podman，macOS、Windows 用 Docker Desktop）把 .env、下载、核对哈希和启动合在一起；Agent 的 compose 需要 Linux 宿主网络，所以它的 macOS、Windows 命令是空的。
+/// 三条命令（Linux 用 Podman，macOS、Windows 用 Docker Desktop）把 .env、下载、核对哈希和启动合在一起；监听模式的 compose 需要 Linux 宿主网络，所以它的 macOS、Windows 命令是空的。
 /// </summary>
 public sealed record ComposeInstall(string Env, string Url, string Sha256, string Linux, string Macos, string Windows);
 
@@ -36,12 +36,6 @@ public sealed record CreatedJoinToken(JoinTokenInfo Info, string Plaintext, Inst
 public sealed class JoinTokenService
 {
     public const string AgentRole = "agent";
-    public const string ProbeRole = "probe";
-
-    /// <summary>令牌里存的「种类」：空表示 Agent，其余就是角色名。</summary>
-    public static string KindOf(string role) => role == ProbeRole ? ProbeRole : "";
-
-    public static string RoleOf(string kind) => kind.Length == 0 ? AgentRole : kind;
 
     private readonly IJoinTokenStore _store;
     private readonly BackendOptions _options;
@@ -57,9 +51,9 @@ public sealed class JoinTokenService
     public async ValueTask<Result<CreatedJoinToken>> CreateAsync(CreateJoinTokenRequest request, string? requestBaseUrl, InstallPlan plan, CancellationToken ct)
     {
         var errors = new Dictionary<string, string>();
-        if (request.Role is not (AgentRole or ProbeRole))
+        if (request.Role != AgentRole)
         {
-            errors["role"] = "must be agent or probe";
+            errors["role"] = "must be agent";
         }
 
         if (request.MaxUses is < 1 or > 100_000)
@@ -90,7 +84,7 @@ public sealed class JoinTokenService
         string plaintext = TokenHash.NewToken("jt");
         long now = _time.GetUtcNow().ToUnixTimeMilliseconds();
         JoinTokenInfo info = await _store.CreateAsync(
-            Ulid.NewPrefixed("jtk", _time), TokenHash.Sha256(plaintext), request.Note, request.Labels ?? [], request.AutoApprove, KindOf(request.Role),
+            Ulid.NewPrefixed("jtk", _time), TokenHash.Sha256(plaintext), request.Note, request.Labels ?? [], request.AutoApprove, "",
             request.MaxUses, now + (request.ExpiresInHours * 3_600_000L), now, request.CreatedBy, ct);
 
         return Result<CreatedJoinToken>.Ok(new CreatedJoinToken(info, plaintext, Commands(BaseUrl(requestBaseUrl), request.Role, plaintext, plan), Compose(BaseUrl(requestBaseUrl), request.Role, plaintext, plan), Quadlet(BaseUrl(requestBaseUrl), request.Role, plaintext, plan)));
@@ -110,7 +104,7 @@ public sealed class JoinTokenService
             $"f=$(mktemp) && curl -fsSL '{baseUrl}/install' -o \"$f\" && echo \"{plan.ScriptShSha256}  $f\" | shasum -a 256 -c - >/dev/null && {env} sh \"$f\"",
             $"$f = Join-Path $env:TEMP 'moshiro-install.ps1'; irm '{baseUrl}/install.ps1' -OutFile $f; if ((Get-FileHash $f -Algorithm SHA256).Hash -ne '{plan.ScriptPs1Sha256}') {{ throw 'the install script does not match its published hash' }}; "
             + $"$env:MOSHIRO_SERVER='{baseUrl}'; $env:MOSHIRO_ROLE='{role}'; $env:MOSHIRO_CODE='{code}'; {psPin}iex (Get-Content -Raw $f)",
-            role == ProbeRole && plan.Genesis is not null
+            plan.Genesis is not null
                 ? $"f=$(mktemp) && (curl -fsS '{baseUrl}/install/openwrt.sh' -o \"$f\" || uclient-fetch -q -O \"$f\" '{baseUrl}/install/openwrt.sh') && echo \"{plan.OpenwrtSha256}  $f\" | sha256sum -c - >/dev/null && {env} MOSHIRO_CHANNEL='{plan.NativeChannel}' sh \"$f\" install"
                 : "");
     }
@@ -136,7 +130,7 @@ public sealed class JoinTokenService
                 lines.Add($"MOSHIRO_CONTROLLERS={string.Join(',', plan.Controllers)}");
             }
 
-            lines.Add($"MOSHIRO_IMAGE={ImageRepository(role)}");
+            lines.Add($"MOSHIRO_IMAGE={ImageRepository()}");
             if (desktop)
             {
                 // Docker Desktop 没有宿主网络
@@ -149,14 +143,8 @@ public sealed class JoinTokenService
 
         string linux = $"mkdir -p {dir} && cd {dir} && cat > .env <<'EOF'\n{Env(false)}\nEOF\n"
             + $"chmod 600 .env && curl -fsSL '{url}' -o compose.yaml && echo \"{plan.ComposeSha256}  compose.yaml\" | sha256sum -c - && podman compose up -d";
-        string macos = role == ProbeRole
-            ? $"mkdir -p {dir} && cd {dir} && cat > .env <<'EOF'\n{Env(true)}\nEOF\n"
-              + $"chmod 600 .env && curl -fsSL '{url}' -o compose.yaml && echo \"{plan.ComposeSha256}  compose.yaml\" | shasum -a 256 -c - && docker compose up -d"
-            : "";
-        string windows = role == ProbeRole
-            ? $"New-Item -ItemType Directory -Force {dir} | Out-Null; Set-Location {dir}\n@'\n{Env(true)}\n'@ | Set-Content -Encoding ascii .env\n"
-              + $"irm '{url}' -OutFile compose.yaml; if ((Get-FileHash compose.yaml -Algorithm SHA256).Hash -ne '{plan.ComposeSha256}') {{ throw 'compose.yaml does not match its published hash' }}\ndocker compose up -d"
-            : "";
+        string macos = "";
+        string windows = "";
         return new ComposeInstall(Env(false), url, plan.ComposeSha256, linux, macos, windows);
     }
 
@@ -184,36 +172,34 @@ public sealed class JoinTokenService
         string unit = $"$HOME/.config/containers/systemd/moshiro-{role}.container";
         string command = $"mkdir -p ~/.config/moshiro ~/.config/containers/systemd/moshiro-{role}.container.d && cat > ~/.config/moshiro/{role}.env <<'EOF'\n{env}\nEOF\n"
             + $"chmod 600 ~/.config/moshiro/{role}.env && curl -fsSL '{url}' -o \"{unit}\" && echo \"{plan.QuadletSha256}  {unit}\" | sha256sum -c - "
-            + $"&& printf '[Container]\\nImage={ImageRepository(role)}:latest\\n' > ~/.config/containers/systemd/moshiro-{role}.container.d/10-image.conf "
+            + $"&& printf '[Container]\\nImage={ImageRepository()}:latest\\n' > ~/.config/containers/systemd/moshiro-{role}.container.d/10-image.conf "
             + $"&& systemctl --user daemon-reload && systemctl --user start moshiro-{role}";
         return new QuadletInstall(env, url, plan.QuadletSha256, command);
     }
 
-    /// <summary>这个角色的镜像仓库地址（不带 tag）：节点镜像仓库加上命名空间。</summary>
-    private string ImageRepository(string role)
+    /// <summary>节点镜像的仓库地址（不带 tag）：节点镜像仓库加上命名空间。</summary>
+    private string ImageRepository()
     {
         string registry = (_options.NodeImageRegistry ?? "").Trim('/');
         string ns = _options.ImageNamespace.Trim('/');
-        return $"{(registry.Length > 0 ? registry + "/" : "")}{(ns.Length > 0 ? ns : "moshiro")}/moshiro-{role}";
+        return $"{(registry.Length > 0 ? registry + "/" : "")}{(ns.Length > 0 ? ns : "moshiro")}/moshiro-agent";
     }
 
     private string BaseUrl(string? requestBaseUrl) => (_options.PublicUrl ?? requestBaseUrl ?? "https://panel.example.com").TrimEnd('/');
 
     /// <summary>
-    /// 这个一次性码是给哪个角色（agent 或 probe）的：安装脚本据此向面板取该角色已签名的发布清单。
-    /// 代码不存在、已吊销、已过期或用完了返回 null（不消耗它）。
+    /// 这个一次性码现在还能用吗：安装脚本据此向面板取已签名的发布清单。
+    /// 代码不存在、已吊销、已过期或用完了返回 false（不消耗它）。
     /// </summary>
-    public async ValueTask<string?> RoleOfCodeAsync(string code, CancellationToken ct)
+    public async ValueTask<bool> IsUsableAsync(string code, CancellationToken ct)
     {
         if (code.Length is 0 or > 200)
         {
-            return null;
+            return false;
         }
 
         JoinTokenInfo? token = await _store.FindAsync(TokenHash.Sha256(code), ct);
-        return token is null || token.RevokedAtMs is not null || token.ExpiresAtMs <= _time.GetUtcNow().ToUnixTimeMilliseconds() || token.Uses >= token.MaxUses
-            ? null
-            : RoleOf(token.Kind);
+        return token is not null && token.RevokedAtMs is null && token.ExpiresAtMs > _time.GetUtcNow().ToUnixTimeMilliseconds() && token.Uses < token.MaxUses;
     }
 
     public ValueTask<IReadOnlyList<JoinTokenInfo>> ListAsync(CancellationToken ct) => _store.ListAsync(ct);

@@ -34,8 +34,8 @@ public sealed class IngestAndQueryTests : IClassFixture<BackendFixture>
             Assert.True(await agent.SendChunkAsync(udp));
             if (tcp)
             {
-                long probeBase = ChunkFactory.ProbeUs(0);
-                RawStream info = ChunkFactory.TcpInfo(Enumerable.Range(0, 10).Select(s => (probeBase + (s * 1_000_000L), (byte)0, 45_000u, (uint)(s * 2), (uint)(s * 400))));
+                long dialerBase = ChunkFactory.DialerUs(0);
+                RawStream info = ChunkFactory.TcpInfo(Enumerable.Range(0, 10).Select(s => (dialerBase + (s * 1_000_000L), (byte)0, 45_000u, (uint)(s * 2), (uint)(s * 400))));
                 RawChunk tcpChunk = ChunkFactory.Echo(
                     agent.NodeId, "tcp_echo", start, 200, 50, _ => new EchoPacket(false, false, (long)(owdMs * 1000), (long)(owdMs * 1000)), extraStreams: [info]);
                 Assert.True(await agent.SendChunkAsync(tcpChunk));

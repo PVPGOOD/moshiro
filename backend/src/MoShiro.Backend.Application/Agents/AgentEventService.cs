@@ -3,7 +3,7 @@ using MoShiro.Protocol;
 
 namespace MoShiro.Backend.Application;
 
-/// <summary><c>moshiro.event</c>：Agent 报告的事件（Probe 连上/断开、端点变化、时钟跳变、缺口、CPU 饱和）。</summary>
+/// <summary><c>moshiro.event</c>：节点报告的事件（拨号方连上/断开、端点变化、时钟跳变、缺口、CPU 饱和）。</summary>
 public sealed class AgentEventService
 {
     private readonly AgentRuntime _runtime;
@@ -33,12 +33,12 @@ public sealed class AgentEventService
         AgentRuntimeState state = _runtime.Get(agent);
         switch (e.Kind)
         {
-            case AgentEventKinds.ProbeConnected when !string.IsNullOrEmpty(e.Detail):
-                state.AddProbe(e.Probe is { } p ? new ConnectedProbeInfo(e.Detail, p.Version, p.Remote, p.SinceUtcMs > 0 ? p.SinceUtcMs : at, p.IpVersion) : new ConnectedProbeInfo(e.Detail, null, null, at));
-                _nodes.ObserveProbeInBackground(e.Detail, e.Probe?.Remote);
+            case AgentEventKinds.DialerConnected when !string.IsNullOrEmpty(e.Detail):
+                state.AddDialer(e.Dialer is { } p ? new ConnectedDialerInfo(e.Detail, p.Version, p.Remote, p.SinceUtcMs > 0 ? p.SinceUtcMs : at, p.IpVersion) : new ConnectedDialerInfo(e.Detail, null, null, at));
+                _nodes.ObserveDialerInBackground(e.Detail, e.Dialer?.Remote);
                 break;
-            case AgentEventKinds.ProbeDisconnected when !string.IsNullOrEmpty(e.Detail):
-                state.RemoveProbe(e.Detail, e.Probe?.IpVersion ?? IpVersions.V4);
+            case AgentEventKinds.DialerDisconnected when !string.IsNullOrEmpty(e.Detail):
+                state.RemoveDialer(e.Detail, e.Dialer?.IpVersion ?? IpVersions.V4);
                 break;
             case AgentEventKinds.EndpointChanged:
                 state.CountEndpointChange();

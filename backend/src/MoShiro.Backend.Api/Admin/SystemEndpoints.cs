@@ -94,7 +94,7 @@ public static class SystemEndpoints
 
         if (result.IsSuccess && changes.ContainsKey(SettingsService.AutoLink))
         {
-            await agents.AfterAgentSetChangedAsync(http.RequestAborted); // 自动连接开关变了：重新下发各 Probe 的 Agent 列表和各 Agent 允许的 Probe
+            await agents.AfterAgentSetChangedAsync(http.RequestAborted); // 自动连接开关变了：重新下发各 拨号方 的 Agent 列表和各 Agent 允许的 拨号方
         }
 
         return result.TryGet(out IReadOnlyList<SettingView>? views, out FleetError? error)

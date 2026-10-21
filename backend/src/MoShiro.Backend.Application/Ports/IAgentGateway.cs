@@ -10,7 +10,7 @@ public interface IAgentGateway
 {
     IReadOnlyCollection<NodeId> OnlineAgents { get; }
 
-    /// <summary>所有在线的节点（Agent 和 Probe）。</summary>
+    /// <summary>所有在线的节点。</summary>
     IReadOnlyCollection<NodeId> OnlineNodes { get; }
 
     bool IsOnline(NodeId agent);
@@ -20,18 +20,18 @@ public interface IAgentGateway
 
     void NotifyAllTaskSetsChanged();
 
-    /// <summary>失败时错误码为 <c>probe_offline</c>、<c>test_busy</c>、<c>agent_offline</c> 等。</summary>
+    /// <summary>失败时错误码为 <c>dialer_offline</c>、<c>test_busy</c>、<c>agent_offline</c> 等。</summary>
     ValueTask<Result<bool>> RunTestAsync(NodeId agent, TestRunParams run, CancellationToken ct);
 
     ValueTask CancelTestAsync(NodeId agent, TestId test, CancellationToken ct);
 
-    /// <summary>让 Agent 断开某个 Probe 的会话。返回 Agent 是否真的有这个会话。</summary>
-    ValueTask<Result<bool>> DisconnectProbeAsync(NodeId agent, ProbeId probe, CancellationToken ct);
+    /// <summary>让监听方断开某个拨号方的会话。返回监听方是否真的有这个会话。</summary>
+    ValueTask<Result<bool>> DisconnectDialerAsync(NodeId listener, NodeId dialer, CancellationToken ct);
 
     ValueTask DisconnectAsync(NodeId agent, string reason, CancellationToken ct);
 
-    /// <summary>Notify an online Probe to immediately retry all IP paths to an Agent.</summary>
-    ValueTask<bool> NotifyProbeLinkRetryAsync(NodeId probe, NodeId agent, CancellationToken ct) => ValueTask.FromResult(false);
+    /// <summary>Notify an online dialer to immediately retry all IP paths to a listener.</summary>
+    ValueTask<bool> NotifyLinkRetryAsync(NodeId dialer, NodeId listener, CancellationToken ct) => ValueTask.FromResult(false);
 
     /// <summary>把发布清单和签名原样交给节点（通知，不等回复）。</summary>
     ValueTask NotifyUpdateOfferAsync(NodeId node, string manifest, string signature, CancellationToken ct);

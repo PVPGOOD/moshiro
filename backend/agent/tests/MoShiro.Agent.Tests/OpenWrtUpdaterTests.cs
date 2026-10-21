@@ -3,7 +3,7 @@ using Fleet.Core;
 using Fleet.Hosting;
 using MoShiro.Protocol;
 
-namespace MoShiro.Probe.Tests;
+namespace MoShiro.Agent.Tests;
 
 public sealed class OpenWrtUpdaterTests : IDisposable
 {

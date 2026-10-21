@@ -10,7 +10,7 @@ namespace MoShiro.Backend.Gateway;
 public static class GatewayServiceCollectionExtensions
 {
     /// <summary>
-    /// 在 Fleet.Server 之上接入 MoShiro：期望状态（TaskSet）、RawChunk 收件箱、<c>moshiro.*</c> 方法、注册挂钩和节点事件。
+    /// 在 Fleet.Server 之上接入 MoShiro：期望状态（TaskSet、DialTargets）、RawChunk 收件箱、<c>moshiro.*</c> 方法、注册挂钩和节点事件。
     /// 需要事先注册 <see cref="IFleetStore"/> 和 <see cref="TimeProvider"/>，并在 <c>AddMoShiroApplication</c> 之后调用。
     /// </summary>
     public static IServiceCollection AddMoShiroGateway(this IServiceCollection services)
@@ -18,15 +18,11 @@ public static class GatewayServiceCollectionExtensions
         services.AddSingleton<IAgentGateway, FleetGateway>();
         services.AddHostedService<ConnectionShutdown>();
         services.AddFleetEnrollment();
-        services.AddFleetServer(options =>
-            {
-                options.NodeIdPrefix = AgentIds.Prefix;
-                options.NodeIdPrefixes[JoinTokenService.ProbeRole] = ProbeId.Prefix;
-            })
+        services.AddFleetServer(options => options.NodeIdPrefix = AgentIds.Prefix)
             .AddState<TaskSetStateProvider>()
-            .AddState<ProbeAgentsStateProvider>()
+            .AddState<DialTargetsStateProvider>()
             .AddInbox<RawChunkInbox>()
-            .WithMethods(MoShiroMethodTable.Table, node => NodeRoles.Of(node.Id.Value))
+            .WithMethods(MoShiroMethodTable.Table)
             .MapMethods(MapMoShiroMethods);
         return services;
     }

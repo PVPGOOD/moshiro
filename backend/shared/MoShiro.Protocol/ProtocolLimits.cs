@@ -30,7 +30,7 @@ public static class MoShiroChannels
     /// <summary>Agent → Backend：RawChunk（发件箱）。</summary>
     public const byte RawChunk = 16;
 
-    /// <summary>Probe → Agent：列块（点对点会话的发件箱）。</summary>
+    /// <summary>拨号方 → Agent：列块（点对点会话的发件箱）。</summary>
     public const byte ColumnBlock = 17;
 }
 

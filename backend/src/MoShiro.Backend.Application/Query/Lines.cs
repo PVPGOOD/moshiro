@@ -1,14 +1,15 @@
 using Fleet.Core;
+using Fleet.Server;
 using MoShiro.Protocol;
 
 namespace MoShiro.Backend.Application;
 
-/// <summary>线路按（Agent，Probe，地址族）隔离。IPv4 保留 <c>agent~probe</c> 和 <c>line:probe</c>；IPv6 分别追加 <c>~ipv6</c>、<c>:ipv6</c>。</summary>
-public readonly record struct LineKey(NodeId Agent, ProbeId Probe, string IpVersion = IpVersions.V4)
+/// <summary>线路按（监听方，拨号方，地址族）隔离。IPv4 是 <c>listener~dialer</c> 和 <c>line:dialer</c>；IPv6 分别追加 <c>~ipv6</c>、<c>:ipv6</c>。</summary>
+public readonly record struct LineKey(NodeId Listener, NodeId Dialer, string IpVersion = IpVersions.V4)
 {
-    public string Series => IpVersions.LineSeries(Probe.Value, IpVersion);
+    public string Series => IpVersions.LineSeries(Dialer.Value, IpVersion);
 
-    public string Id => Agent.Value + "~" + Probe.Value + (IpVersion == IpVersions.V6 ? "~ipv6" : "");
+    public string Id => Listener.Value + "~" + Dialer.Value + (IpVersion == IpVersions.V6 ? "~ipv6" : "");
 
     public static bool TryParse(string text, out LineKey key)
     {
@@ -19,52 +20,49 @@ public readonly record struct LineKey(NodeId Agent, ProbeId Probe, string IpVers
             return false;
         }
 
-        key = new LineKey(new NodeId(parts[0]), new ProbeId(parts[1]), parts.Length == 3 ? IpVersions.V6 : IpVersions.V4);
+        key = new LineKey(new NodeId(parts[0]), new NodeId(parts[1]), parts.Length == 3 ? IpVersions.V6 : IpVersions.V4);
         return true;
     }
 }
 
-/// <summary>一条线路的展示视图：Agent 的状态、Probe 记录，以及这一对现在是否连着。</summary>
-public sealed record LineView(AgentView Agent, ProbeRecord Probe, string IpVersion = IpVersions.V4, ProbeQuicLinkSnapshot? QuicHealth = null)
+/// <summary>一条线路的展示视图：监听方的状态、拨号方记录，以及这一对现在是否连着。</summary>
+public sealed record LineView(AgentView Listener, AgentRecord Dialer, string IpVersion = IpVersions.V4, ReportedLink? Link = null)
 {
-    public LineKey Key => new(Agent.Agent.Id, new ProbeId(Probe.Id), IpVersion);
+    public LineKey Key => new(Listener.Agent.Id, Dialer.Id, IpVersion);
 
-    public bool Connected => Agent.Probes.Any(p => p.Id == Probe.Id && p.IpVersion == IpVersion);
+    public bool Connected => Listener.Dialers.Any(d => d.Id == Dialer.Id.Value && d.IpVersion == IpVersion);
 
-    public ConnectedProbeInfo? Connection => Agent.Probes.FirstOrDefault(p => p.Id == Probe.Id && p.IpVersion == IpVersion);
+    public ConnectedDialerInfo? Connection => Listener.Dialers.FirstOrDefault(d => d.Id == Dialer.Id.Value && d.IpVersion == IpVersion);
 }
 
-/// <summary>线路目录：把 id 解析成（Agent，Probe），列出所有线路。</summary>
+/// <summary>线路目录：把 id 解析成（监听方，拨号方），列出所有线路。</summary>
 public sealed class LineService
 {
     private readonly AgentService _agents;
-    private readonly IProbeStore _probes;
     private readonly LinkService _links;
-    private readonly ProbeQuicRuntime _quicRuntime;
+    private readonly LinkRuntime _linkRuntime;
 
-    public LineService(AgentService agents, IProbeStore probes, LinkService links, ProbeQuicRuntime quicRuntime)
+    public LineService(AgentService agents, LinkService links, LinkRuntime linkRuntime)
     {
         _links = links;
         _agents = agents;
-        _probes = probes;
-        _quicRuntime = quicRuntime;
+        _linkRuntime = linkRuntime;
     }
 
-    /// <summary>所有线路：每个 Agent 和每个<b>未吊销</b>的 Probe 配成一对，只留下线路开着的（见 <see cref="LinkService"/>）；关掉的线路历史数据还在，按 id 仍然查得到。</summary>
+    /// <summary>所有线路：每个监听节点和每个激活的节点配成一对，只留下线路开着的（见 <see cref="LinkService"/>）；关掉的线路历史数据还在，按 id 仍然查得到。</summary>
     public async ValueTask<IReadOnlyList<LineView>> ListAsync(Func<AgentView, bool> include, CancellationToken ct)
     {
-        IReadOnlyList<AgentView> agents = await _agents.ListAsync(ct);
-        IReadOnlyList<ProbeRecord> probes = [.. (await _probes.ListAsync(ct)).Where(p => p.RevokedAtMs is null)];
+        IReadOnlyList<AgentView> nodes = await _agents.ListAsync(ct);
         LinkSnapshot links = await _links.SnapshotAsync(ct);
         var result = new List<LineView>();
-        foreach (AgentView agent in agents.Where(include))
+        foreach (AgentView listener in nodes.Where(n => n.Agent.Listens && include(n)))
         {
-            foreach (ProbeRecord probe in probes.Where(p => links.IsLinked(p.Id, agent.Agent.Id.Value)))
+            foreach (AgentRecord dialer in nodes.Select(n => n.Agent).Where(a => a.Status == NodeStatus.Active && links.IsLinked(a, listener.Agent)))
             {
-                result.Add(new LineView(agent, probe, IpVersions.V4, _quicRuntime.Get(probe.Id, agent.Agent.Id.Value, IpVersions.V4)));
-                if (agent.Agent.Ipv6Host.Length > 0)
+                result.Add(new LineView(listener, dialer, IpVersions.V4, _linkRuntime.Get(dialer.Id.Value, listener.Agent.Id.Value, IpVersions.V4)));
+                if (listener.Agent.Ipv6Host.Length > 0)
                 {
-                    result.Add(new LineView(agent, probe, IpVersions.V6, _quicRuntime.Get(probe.Id, agent.Agent.Id.Value, IpVersions.V6)));
+                    result.Add(new LineView(listener, dialer, IpVersions.V6, _linkRuntime.Get(dialer.Id.Value, listener.Agent.Id.Value, IpVersions.V6)));
                 }
             }
         }
@@ -73,12 +71,12 @@ public sealed class LineService
     }
 
     /// <summary>
-    /// 线路 id 是 <c>agent~probe</c>。只给 Agent id 时：恰好有一个未吊销的 Probe 就用它，否则要求明确指定（<c>probe_required</c>）。
+    /// 线路 id 是 <c>listener~dialer</c>。只给监听方 id 时：当前恰好有一条开着的线路就用它，否则要求明确指定（<c>dialer_required</c>）。
     /// </summary>
     public async ValueTask<Result<LineView>> ResolveAsync(string id, CancellationToken ct)
     {
-        string agentPart = id;
-        string? probePart = null;
+        string listenerPart = id;
+        string? dialerPart = null;
         string ipVersion = IpVersions.V4;
         if (id.Contains('~', StringComparison.Ordinal))
         {
@@ -87,38 +85,38 @@ public sealed class LineService
                 return Result<LineView>.Fail(MoShiroErrors.AgentNotFound, "line not found");
             }
 
-            agentPart = key.Agent.Value;
-            probePart = key.Probe.Value;
+            listenerPart = key.Listener.Value;
+            dialerPart = key.Dialer.Value;
             ipVersion = key.IpVersion;
         }
 
-        AgentView? agent = await _agents.GetAsync(new NodeId(agentPart), ct);
-        if (agent is null)
+        AgentView? listener = await _agents.GetAsync(new NodeId(listenerPart), ct);
+        if (listener is null)
         {
             return Result<LineView>.Fail(MoShiroErrors.AgentNotFound, "line not found");
         }
 
-        IReadOnlyList<ProbeRecord> probes = await _probes.ListAsync(ct);
-        ProbeRecord? probe;
-        if (probePart is not null)
+        AgentRecord? dialer;
+        if (dialerPart is not null)
         {
-            probe = probes.FirstOrDefault(p => p.Id == probePart);
-            if (probe is null)
+            dialer = (await _agents.ListAsync(ct)).Select(n => n.Agent).FirstOrDefault(a => a.Id.Value == dialerPart);
+            if (dialer is null)
             {
-                return Result<LineView>.Fail(MoShiroErrors.ProbeNotFound, "probe not found");
+                return Result<LineView>.Fail(MoShiroErrors.AgentNotFound, "dialer not found");
             }
         }
         else
         {
-            ProbeRecord[] active = [.. probes.Where(p => p.RevokedAtMs is null)];
-            if (active.Length != 1)
+            LinkSnapshot links = await _links.SnapshotAsync(ct);
+            AgentRecord[] linked = [.. (await _agents.ListAsync(ct)).Select(n => n.Agent).Where(a => a.Status == NodeStatus.Active && links.IsLinked(a, listener.Agent))];
+            if (linked.Length != 1)
             {
-                return Result<LineView>.Fail(MoShiroErrors.ProbeRequired, active.Length == 0 ? "there is no active probe" : "several probes exist: use <agent_id>~<probe_id> as the line id");
+                return Result<LineView>.Fail(MoShiroErrors.DialerRequired, linked.Length == 0 ? "there is no line to this node" : "several lines exist: use <listener_id>~<dialer_id> as the line id");
             }
 
-            probe = active[0];
+            dialer = linked[0];
         }
 
-        return Result<LineView>.Ok(new LineView(agent, probe, ipVersion, _quicRuntime.Get(probe.Id, agent.Agent.Id.Value, ipVersion)));
+        return Result<LineView>.Ok(new LineView(listener, dialer, ipVersion, _linkRuntime.Get(dialer.Id.Value, listener.Agent.Id.Value, ipVersion)));
     }
 }

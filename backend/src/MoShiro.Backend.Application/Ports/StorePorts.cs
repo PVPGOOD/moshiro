@@ -29,6 +29,8 @@ public interface IAgentStore
     /// <summary>写入自动识别出的地址；管理员手填的那一项不动。为 null 的项不改。</summary>
     ValueTask ApplyAutoAddressesAsync(NodeId id, string? publicHost, string? ipv6Host, CancellationToken ct);
 
+    ValueTask SetIpv6DiagnosticsAsync(NodeId id, string diagnosticsJson, CancellationToken ct);
+
     ValueTask SetTaskVersionAsync(NodeId id, long version, string taskHash, CancellationToken ct);
 
     ValueTask<string?> GetTaskHashAsync(NodeId id, CancellationToken ct);
@@ -66,23 +68,6 @@ public interface IJoinTokenStore
     ValueTask<bool> DeleteAsync(string id, CancellationToken ct);
 }
 
-public interface IProbeStore
-{
-    ValueTask<IReadOnlyList<ProbeRecord>> ListAsync(CancellationToken ct);
-
-    ValueTask<ProbeRecord?> GetAsync(string id, CancellationToken ct);
-
-    /// <summary>新增或整条更新（轮换密钥、改名都走这里）。</summary>
-    ValueTask SaveAsync(ProbeRecord probe, CancellationToken ct);
-
-    ValueTask SetIpv6DiagnosticsAsync(string id, string diagnosticsJson, CancellationToken ct);
-
-    /// <summary>吊销：保留记录，公钥立即从所有 Agent 的名单里移除。已经吊销的返回 false。</summary>
-    ValueTask<bool> RevokeAsync(string id, long nowMs, CancellationToken ct);
-
-    ValueTask<bool> DeleteAsync(string id, CancellationToken ct);
-}
-
 public interface ISettingsStore
 {
     ValueTask<string?> GetAsync(string key, CancellationToken ct);
@@ -114,15 +99,15 @@ public interface ITestStore
 
     ValueTask<TestRecord?> GetAsync(TestId id, CancellationToken ct);
 
-    ValueTask<IReadOnlyList<TestRecord>> ListAsync(NodeId? agentId, ProbeId? probeId, int limit, CancellationToken ct);
+    ValueTask<IReadOnlyList<TestRecord>> ListAsync(NodeId? agentId, NodeId? dialerId, int limit, CancellationToken ct);
 
-    ValueTask<IReadOnlyList<TestRecord>> ListAsync(NodeId? agentId, ProbeId? probeId, int limit, string? ipVersion, CancellationToken ct);
+    ValueTask<IReadOnlyList<TestRecord>> ListAsync(NodeId? agentId, NodeId? dialerId, int limit, string? ipVersion, CancellationToken ct);
 
     ValueTask<bool> UpdateStatusAsync(TestId id, string status, int? phase, string? errorCode, long nowMs, CancellationToken ct);
 
     ValueTask SetPhaseCountAsync(TestId id, int phaseCount, CancellationToken ct);
 
-    ValueTask<bool> HasActiveAsync(NodeId agentId, ProbeId probeId, CancellationToken ct);
+    ValueTask<bool> HasActiveAsync(NodeId agentId, NodeId dialerId, CancellationToken ct);
 
     ValueTask SaveResultAsync(TestResultRecord result, CancellationToken ct);
 

@@ -96,13 +96,13 @@ public static class QueryEndpoints
             return Problems.From(http, error);
         }
 
-        AgentView view = line.Agent;
-        IReadOnlyList<TestRecord> recent = await tests.ListAsync(view.Agent.Id, new ProbeId(line.Probe.Id), 1, line.IpVersion, ct);
+        AgentView view = line.Listener;
+        IReadOnlyList<TestRecord> recent = await tests.ListAsync(view.Agent.Id, line.Dialer.Id, 1, line.IpVersion, ct);
         TestRecord? last = recent.Count > 0 ? recent[0] : null;
         return TypedResults.Json(
             new LineDto(
-                line.Key.Id, view.Agent.Id.Value, line.Probe.Id, line.Probe.Name, view.Agent.Name, view.Agent.Labels, view.Online, line.Connected,
-                Mappers.Time(await query.EarliestAsync(line.Key, ct)), view.Agent.Kinds, Mappers.Summary(last), line.IpVersion, view.Agent.Ipv6Host.Length > 0, Mappers.ToDto(line.QuicHealth)),
+                line.Key.Id, view.Agent.Id.Value, line.Dialer.Id.Value, line.Dialer.Name, view.Agent.Name, view.Agent.Labels, view.Online, line.Connected,
+                Mappers.Time(await query.EarliestAsync(line.Key, ct)), view.Agent.Kinds, Mappers.Summary(last), line.IpVersion, view.Agent.Ipv6Host.Length > 0, Mappers.ToDto(line.Link)),
             ApiJsonContext.Default.LineDto);
     }
 
@@ -244,7 +244,7 @@ public static class QueryEndpoints
         string? key = sort ?? selection.ScoreModelIds.Select(m => "score." + m).FirstOrDefault();
         if (key is null)
         {
-            return lines.OrderBy(l => l.Line.Agent.Agent.Name, StringComparer.Ordinal);
+            return lines.OrderBy(l => l.Line.Listener.Agent.Name, StringComparer.Ordinal);
         }
 
         bool descending = order is not null
@@ -255,6 +255,6 @@ public static class QueryEndpoints
         IOrderedEnumerable<OverviewLine> ordered = descending
             ? withValue.OrderByDescending(l => l.Summary.Values[key])
             : withValue.OrderBy(l => l.Summary.Values[key]);
-        return ordered.ThenBy(l => l.Line.Agent.Agent.Name, StringComparer.Ordinal).Concat(without.OrderBy(l => l.Line.Agent.Agent.Name, StringComparer.Ordinal));
+        return ordered.ThenBy(l => l.Line.Listener.Agent.Name, StringComparer.Ordinal).Concat(without.OrderBy(l => l.Line.Listener.Agent.Name, StringComparer.Ordinal));
     }
 }

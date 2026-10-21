@@ -9,17 +9,17 @@ namespace MoShiro.Protocol.Tests;
 public sealed class RawChunkCodecTests
 {
     [Fact]
-    public void Header_LegacyDefaultsToIpv4_AndIpv6RoundTripsToAnIndependentSeries()
+    public void Header_DefaultsToIpv4_AndIpv6RoundTripsToAnIndependentSeries()
     {
-        RawChunkHeader legacy = System.Text.Json.JsonSerializer.Deserialize("{\"probe_id\":\"prb_legacy\"}", MoShiroJsonContext.Default.RawChunkHeader)!;
+        RawChunkHeader legacy = System.Text.Json.JsonSerializer.Deserialize("{\"dialer_id\":\"agt_legacy\"}", MoShiroJsonContext.Default.RawChunkHeader)!;
         Assert.Equal(IpVersions.V4, legacy.IpVersion);
-        Assert.Equal("line:prb_legacy", legacy.Series);
+        Assert.Equal("line:agt_legacy", legacy.Series);
         RawChunk chunk = SampleChunk();
-        chunk.Header.ProbeId = new ProbeId("prb_dual");
+        chunk.Header.DialerId = new Fleet.Core.NodeId("agt_dual");
         chunk.Header.IpVersion = IpVersions.V6;
         RawChunk decoded = RawChunkCodec.Decode(RawChunkCodec.Encode(chunk)).Value;
         Assert.Equal("ipv6", decoded.Header.IpVersion);
-        Assert.Equal("line:prb_dual:ipv6", decoded.Header.Series);
+        Assert.Equal("line:agt_dual:ipv6", decoded.Header.Series);
         Assert.Equal(chunk.Find("msg")!.Count, decoded.Find("msg")!.Count);
     }
 
@@ -42,7 +42,7 @@ public sealed class RawChunkCodecTests
 
         Assert.Equal(original.Header.ChunkId, decoded.Header.ChunkId);
         Assert.Equal("udp_echo", decoded.Header.Kind);
-        Assert.Equal(original.Header.Clock.ProbeOffsetUs, decoded.Header.Clock.ProbeOffsetUs);
+        Assert.Equal(original.Header.Clock.DialerOffsetUs, decoded.Header.Clock.DialerOffsetUs);
         RawStream before = original.Find("msg")!;
         RawStream after = decoded.Find("msg")!;
         Assert.Equal(before.Count, after.Count);
@@ -93,7 +93,7 @@ public sealed class RawChunkCodecTests
     {
         // 布局变化（列编码、头部字段、字节序）会让这个测试失败：必须同时升级 container_version 并更新黄金字节。
         RawChunk chunk = SampleChunk();
-        chunk.Header.Clock = new ChunkClock { AgentMonoUs = 1000, UtcMs = 1_700_000_000_000, ProbeOffsetUs = 500 };
+        chunk.Header.Clock = new ChunkClock { ListenerMonoUs = 1000, UtcMs = 1_700_000_000_000, DialerOffsetUs = 500 };
         byte[] body = RawChunkCodec.EncodeBody(chunk);
         uint headerLength = BinaryPrimitives.ReadUInt32LittleEndian(body);
         string columns = Convert.ToHexStringLower(body.AsSpan(4 + (int)headerLength));

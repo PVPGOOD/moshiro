@@ -8,6 +8,6 @@ public static class IpVersions
 
     public static bool IsValid(string? value) => value is V4 or V6;
 
-    public static string LineSeries(string probeId, string ipVersion) =>
-        RawChunkHeader.LinePrefix + probeId + (ipVersion == V6 ? ":ipv6" : "");
+    public static string LineSeries(string dialerId, string ipVersion) =>
+        RawChunkHeader.LinePrefix + dialerId + (ipVersion == V6 ? ":ipv6" : "");
 }

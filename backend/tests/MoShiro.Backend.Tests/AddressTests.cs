@@ -1,3 +1,4 @@
+using Fleet.Core;
 using System.Net;
 using Microsoft.Extensions.DependencyInjection;
 using MoShiro.Backend.Application;
@@ -91,12 +92,13 @@ public sealed class AddressTests : IClassFixture<BackendFixture>
     }
 
     [Fact]
-    public async Task ProbeAgentList_CarriesTheCertificatePublicKeyTheAgentReported_ForPinningAndKnocking()
+    public async Task DialTargets_CarryTheCertificatePublicKeyTheNodeEnrolledWith_ForPinningAndKnocking()
     {
         await using AgentSimulator agent = await _backend.ConnectAgentAsync();
         AgentService service = _backend.Services.GetRequiredService<AgentService>();
-        ProbeAgentList list = await service.ProbeAgentsAsync(_backend.DefaultProbeId, default);
-        AgentEndpoint endpoint = Assert.Single(list.Agents, a => a.AgentId == agent.NodeId);
+        AgentRecord dialer = (await _backend.Services.GetRequiredService<IAgentStore>().GetAsync(new NodeId(_backend.DefaultDialerId), default))!;
+        DialTargets list = await service.DialTargetsAsync(dialer, default);
+        DialTarget endpoint = Assert.Single(list.Targets, t => t.NodeId == agent.NodeId);
         Assert.Equal(Convert.ToBase64String(agent.TlsPublicKey), endpoint.PublicKey);
     }
 }

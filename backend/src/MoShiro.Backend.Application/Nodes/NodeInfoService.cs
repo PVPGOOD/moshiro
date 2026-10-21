@@ -8,7 +8,7 @@ namespace MoShiro.Backend.Application;
 /// <summary>
 /// 节点的展示信息：系统和架构（节点自报），国家和运营商（Backend 用节点的来源地址查一次）。
 /// <list type="bullet">
-/// <item>Probe、Agent 不访问任何外部服务（客户的防火墙常常要审计），查询只由 Backend 发起。</item>
+/// <item>拨号方、Agent 不访问任何外部服务（客户的防火墙常常要审计），查询只由 Backend 发起。</item>
 /// <item>只查公网地址：回环、内网、CGNAT、链路本地的地址一律不发出去。</item>
 /// <item>查询结果只留国家代码和运营商；IP 不对外，也不和展示信息一起返回。</item>
 /// </list>
@@ -36,7 +36,7 @@ public sealed class NodeInfoService
         _time = time;
     }
 
-    /// <summary>所有节点的展示信息（Agent 和 Probe）。</summary>
+    /// <summary>所有节点的展示信息（Agent）。</summary>
     public async ValueTask<IReadOnlyList<NodeInfo>> ListAsync(CancellationToken ct)
     {
         await EnsureLoadedAsync(ct);
@@ -47,10 +47,10 @@ public sealed class NodeInfoService
     /// 手动指定节点的运营商（telecom / unicom / mobile / broadnet / other）；传 null 回到自动识别（下次节点出现时重新查）。
     /// 返回 false 表示取值不认识。
     /// </summary>
-    public async ValueTask<bool> SetIspAsync(string nodeId, string kind, string? key, CancellationToken ct)
+    public async ValueTask<bool> SetIspAsync(string nodeId, string? key, CancellationToken ct)
     {
         await EnsureLoadedAsync(ct);
-        NodeMeta current = _cache.TryGetValue(nodeId, out NodeMeta? found) ? found : Empty(nodeId, kind);
+        NodeMeta current = _cache.TryGetValue(nodeId, out NodeMeta? found) ? found : Empty(nodeId);
         if (key is null)
         {
             // 清掉手动值，并让下一次心跳重新查询
@@ -69,7 +69,7 @@ public sealed class NodeInfoService
     }
 
     /// <summary>节点自报的系统、架构和构建信息；没有变化就不写库。</summary>
-    public async ValueTask SetPlatformAsync(string nodeId, string kind, PlatformInfo? platform, CancellationToken ct)
+    public async ValueTask SetPlatformAsync(string nodeId, PlatformInfo? platform, CancellationToken ct)
     {
         if (platform is null)
         {
@@ -77,7 +77,7 @@ public sealed class NodeInfoService
         }
 
         await EnsureLoadedAsync(ct);
-        NodeMeta current = _cache.TryGetValue(nodeId, out NodeMeta? found) ? found : Empty(nodeId, kind);
+        NodeMeta current = _cache.TryGetValue(nodeId, out NodeMeta? found) ? found : Empty(nodeId);
         string? os = Clean(platform.Os, 16);
         string? name = Clean(platform.Name, 40);
         string? arch = Clean(platform.Arch, 16);
@@ -95,7 +95,7 @@ public sealed class NodeInfoService
     }
 
     /// <summary>Keep the displayed build version aligned with the authenticated Fleet hello, even if platform metadata is absent.</summary>
-    public async ValueTask SetVersionAsync(string nodeId, string kind, string? version, CancellationToken ct)
+    public async ValueTask SetVersionAsync(string nodeId, string? version, CancellationToken ct)
     {
         string? clean = Clean(version, 32);
         if (clean is null)
@@ -104,7 +104,7 @@ public sealed class NodeInfoService
         }
 
         await EnsureLoadedAsync(ct);
-        NodeMeta current = _cache.TryGetValue(nodeId, out NodeMeta? found) ? found : Empty(nodeId, kind);
+        NodeMeta current = _cache.TryGetValue(nodeId, out NodeMeta? found) ? found : Empty(nodeId);
         if (current.Info.Version == clean)
         {
             return;
@@ -117,7 +117,7 @@ public sealed class NodeInfoService
     /// 节点从某个地址连上来了：查一次它的国家和运营商。已经查过同一个地址（并且没过期）就什么也不做；
     /// 私有地址不查；查询失败或服务关着，不影响别的，隔一阵再试。
     /// </summary>
-    public async ValueTask ObserveAddressAsync(string nodeId, string kind, string? host, CancellationToken ct)
+    public async ValueTask ObserveAddressAsync(string nodeId, string? host, CancellationToken ct)
     {
         host = host?.Trim();
         _lastTry[nodeId] = Now();
@@ -129,7 +129,7 @@ public sealed class NodeInfoService
         try
         {
             await EnsureLoadedAsync(ct);
-            NodeMeta current = _cache.TryGetValue(nodeId, out NodeMeta? found) ? found : Empty(nodeId, kind);
+            NodeMeta current = _cache.TryGetValue(nodeId, out NodeMeta? found) ? found : Empty(nodeId);
             long now = Now();
             bool same = string.Equals(current.GeoHost, host, StringComparison.OrdinalIgnoreCase);
             bool fresh = current.Info.Country is not null && now - current.GeoAtMs < s_geoTtl.TotalMilliseconds;
@@ -175,14 +175,14 @@ public sealed class NodeInfoService
         return !_lastTry.TryGetValue(nodeId, out long at) || Now() - at >= s_retryAfter.TotalMilliseconds;
     }
 
-    /// <summary>Agent 报告某个 Probe 连着它：在后台用 Probe 的来源地址查国家和运营商（系统信息是 Probe 自己连上面板时报的）。出错只吞掉。</summary>
-    public void ObserveProbeInBackground(string probeId, string? remote) =>
+    /// <summary>Agent 报告某个 拨号方 连着它：在后台用 拨号方 的来源地址查国家和运营商（系统信息是 拨号方 自己连上面板时报的）。出错只吞掉。</summary>
+    public void ObserveDialerInBackground(string dialerId, string? remote) =>
         _ = Task.Run(async () =>
         {
             try
             {
                 using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(15));
-                await ObserveAddressAsync(probeId, NodeKinds.Probe, remote, cts.Token);
+                await ObserveAddressAsync(dialerId, remote, cts.Token);
             }
             catch (Exception ex) when (ex is OperationCanceledException or InvalidOperationException or IOException)
             {
@@ -197,8 +197,8 @@ public sealed class NodeInfoService
             try
             {
                 using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(15));
-                await SetPlatformAsync(agentId, NodeKinds.Agent, platform, cts.Token);
-                await ObserveAddressAsync(agentId, NodeKinds.Agent, publicHost, cts.Token);
+                await SetPlatformAsync(agentId, platform, cts.Token);
+                await ObserveAddressAsync(agentId, publicHost, cts.Token);
             }
             catch (Exception ex) when (ex is OperationCanceledException or InvalidOperationException or IOException)
             {
@@ -272,7 +272,7 @@ public sealed class NodeInfoService
 
     private long Now() => _time.GetUtcNow().ToUnixTimeMilliseconds();
 
-    private static NodeMeta Empty(string nodeId, string kind) => new(new NodeInfo(nodeId, kind, null, null, null, null, null, null), null, 0, 0);
+    private static NodeMeta Empty(string nodeId) => new(new NodeInfo(nodeId, null, null, null, null, null, null), null, 0, 0);
 
     /// <summary>节点自报的字符串只用于展示：去掉首尾空白，截断，没有内容就当没有。</summary>
     private static string? Clean(string? text, int max)

@@ -76,7 +76,7 @@ public sealed class ReleaseOfferTests : IClassFixture<BackendFixture>
     [Fact]
     public async Task OfferWithAValidSignature_IsAccepted_WithoutAnyToken()
     {
-        long seq = TimeProvider.System.GetUtcNow().ToUnixTimeSeconds() * 1000; // backend 的 release 通道：不和别的用例抢 agent、probe 的 seq
+        long seq = TimeProvider.System.GetUtcNow().ToUnixTimeSeconds() * 1000; // backend 的 release 通道：不和别的用例抢 agent 的 seq
         string manifest = $$"""{"schema":1,"component":"backend","channel":"release","image":"registry.example/moshiro/moshiro-backend","digest":"sha256:0000000000000000000000000000000000000000000000000000000000000000","tag":"dev-x","version":"0.1.1","seq":{{seq}}}""";
         using HttpClient anonymous = _backend.NewClient();
 

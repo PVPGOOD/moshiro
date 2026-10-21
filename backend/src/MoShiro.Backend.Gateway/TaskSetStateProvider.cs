@@ -8,7 +8,7 @@ using MoShiro.Protocol;
 namespace MoShiro.Backend.Gateway;
 
 /// <summary>
-/// 期望状态：为每个 Agent 下发完整的 <see cref="TaskSet"/> 快照（有效任务集 + Probe 公钥）。
+/// 期望状态：为每个 Agent 下发完整的 <see cref="TaskSet"/> 快照（有效任务集 + 允许拨入的拨号方公钥）。
 /// 节点应用之后回传 <c>applied_version</c> 和 <c>rejected[]</c>（<c>unsupported</c>、<c>budget_exceeded</c>、<c>policy_denied</c>），面板上可以看到。
 /// </summary>
 public sealed class TaskSetStateProvider : IStateProvider
@@ -26,11 +26,6 @@ public sealed class TaskSetStateProvider : IStateProvider
 
     public async ValueTask<StateDocument?> GetAsync(NodeRecord node, CancellationToken ct)
     {
-        if (node.Id.Value.StartsWith(ProbeId.Prefix, StringComparison.Ordinal))
-        {
-            return null; // Probe 不运行任务集
-        }
-
         DesiredTaskSet? desired = await _planner.GetDesiredAsync(node.Id, ct);
         return desired is null ? null : new StateDocument(desired.Version, JsonSerializer.SerializeToElement(desired.Document, MoShiroJsonContext.Default.TaskSet));
     }

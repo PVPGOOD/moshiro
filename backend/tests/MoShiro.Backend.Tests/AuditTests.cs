@@ -34,7 +34,7 @@ public sealed class AuditTests : IClassFixture<BackendFixture>
     public async Task WriteActions_AreRecorded_WithWhoAndTheDetail()
     {
         string note = "audit-" + Guid.NewGuid().ToString("N")[..8];
-        using HttpResponseMessage created = await _backend.Admin.PostAsync("/api/admin/join-tokens", BackendFixture.Json(new JsonObject { ["role"] = "probe", ["note"] = note }));
+        using HttpResponseMessage created = await _backend.Admin.PostAsync("/api/admin/join-tokens", BackendFixture.Json(new JsonObject { ["role"] = "agent", ["note"] = note }));
         Assert.Equal(HttpStatusCode.Created, created.StatusCode);
 
         JsonNode? row = await FindAsync("limit=100", x => x["detail"]?.GetValue<string>().Contains(note, StringComparison.Ordinal) == true);

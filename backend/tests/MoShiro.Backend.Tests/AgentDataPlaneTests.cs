@@ -17,21 +17,21 @@ public sealed class AgentDataPlaneTests : IClassFixture<BackendFixture>
         _backend = backend;
     }
 
-    private async Task<(AgentHarness Agent, ProbeSimulator Probe, LineTask Udp)> LineAsync()
+    private async Task<(AgentHarness Agent, DialerSimulator Dialer, LineTask Udp)> LineAsync()
     {
         AgentHarness agent = await AgentHarness.StartAsync(_backend);
         await agent.OverrideLineTasksAsync(rateHz: 30);
-        ProbeSimulator probe = await agent.ConnectProbeAsync();
-        LineTaskSet set = await probe.WaitForTasksAsync(s => s.Tasks.Any(t => t.Kind == "udp_echo" && t.Port == agent.App.QuicPorts[0]));
-        return (agent, probe, set.Tasks.Single(t => t.Kind == "udp_echo"));
+        DialerSimulator dialer = await agent.ConnectDialerAsync();
+        LineTaskSet set = await dialer.WaitForTasksAsync(s => s.Tasks.Any(t => t.Kind == "udp_echo" && t.Port == agent.App.QuicPorts[0]));
+        return (agent, dialer, set.Tasks.Single(t => t.Kind == "udp_echo"));
     }
 
     [Fact]
     public async Task TcpDataPlane_ClosesConnectionsWithoutAValidFirstFrame()
     {
-        (AgentHarness agent, ProbeSimulator probe, _) = await LineAsync();
+        (AgentHarness agent, DialerSimulator dialer, _) = await LineAsync();
         await using (agent)
-        await using (probe)
+        await using (dialer)
         {
             using var client = new TcpClient();
             await client.ConnectAsync(IPAddress.Loopback, agent.App.TcpPorts[0]);
@@ -45,21 +45,21 @@ public sealed class AgentDataPlaneTests : IClassFixture<BackendFixture>
     [Fact]
     public async Task DataPlane_DropsForgedReplayedAndGarbagePackets_WithoutAnswering()
     {
-        (AgentHarness agent, ProbeSimulator probe, LineTask udp) = await LineAsync();
+        (AgentHarness agent, DialerSimulator dialer, LineTask udp) = await LineAsync();
         await using (agent)
-        await using (probe)
+        await using (dialer)
         {
             long before = agent.App.Counters.DroppedInvalid;
-            await probe.SendRawUdpAsync([1, 2, 3]);
-            await probe.SendRawUdpAsync(new byte[64]);
-            await probe.SendForgedEchoAsync(udp, 1);
+            await dialer.SendRawUdpAsync([1, 2, 3]);
+            await dialer.SendRawUdpAsync(new byte[64]);
+            await dialer.SendForgedEchoAsync(udp, 1);
             await BackendFixture.EventuallyAsync(() => Task.FromResult(agent.App.Counters.DroppedInvalid - before >= 3), because: "garbage and forged packets are counted");
 
             // 重放：同一个序号发两次，只有第一次被接受
-            await probe.SendEchoAsync(udp, 500);
+            await dialer.SendEchoAsync(udp, 500);
             await BackendFixture.EventuallyAsync(() => Task.FromResult(agent.App.Counters.PacketsOut >= 1));
             long dropped = agent.App.Counters.DroppedInvalid;
-            await probe.SendEchoAsync(udp, 500);
+            await dialer.SendEchoAsync(udp, 500);
             await BackendFixture.EventuallyAsync(() => Task.FromResult(agent.App.Counters.DroppedInvalid > dropped), because: "a replayed packet is dropped");
         }
     }

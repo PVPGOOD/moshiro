@@ -3,7 +3,7 @@ using Fleet.Core;
 namespace Fleet.Hosting;
 
 /// <summary>
-/// 节点自己要求有属主（passkey）：Agent 和 Probe 共用这一份，启动时检查。
+/// 节点自己要求有属主（passkey）：拨号方和监听方共用这一份，启动时检查。
 /// <para>
 /// 属主是安装命令带来、注册时固定在 <c>trust.json</c> 里的 passkey 凭证 id（必须是操作员集合里的凭证）。节点据此知道自己绑定在哪个 passkey 上，
 /// 才敢把更多的接口和操作交给它（extension 会话、加密内容都只认属主的 passkey）；没有属主的节点没有人能授权它的敏感能力，所以不运行。

@@ -1,13 +1,12 @@
-using MoShiro.Probe;
 
-namespace MoShiro.Probe.Tests;
+namespace MoShiro.Agent.Tests;
 
-public sealed class ProbeReconnectBackoffTests
+public sealed class ControlBackoffTests
 {
     [Fact]
     public void Next_UsesRequestedEscalationThenCapsAtOneMinute()
     {
-        var backoff = new ProbeReconnectBackoff();
+        var backoff = new ControlBackoff();
         TimeSpan[] expected =
         [
             TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(2), TimeSpan.FromSeconds(4),
@@ -23,7 +22,7 @@ public sealed class ProbeReconnectBackoffTests
     [Fact]
     public void Reset_RestartsAtOneSecond()
     {
-        var backoff = new ProbeReconnectBackoff();
+        var backoff = new ControlBackoff();
         _ = backoff.Next();
         _ = backoff.Next();
 

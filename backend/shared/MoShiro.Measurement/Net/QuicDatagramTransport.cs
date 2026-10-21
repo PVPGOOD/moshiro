@@ -6,7 +6,7 @@ using Fleet.Core;
 namespace MoShiro.Measurement;
 
 /// <summary>
-/// Measurement data transport. Agent instances listen on configured QUIC UDP ports; Probe instances
+/// Measurement data transport. Agent instances listen on configured QUIC UDP ports; 拨号方 instances
 /// open one QUIC connection from a newly selected ephemeral source port. Measurement frames are sent
 /// only with MsQuic DATAGRAM calls; the existing TLS peer connection continues to carry session control.
 /// </summary>
@@ -21,7 +21,7 @@ public sealed class QuicDatagramTransport : IDisposable, IAsyncDisposable
     private readonly DataSession? _clientSession;
     private readonly IPEndPoint? _remote;
     private readonly byte[]? _peerSpki;
-    private readonly int _previousSourcePort;
+    private int _previousSourcePort;
     private readonly TaskCompletionSource _clientReady = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private MsQuicListener? _listener;
     private MsQuicConnection? _client;
@@ -38,8 +38,8 @@ public sealed class QuicDatagramTransport : IDisposable, IAsyncDisposable
         _serverCertificate = serverCertificate;
     }
 
-    /// <summary>Constructs a Probe-side QUIC dialer for one Agent session.</summary>
-    public QuicDatagramTransport(DataSession session, MonoClock clock, DataPlaneCounters counters, INodeLog log, IPEndPoint remote, byte[] peerSpki, int previousSourcePort)
+    /// <summary>Constructs a 拨号方-side QUIC dialer for one Agent session.</summary>
+    public QuicDatagramTransport(DataSession session, MonoClock clock, DataPlaneCounters counters, INodeLog log, IPEndPoint remote, byte[] peerSpki)
     {
         _router = new MeasurementDatagramRouter(new SingleSession(session), null, clock, counters, log);
         _log = log;
@@ -49,7 +49,6 @@ public sealed class QuicDatagramTransport : IDisposable, IAsyncDisposable
         _clientSession = session;
         _remote = remote;
         _peerSpki = peerSpki;
-        _previousSourcePort = previousSourcePort;
     }
 
     public IReadOnlyList<int> BoundPorts { get; private set; } = [];
@@ -79,33 +78,39 @@ public sealed class QuicDatagramTransport : IDisposable, IAsyncDisposable
         BoundPorts = _listener.BoundPorts;
     }
 
+    /// <summary>
+    /// Opens a QUIC connection from a new ephemeral source port. May be called again after the previous connection closed;
+    /// the session, handler registrations and counters carry over. A failed attempt leaves the transport reusable.
+    /// </summary>
     public async Task ConnectAsync(CancellationToken ct)
     {
         if (_remote is null || _clientSession is null || _peerSpki is null)
         {
-            throw new InvalidOperationException("Only Probe-side QUIC transports can connect.");
+            throw new InvalidOperationException("Only 拨号方-side QUIC transports can connect.");
         }
 
-        try
+        ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
+        await CloseClientAsync().ConfigureAwait(false);
+        int sourcePort = SelectSourcePort(_remote.AddressFamily, _previousSourcePort);
+        MsQuicConnection client = await MsQuicConnection.ConnectAsync(_remote.Address, _remote.Port, sourcePort, _peerSpki, _onDatagram, _log, ct).ConfigureAwait(false);
+        _client = client;
+        _clientSession.BindDatagramConnection(client);
+        BoundPorts = client.LocalEndPoint is { } local ? [local.Port] : [sourcePort];
+        _previousSourcePort = BoundPorts[0];
+        _clientReady.TrySetResult();
+    }
+
+    /// <summary>Completes when the current 拨号方-side connection has shut down (peer close, idle timeout, local close).</summary>
+    public Task WaitForDisconnectAsync(CancellationToken ct) =>
+        _client is { } client ? client.WaitForShutdownAsync().WaitAsync(ct) : Task.CompletedTask;
+
+    /// <summary>Closes the current 拨号方-side connection; the next <see cref="ConnectAsync"/> opens a new one.</summary>
+    public async Task CloseClientAsync()
+    {
+        MsQuicConnection? client = Interlocked.Exchange(ref _client, null);
+        if (client is not null)
         {
-            int sourcePort = SelectSourcePort(_remote.AddressFamily, _previousSourcePort);
-            _client = await MsQuicConnection.ConnectAsync(
-                _remote.Address,
-                _remote.Port,
-                sourcePort,
-                _peerSpki,
-                _onDatagram,
-                _log,
-                ct);
-            _clientSession.BindDatagramConnection(_client);
-            BoundPorts = _client.LocalEndPoint is { } local ? [local.Port] : [sourcePort];
-            _clientReady.TrySetResult();
-        }
-        catch (Exception ex)
-        {
-            _log.Error("QUIC client connection failed", ("err", ex.Message));
-            _clientReady.TrySetException(ex);
-            throw;
+            await client.DisposeAsync().ConfigureAwait(false);
         }
     }
 
@@ -128,15 +133,9 @@ public sealed class QuicDatagramTransport : IDisposable, IAsyncDisposable
         return false;
     }
 
+    /// <summary>Agent side: holds the listener open until cancelled. 拨号方-side connections are driven by <see cref="ConnectAsync"/> and <see cref="WaitForDisconnectAsync"/>.</summary>
     public async Task RunAsync(CancellationToken ct)
     {
-        if (_remote is not null)
-        {
-            await _clientReady.Task.WaitAsync(ct);
-            await _client!.WaitForShutdownAsync().WaitAsync(ct);
-            return;
-        }
-
         try
         {
             await Task.Delay(Timeout.InfiniteTimeSpan, ct);
@@ -171,10 +170,7 @@ public sealed class QuicDatagramTransport : IDisposable, IAsyncDisposable
     {
         try
         {
-            if (_client is not null)
-            {
-                await _client.DisposeAsync().ConfigureAwait(false);
-            }
+            await CloseClientAsync().ConfigureAwait(false);
 
             if (_listener is not null)
             {

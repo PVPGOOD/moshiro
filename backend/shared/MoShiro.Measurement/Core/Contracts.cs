@@ -51,7 +51,7 @@ public interface IDataSessions
     DataSession? Find(long sessionId);
 }
 
-/// <summary>只有一个会话（拨号方：Probe 与某个 Agent 的会话）。</summary>
+/// <summary>只有一个会话（拨号方：与某个监听方的会话）。</summary>
 public sealed class SingleSession : IDataSessions
 {
     private readonly DataSession _session;
@@ -113,7 +113,7 @@ public sealed class DataPlaneCounters
 public sealed record FragmentScope(TaskId? Task, TestId? Test, int? Phase);
 
 /// <summary>
-/// 积木交出一侧的行的地方。Probe：放进发给 Agent 的发件箱（列块）；Agent 自己运行的积木（目标任务）：直接盖章上传。
+/// 积木交出一侧的行的地方。拨号方：放进发给 Agent 的发件箱（列块）；Agent 自己运行的积木（目标任务）：直接盖章上传。
 /// </summary>
 public interface IFragmentSink
 {
@@ -139,7 +139,7 @@ public sealed class BlockFaultException : Exception
 }
 
 /// <summary>
-/// 一个运行中的积木角色。同一种采集方法的两端是一对角色（拨号方 = Probe，监听方 = Agent），写在同一个文件里，
+/// 一个运行中的积木角色。同一种采集方法的两端是一对角色（拨号方和监听方），写在同一个文件里，
 /// 共用包的构造、校验、行的记录；它们只产生<b>原始列</b>，不做任何统计，也不知道上层的方案或协议。
 /// </summary>
 public interface IBlock
@@ -192,7 +192,7 @@ public sealed class BlockSpec
     public string ConfigSignature => KindId + "|" + Port + "|" +
         string.Join(',', Params.Values.OrderBy(p => p.Key, StringComparer.Ordinal).Select(p => p.Key + "=" + p.Value.GetRawText()));
 
-    /// <summary>参数、端口或流编号变化时重启：Probe 据此判断 Agent 下发的任务有没有变（Agent 重启后流编号会变）。</summary>
+    /// <summary>参数、端口或流编号变化时重启：拨号方 据此判断 Agent 下发的任务有没有变（Agent 重启后流编号会变）。</summary>
     public string Signature => StreamId + "|" + ConfigSignature;
 
     /// <summary>校验参数（补全默认值）后构造；Kind 不存在或参数非法返回 null。</summary>
@@ -216,7 +216,7 @@ public sealed class BlockEnv
 
     public required INodeLog Log { get; init; }
 
-    /// <summary>当前的数据面会话（拨号方固定；监听方是 Agent 当前的 Probe 会话，可能没有）。</summary>
+    /// <summary>当前的数据面会话（拨号方固定；监听方是 Agent 当前的 拨号方 会话，可能没有）。</summary>
     public required Func<DataSession?> Session { get; init; }
 
     public QuicDatagramTransport? Datagrams { get; init; }
@@ -249,7 +249,7 @@ public sealed class BlockEnv
 
     public TimeProvider Time => Clock.Time;
 
-    /// <summary>同一套环境，但绑定到一个固定的数据面会话（Agent 为每个 Probe 会话各起一组监听方积木）。</summary>
+    /// <summary>同一套环境，但绑定到一个固定的数据面会话（Agent 为每个 拨号方 会话各起一组监听方积木）。</summary>
     public BlockEnv WithSession(DataSession session) =>
         new()
         {

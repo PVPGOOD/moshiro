@@ -10,8 +10,8 @@ public enum NodeRuntimeStatus
     Initializing,
     [JsonStringEnumMemberName("running")]
     Running,
-    [JsonStringEnumMemberName("probe_paused")]
-    ProbePaused,
+    [JsonStringEnumMemberName("idle")]
+    Idle,
     [JsonStringEnumMemberName("maintenance")]
     Maintenance,
     [JsonStringEnumMemberName("stopping")]

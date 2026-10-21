@@ -48,7 +48,7 @@ public sealed class RestartUpdaterTests
         RestartUpdater updater = Create(builtAt: 5_000);
         updater.Offer(Offer("dev-bbb", 2_000));
         Assert.Equal("up_to_date", updater.Status().State);
-        updater.Offer(Offer("dev-ccc", 9_000, component: "probe"));
+        updater.Offer(Offer("dev-ccc", 9_000, component: "backend"));
         Assert.Equal("up_to_date", updater.Status().State);
         Assert.False(updater.RequestApply());
     }

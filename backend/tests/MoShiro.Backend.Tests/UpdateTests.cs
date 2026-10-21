@@ -51,11 +51,11 @@ public sealed class UpdateTests : IClassFixture<BackendFixture>
         await using AgentSimulator late = await _backend.ConnectAgentAsync();
         await BackendFixture.EventuallyAsync(() => Task.FromResult(late.UpdateOffers.ToArray().Any(o => o.Manifest == manifest)), because: "a node that connects later still gets the latest offer");
 
-        // 另一个组件（probe）的清单不会发给 Agent
-        using HttpResponseMessage probeRelease = await PublishAsync(Manifest("probe", seq));
-        Assert.Equal(HttpStatusCode.Created, probeRelease.StatusCode);
+        // 另一个组件（backend）的清单不会发给 Agent
+        using HttpResponseMessage backendRelease = await PublishAsync(Manifest("backend", seq));
+        Assert.Equal(HttpStatusCode.Created, backendRelease.StatusCode);
         await Task.Delay(300);
-        Assert.DoesNotContain(online.UpdateOffers.ToArray(), o => o.Manifest.Contains("\"component\":\"probe\"", StringComparison.Ordinal));
+        Assert.DoesNotContain(online.UpdateOffers.ToArray(), o => o.Manifest.Contains("\"component\":\"backend\"", StringComparison.Ordinal));
     }
 
     [Fact]

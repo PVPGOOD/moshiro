@@ -36,7 +36,7 @@ public sealed class LinkConnectTimeoutTests
         {
             Server = new Uri($"http://127.0.0.1:{((IPEndPoint)listener.LocalEndpoint).Port}"),
             Identity = NodeIdentity.Generate(),
-            NodeId = new NodeId("prb_test"),
+            NodeId = new NodeId("dlr_test"),
             ConnectTimeout = TimeSpan.FromMilliseconds(500),
             Backoff = new Backoff(TimeSpan.FromMilliseconds(10), TimeSpan.FromMilliseconds(50)),
         };
@@ -79,7 +79,15 @@ public sealed class LinkConnectTimeoutTests
         finally
         {
             await stop.CancelAsync();
-            await running;
+            try
+            {
+                await running;
+            }
+            catch (OperationCanceledException) when (stop.IsCancellationRequested)
+            {
+                // Canceling the retry delay ends RunAsync with the requested cancellation.
+            }
+
             await acceptLoop.CancelAsync();
             await accepting;
             foreach (TcpClient client in accepted)

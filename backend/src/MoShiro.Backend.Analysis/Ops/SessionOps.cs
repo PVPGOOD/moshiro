@@ -2,11 +2,11 @@ using MoShiro.Protocol;
 
 namespace MoShiro.Backend.Analysis;
 
-/// <summary>tcp_info 流的辅助：<c>side</c> 为 0 表示 Probe 一侧记录（Probe 时钟），否则为 Agent 一侧。</summary>
+/// <summary>tcp_info 流的辅助：<c>side</c> 为 0 表示 拨号方 一侧记录（拨号方 时钟），否则为 Agent 一侧。</summary>
 internal static class TcpInfoTime
 {
     public static long ToUtcMs(ChunkView view, RawColumn ts, RawColumn? side, int row) =>
-        side is not null && side.Values[row] == 0 ? view.ProbeToUtcMs(ts.Values[row]) : view.AgentToUtcMs(ts.Values[row]);
+        side is not null && side.Values[row] == 0 ? view.DialerToUtcMs(ts.Values[row]) : view.AgentToUtcMs(ts.Values[row]);
 }
 
 /// <summary>两次采样之间累计计数的差值（分子）与另一个累计计数的差值（分母），按 (side, conn) 分别计算；旧数据没有 conn 时按 side 计算。</summary>
@@ -164,7 +164,7 @@ internal sealed class BulkRateOp : MetricOp
             }
 
             double mbps = total * 8 / (width * sampleMs / 1000.0) / 1_000_000;
-            sink.Emit(view.ProbeToUtcMs(bin * binUs), mbps);
+            sink.Emit(view.DialerToUtcMs(bin * binUs), mbps);
         }
     }
 }
@@ -332,7 +332,7 @@ internal sealed class TrainLossOp : MetricOp
     }
 }
 
-/// <summary>单向时延变化：t_recv(Probe) − t_send(Agent)，去除偏移和漂移。</summary>
+/// <summary>单向时延变化：t_recv(拨号方) − t_send(Agent)，去除偏移和漂移。</summary>
 internal sealed class TrainJitterOp : MetricOp
 {
     public override string Signature => "train_jitter/1";

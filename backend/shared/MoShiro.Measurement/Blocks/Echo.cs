@@ -34,7 +34,7 @@ internal sealed class EchoRows
         _graceUs = graceUs;
         _settleOnReply = settleOnReply;
         StreamSpec spec = kind.FindStream("msg")!;
-        _log = new DriverLog(spec, Side.Probe, capacity);
+        _log = new DriverLog(spec, Side.Dialer, capacity);
         _size = _log.Store.ColumnIndex("size");
         _t1 = _log.Store.ColumnIndex("t1");
         _t4 = _log.Store.ColumnIndex("t4");
@@ -76,7 +76,7 @@ internal sealed class EchoRows
 }
 
 /// <summary>
-/// UDP 回显，拨号方（Probe）：按声明的速率发包，t1 在发出时记录，回复到达时回填 t4。回复丢失的行 t4 缺失（Agent 一侧再补 t2/t3）。
+/// UDP 回显，拨号方：按声明的速率发包，t1 在发出时记录，回复到达时回填 t4。回复丢失的行 t4 缺失（Agent 一侧再补 t2/t3）。
 /// </summary>
 public sealed class DatagramEchoDialer : BlockBase
 {
@@ -163,7 +163,7 @@ public sealed class DatagramEchoDialer : BlockBase
     }
 }
 
-/// <summary>UDP 回显，监听方（Agent）：校验后立即回复一个等长的包，记录 t2（到达）和 t3（回复发出），按序号留给合并。</summary>
+/// <summary>UDP 回显，监听方：校验后立即回复一个等长的包，记录 t2（到达）和 t3（回复发出），按序号留给合并。</summary>
 public sealed class DatagramEchoListener : BlockBase
 {
     private readonly RowStore _records;
@@ -171,7 +171,7 @@ public sealed class DatagramEchoListener : BlockBase
     public DatagramEchoListener(BlockEnv env, BlockSpec spec)
         : base(env, spec)
     {
-        _records = new RowStore(spec.Kind.FindStream("msg")!, Side.Agent, 32768);
+        _records = new RowStore(spec.Kind.FindStream("msg")!, Side.Listener, 32768);
     }
 
     public override RowStore? Records(string streamName) => streamName == "msg" ? _records : null;
@@ -216,7 +216,7 @@ public sealed class TcpEchoDialer : BlockBase
         : base(env, spec)
     {
         _rows = new EchoRows(spec.Kind, 16384, EchoRows.TcpGraceUs, settleOnReply: true);
-        _info = new TcpInfoRecorder(spec.Kind.FindStream("tcp_info")!, Side.Probe, env.Clock);
+        _info = new TcpInfoRecorder(spec.Kind.FindStream("tcp_info")!, Side.Dialer, env.Clock);
     }
 
     public override long Produced => _rows.Count;
@@ -341,8 +341,8 @@ public sealed class TcpEchoListener : BlockBase
     public TcpEchoListener(BlockEnv env, BlockSpec spec, bool record = true)
         : base(env, spec)
     {
-        _records = record ? new RowStore(spec.Kind.FindStream("msg")!, Side.Agent, 32768) : null;
-        _info = record ? new TcpInfoRecorder(spec.Kind.FindStream("tcp_info")!, Side.Agent, env.Clock) : null;
+        _records = record ? new RowStore(spec.Kind.FindStream("msg")!, Side.Listener, 32768) : null;
+        _info = record ? new TcpInfoRecorder(spec.Kind.FindStream("tcp_info")!, Side.Listener, env.Clock) : null;
     }
 
     public override RowStore? Records(string streamName) => streamName switch

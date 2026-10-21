@@ -256,7 +256,7 @@ public sealed class StorageTests : IDisposable
     // ───────────────────────── 节点、令牌、设置、事件 ─────────────────────────
 
     private static NewNode Node(string id, string name, NodeStatus status = NodeStatus.Active, byte fill = 1) =>
-        new(new NodeId(id), name, status, new byte[] { fill, 2, 3 }, new byte[32], ["lab"], """{"k":1}""", "1.0", 1_000);
+        new(new NodeId(id), name, status, new byte[] { fill, 2, 3 }, new byte[32], ["lab"], """{"k":1}""", "1.0", 1_000, TlsPublicKey: new byte[] { fill, 2, 3 });
 
     [Fact]
     public async Task Agents_NamesAreUniqueAmongEstablishedNodes_PendingOnesMayRepeat()

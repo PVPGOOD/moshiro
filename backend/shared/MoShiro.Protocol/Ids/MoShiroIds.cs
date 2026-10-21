@@ -3,14 +3,6 @@ using Fleet.Core;
 
 namespace MoShiro.Protocol;
 
-[JsonConverter(typeof(ProbeIdJsonConverter))]
-public readonly record struct ProbeId(string Value)
-{
-    public const string Prefix = "prb";
-
-    public override string ToString() => Value;
-}
-
 [JsonConverter(typeof(TaskIdJsonConverter))]
 public readonly record struct TaskId(string Value)
 {
@@ -40,13 +32,6 @@ public static class AgentIds
 {
     /// <summary>Agent 就是 Fleet 节点，ID 前缀为 <c>agt</c>。</summary>
     public const string Prefix = "agt";
-}
-
-public sealed class ProbeIdJsonConverter : StringIdJsonConverter<ProbeId>
-{
-    protected override ProbeId Create(string value) => new(value);
-
-    protected override string GetValue(ProbeId id) => id.Value;
 }
 
 public sealed class TaskIdJsonConverter : StringIdJsonConverter<TaskId>

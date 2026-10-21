@@ -26,6 +26,12 @@ internal sealed partial class NodeConnection
 
         try
         {
+            if (_disposed)
+            {
+                return;
+            }
+
+            _lifetime.CancelAfter(s_closeTimeout);
             if (_socket.State == WebSocketState.Open)
             {
                 await _socket.CloseOutputAsync(WebSocketCloseStatus.NormalClosure, reason, CancellationToken.None);
@@ -40,7 +46,6 @@ internal sealed partial class NodeConnection
             _sendLock.Release();
         }
 
-        _lifetime.CancelAfter(s_closeTimeout);
     }
 
     public async ValueTask RevokeAsync(string reason, CancellationToken ct)
@@ -70,7 +75,7 @@ internal sealed partial class NodeConnection
 
         try
         {
-            if (_socket.State != WebSocketState.Open)
+            if (_disposed || _socket.State != WebSocketState.Open)
             {
                 return false;
             }

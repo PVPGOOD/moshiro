@@ -20,7 +20,7 @@ public sealed record TaskRecord(
 public sealed record TestRecord(
     TestId Id,
     NodeId AgentId,
-    ProbeId ProbeId,
+    NodeId DialerId,
     string Plan,
     string ParamsJson,
     string Trigger,

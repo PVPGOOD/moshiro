@@ -34,10 +34,10 @@ public sealed class MethodDirectionTests
         // t.ping 声明成请求：不能按通知注册
         Assert.Throws<InvalidOperationException>(() => server.OnNotify("t.ping", EchoContext.Default.AddParams, (_, _, _) => ValueTask.CompletedTask));
 
-        // 节点这一侧：t.note 只给 agent 角色，probe 注册不了；t.push 是它该处理的
-        var probe = new RpcRouter<string>(RpcSide.Node, s_table, "probe");
-        probe.On("t.push", EchoContext.Default.AddParams, EchoContext.Default.AddResult, (_, _, _) => throw new NotSupportedException());
-        Assert.Throws<InvalidOperationException>(() => new RpcRouter<string>(RpcSide.Server, s_table, "probe").OnNotify("t.note", EchoContext.Default.AddParams, (_, _, _) => ValueTask.CompletedTask));
+        // 节点这一侧：t.note 只给 agent 角色，dialer 注册不了；t.push 是它该处理的
+        var dialer = new RpcRouter<string>(RpcSide.Node, s_table, "dialer");
+        dialer.On("t.push", EchoContext.Default.AddParams, EchoContext.Default.AddResult, (_, _, _) => throw new NotSupportedException());
+        Assert.Throws<InvalidOperationException>(() => new RpcRouter<string>(RpcSide.Server, s_table, "dialer").OnNotify("t.note", EchoContext.Default.AddParams, (_, _, _) => ValueTask.CompletedTask));
 
         server.On("t.ping", EchoContext.Default.AddParams, EchoContext.Default.AddResult, (_, _, _) => ValueTask.FromResult(Result<AddResult>.Ok(new AddResult())));
     }
@@ -99,7 +99,7 @@ public sealed class MethodDirectionTests
     {
         RpcRouter<string> server = Server().OnNotify("t.note", EchoContext.Default.AddParams, (_, _, _) => ValueTask.CompletedTask);
         Assert.Null((await server.DispatchCheckedAsync("agent", Notification("t.note"), default)).Violation);
-        Assert.NotNull((await server.DispatchCheckedAsync("probe", Notification("t.note"), default)).Violation);
+        Assert.NotNull((await server.DispatchCheckedAsync("dialer", Notification("t.note"), default)).Violation);
         Assert.NotNull((await server.DispatchCheckedAsync(null!, Notification("t.note"), default)).Violation);
     }
 
@@ -115,7 +115,7 @@ public sealed class MethodDirectionTests
         // 对端的角色也要允许
         var node = new RpcRouter<string>(RpcSide.Node, s_table, "agent");
         node.CheckSend("t.note", MethodKind.Notification, "agent");
-        Assert.Throws<InvalidOperationException>(() => node.CheckSend("t.note", MethodKind.Notification, "probe"));
+        Assert.Throws<InvalidOperationException>(() => node.CheckSend("t.note", MethodKind.Notification, "dialer"));
     }
 
     [Fact]
@@ -126,7 +126,7 @@ public sealed class MethodDirectionTests
 
         // 服务端要处理 t.ping 和 t.note；t.inline 在握手阶段直接处理，不算缺
         Assert.Equal(["t.note", "t.ping"], s_table.MissingHandlers(RpcSide.Server, null, []));
-        Assert.Equal(["t.ping"], s_table.MissingHandlers(RpcSide.Server, "probe", []));
+        Assert.Equal(["t.ping"], s_table.MissingHandlers(RpcSide.Server, "dialer", []));
         Assert.Equal(["t.note"], s_table.MissingHandlers(RpcSide.Server, "agent", ["t.ping"]));
         Assert.Empty(s_table.MissingHandlers(RpcSide.Server, "agent", ["t.ping", "t.note"]));
         // 同名方法在对等面的接收方是拨号方？不：t.ping 在对等面由监听方发起，拨号方处理

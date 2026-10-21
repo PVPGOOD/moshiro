@@ -69,7 +69,7 @@ public sealed class FleetLinkHost : IFleetConnections, IStateNotifier
     /// <summary>处理一条 WebSocket 连接，直到连接结束。</summary>
     public async Task RunConnectionAsync(WebSocket socket, string? remoteIp, CancellationToken ct)
     {
-        using var connection = new NodeConnection(this, socket, remoteIp);
+        await using var connection = new NodeConnection(this, socket, remoteIp);
         await connection.RunAsync(ct);
     }
 

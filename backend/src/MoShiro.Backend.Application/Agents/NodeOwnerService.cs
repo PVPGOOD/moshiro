@@ -6,7 +6,7 @@ namespace MoShiro.Backend.Application;
 public sealed record NodeOwner(string CredentialId, string? PasskeyName, string? Username);
 
 /// <summary>
-/// 节点的属主：Agent 和 Probe 握手时报上来的、安装时固定在节点本地的 passkey 凭证 id。
+/// 节点的属主：Agent 握手时报上来的、安装时固定在节点本地的 passkey 凭证 id。
 /// <b>属主的强制在节点本地</b>（没有属主的节点不运行，见 <c>OwnerGuard</c>），面板这边只是顺着凭证 id 反查出它绑定在哪个账户的哪把 passkey 上——
 /// 以后给节点更多的接口和操作（extension 会话、加密内容）时，据此判断谁有资格用。上报的只是自述，真正的授权由节点自己对 passkey 签名的校验把关。
 /// 在内存里：节点每次连上来都会重新报。

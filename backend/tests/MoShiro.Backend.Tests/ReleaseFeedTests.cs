@@ -58,7 +58,7 @@ public sealed class ReleaseFeedTests : IAsyncLifetime
     }
 
     [Theory]
-    [InlineData("probe", "dev")] // 仓库里没有这个组件的清单
+    [InlineData("unsupported", "dev")] // 仓库里没有这个组件的清单
     [InlineData("agent", "release")] // 没有这个通道
     public async Task NothingThere_MeansNull_NotAnException(string component, string channel)
     {

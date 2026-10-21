@@ -42,7 +42,7 @@ public sealed class Ipv6DiagnosticsTests
     }
 
     [Fact]
-    public void Probe_DoesNotRequireAnInboundListener_AndUnavailableDataStaysUnknown()
+    public void Dialer_DoesNotRequireAnInboundListener_AndUnavailableDataStaysUnknown()
     {
         Assert.Equal("ready", Ipv6Diagnostics.Evaluate(true, null, true, true).State);
         Assert.Equal("unknown", Ipv6Diagnostics.Evaluate(true, null, null, null).State);

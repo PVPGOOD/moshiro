@@ -99,7 +99,7 @@ public sealed class CatalogTests
         {
             Version = 7,
             Tasks = [new TaskSpec { Id = new TaskId("tsk_1"), Kind = "udp_echo", Params = new Dictionary<string, JsonElement> { ["rate_hz"] = Json("10") } }],
-            Peers = [new PeerSpec { ProbeId = new ProbeId("prb_1"), PublicKey = "AAAA" }],
+            Peers = [new PeerSpec { NodeId = new Fleet.Core.NodeId("agt_1"), PublicKey = "AAAA" }],
         };
         string text = JsonSerializer.Serialize(set, MoShiroJsonContext.Default.TaskSet);
         TaskSet back = JsonSerializer.Deserialize(text, MoShiroJsonContext.Default.TaskSet)!;
@@ -108,14 +108,14 @@ public sealed class CatalogTests
         Assert.Equal(7, back.Version);
         Assert.Equal("tsk_1", back.Tasks[0].Id.Value);
         Assert.Equal(10, back.Tasks[0].Params["rate_hz"].GetInt64());
-        Assert.Equal("prb_1", back.Peers[0].ProbeId.Value);
+        Assert.Equal("agt_1", back.Peers[0].NodeId.Value);
     }
 
     [Fact]
-    public void AgentEnrollMeta_ToleratesUnknownFields_AndKeepsDefaults()
+    public void NodeEnrollMeta_ToleratesUnknownFields_AndKeepsDefaults()
     {
-        AgentEnrollMeta meta = JsonSerializer.Deserialize("{\"kinds\":[\"udp_echo\"],\"future\":1}", MoShiroJsonContext.Default.AgentEnrollMeta)!;
-        Assert.Equal(7443, meta.ProbeTcpPort);
+        NodeEnrollMeta meta = JsonSerializer.Deserialize("{\"kinds\":[\"udp_echo\"],\"future\":1}", MoShiroJsonContext.Default.NodeEnrollMeta)!;
+        Assert.Equal(0, meta.TcpPort); // 没有端口表示这个节点不监听
         Assert.Equal(["udp_echo"], meta.Kinds);
     }
 

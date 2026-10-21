@@ -1,6 +1,6 @@
 namespace Fleet.Rpc;
 
-/// <summary>连接的哪一侧。节点面：服务端和节点；对等面：拨号方（Probe）和监听方（Agent）。</summary>
+/// <summary>连接的哪一侧。节点面：服务端和节点；对等面：拨号方和监听方。</summary>
 public enum RpcSide
 {
     Server,

@@ -7,11 +7,11 @@ public sealed class NodeRuntimeStatusTests
     [Fact]
     public void HeartbeatStatus_UsesStableSnakeCaseEnumValues()
     {
-        var heartbeat = new AgentHeartbeatExtra { RuntimeStatus = NodeRuntimeStatus.ProbePaused };
-        string json = JsonSerializer.Serialize(heartbeat, MoShiroJsonContext.Default.AgentHeartbeatExtra);
+        var heartbeat = new NodeHeartbeatExtra { RuntimeStatus = NodeRuntimeStatus.Idle };
+        string json = JsonSerializer.Serialize(heartbeat, MoShiroJsonContext.Default.NodeHeartbeatExtra);
 
-        Assert.Contains("\"runtime_status\":\"probe_paused\"", json, StringComparison.Ordinal);
-        Assert.Equal(NodeRuntimeStatus.ProbePaused,
-            JsonSerializer.Deserialize(json, MoShiroJsonContext.Default.AgentHeartbeatExtra)!.RuntimeStatus);
+        Assert.Contains("\"runtime_status\":\"idle\"", json, StringComparison.Ordinal);
+        Assert.Equal(NodeRuntimeStatus.Idle,
+            JsonSerializer.Deserialize(json, MoShiroJsonContext.Default.NodeHeartbeatExtra)!.RuntimeStatus);
     }
 }

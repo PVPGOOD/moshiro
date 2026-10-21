@@ -815,7 +815,7 @@
         "tags": [
           "public"
         ],
-        "summary": "Latest host resource usage of every visible agent and probe (no hardware model, no addresses)",
+        "summary": "Latest host resource usage of every visible node (no hardware model, no addresses)",
         "operationId": "hosts_list",
         "responses": {
           "200": {
@@ -846,7 +846,7 @@
         "tags": [
           "public"
         ],
-        "summary": "Host resource usage history of one agent or probe (columnar, averaged per step)",
+        "summary": "Host resource usage history of one node (columnar, averaged per step)",
         "operationId": "hosts_history",
         "parameters": [
           {
@@ -914,7 +914,7 @@
         "tags": [
           "public-nodes"
         ],
-        "summary": "Display info of the visible agents and probes: system, architecture, country and ISP (never an address)",
+        "summary": "Display info of the visible nodes: system, architecture, country and ISP (never an address)",
         "operationId": "nodes_list",
         "responses": {
           "200": {
@@ -1640,7 +1640,7 @@
         "tags": [
           "admin-agents"
         ],
-        "summary": "All agents including pending and disabled ones",
+        "summary": "All nodes (agents) including pending and disabled ones; each says whether it listens, which dialers are connected to it and which listeners it dials",
         "operationId": "agents_list",
         "responses": {
           "200": {
@@ -1742,7 +1742,7 @@
         "tags": [
           "admin-agents"
         ],
-        "summary": "Update name, labels, public host or visibility (merge-patch, If-Match supported)",
+        "summary": "Update name, labels, public host, ISP or visibility (merge-patch, If-Match supported)",
         "operationId": "agents_update",
         "parameters": [
           {
@@ -1897,7 +1897,7 @@
         "tags": [
           "admin-nodes"
         ],
-        "summary": "Recent Agent or Probe runtime logs",
+        "summary": "Recent runtime logs of a node",
         "operationId": "node_runtime_logs",
         "parameters": [
           {
@@ -2279,7 +2279,7 @@
         "tags": [
           "admin-join-tokens"
         ],
-        "summary": "Create a join token for an agent or a probe (role); the plaintext is returned only once",
+        "summary": "Create a join token for an agent; the plaintext is returned only once",
         "operationId": "join_tokens_create",
         "requestBody": {
           "content": {
@@ -2393,317 +2393,13 @@
         "x-moshiro-capability": "fleet.enroll"
       }
     },
-    "/api/admin/probes": {
-      "get": {
-        "tags": [
-          "admin-probe"
-        ],
-        "summary": "All probes, with the agents each one is connected to",
-        "operationId": "probes_list",
-        "responses": {
-          "200": {
-            "description": "OK",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/PageDtoOfProbeDto"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "Unauthorized",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDto"
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "Forbidden",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDto"
-                }
-              }
-            }
-          }
-        },
-        "x-moshiro-capability": "fleet.read"
-      }
-    },
-    "/api/admin/probes/{id}": {
-      "get": {
-        "tags": [
-          "admin-probe"
-        ],
-        "summary": "One probe",
-        "operationId": "probes_get",
-        "parameters": [
-          {
-            "name": "id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "OK",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProbeDto"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "Unauthorized",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDto"
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "Forbidden",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDto"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "Not Found",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDto"
-                }
-              }
-            }
-          }
-        },
-        "x-moshiro-capability": "fleet.read"
-      },
-      "patch": {
-        "tags": [
-          "admin-probe"
-        ],
-        "summary": "Rename a probe",
-        "operationId": "probes_update",
-        "parameters": [
-          {
-            "name": "id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/PatchProbeRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "description": "OK",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProbeDto"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "Bad Request",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDto"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "Unauthorized",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDto"
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "Forbidden",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDto"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "Not Found",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDto"
-                }
-              }
-            }
-          },
-          "409": {
-            "description": "Conflict",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDto"
-                }
-              }
-            }
-          }
-        },
-        "x-moshiro-capability": "fleet.write"
-      },
-      "delete": {
-        "tags": [
-          "admin-probe"
-        ],
-        "summary": "Delete a probe and its lines; stored data expires with the retention policy",
-        "operationId": "probes_delete",
-        "parameters": [
-          {
-            "name": "id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "204": {
-            "description": "No Content",
-            "content": {
-              "application/json": {
-                "schema": { }
-              }
-            }
-          },
-          "401": {
-            "description": "Unauthorized",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDto"
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "Forbidden",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDto"
-                }
-              }
-            }
-          }
-        },
-        "x-moshiro-capability": "fleet.revoke"
-      }
-    },
-    "/api/admin/probes/{id}/revoke": {
-      "post": {
-        "tags": [
-          "admin-probe"
-        ],
-        "summary": "Revoke a probe: every agent drops its session and refuses it; history stays until it expires",
-        "operationId": "probes_revoke",
-        "parameters": [
-          {
-            "name": "id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "OK",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProbeDto"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "Unauthorized",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDto"
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "Forbidden",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDto"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "Not Found",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDto"
-                }
-              }
-            }
-          }
-        },
-        "x-moshiro-capability": "fleet.revoke"
-      }
-    },
-    "/api/admin/agents/{id}/probes/{probe_id}/disconnect": {
+    "/api/admin/agents/{id}/dialers/{dialer_id}/disconnect": {
       "post": {
         "tags": [
           "admin-agents"
         ],
-        "summary": "Make an agent drop one probe's session (the probe reconnects unless it is revoked)",
-        "operationId": "agents_probe_disconnect",
+        "summary": "Make a listening node drop one dialer's session (the dialer reconnects unless it is disabled)",
+        "operationId": "agents_dialer_disconnect",
         "parameters": [
           {
             "name": "id",
@@ -2714,7 +2410,7 @@
             }
           },
           {
-            "name": "probe_id",
+            "name": "dialer_id",
             "in": "path",
             "required": true,
             "schema": {
@@ -4327,7 +4023,7 @@
         "tags": [
           "admin-build"
         ],
-        "summary": "Version, tag, commit, build time and update state of the backend and every agent and probe",
+        "summary": "Version, tag, commit, build time and update state of the backend and every node",
         "operationId": "build_info_get",
         "responses": {
           "200": {
@@ -4411,7 +4107,7 @@
         "tags": [
           "admin-build"
         ],
-        "summary": "Ask an online agent or probe to install the release it has been offered",
+        "summary": "Ask an online node to install the release it has been offered",
         "operationId": "nodes_update",
         "parameters": [
           {
@@ -4758,7 +4454,7 @@
         "tags": [
           "admin-links"
         ],
-        "summary": "Every probe/agent pair: whether it is linked, the manual override and whether it is connected",
+        "summary": "Every possible dialer/listener pair: whether it is linked, the manual override and whether it is connected; plus the nodes and which of them listen",
         "operationId": "links_list",
         "responses": {
           "200": {
@@ -4795,16 +4491,16 @@
         "x-moshiro-capability": "fleet.read"
       }
     },
-    "/api/admin/links/{probe_id}/{agent_id}": {
+    "/api/admin/links/{dialer_id}/{listener_id}": {
       "put": {
         "tags": [
           "admin-links"
         ],
-        "summary": "Force a link on or off, or give it back to the automatic setting (enabled: null)",
+        "summary": "Connect a node to a listening node (enabled: true), force the link off (false), or give it back to the automatic setting (null)",
         "operationId": "links_set",
         "parameters": [
           {
-            "name": "probe_id",
+            "name": "dialer_id",
             "in": "path",
             "required": true,
             "schema": {
@@ -4812,7 +4508,7 @@
             }
           },
           {
-            "name": "agent_id",
+            "name": "listener_id",
             "in": "path",
             "required": true,
             "schema": {
@@ -4880,21 +4576,41 @@
                 }
               }
             }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDto"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Unprocessable Entity",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDto"
+                }
+              }
+            }
           }
         },
         "x-moshiro-capability": "fleet.write"
       }
     },
-    "/api/admin/links/{probe_id}/{agent_id}/retry": {
+    "/api/admin/links/{dialer_id}/{listener_id}/retry": {
       "post": {
         "tags": [
           "admin-links"
         ],
-        "summary": "Enable and immediately retry the Probe-to-Agent connection",
+        "summary": "Enable and immediately retry the dialer-to-listener connection",
         "operationId": "links_retry",
         "parameters": [
           {
-            "name": "probe_id",
+            "name": "dialer_id",
             "in": "path",
             "required": true,
             "schema": {
@@ -4902,7 +4618,7 @@
             }
           },
           {
-            "name": "agent_id",
+            "name": "listener_id",
             "in": "path",
             "required": true,
             "schema": {
@@ -4943,6 +4659,26 @@
           },
           "404": {
             "description": "Not Found",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDto"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDto"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Unprocessable Entity",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -5025,7 +4761,7 @@
         "tags": [
           "ops"
         ],
-        "summary": "The static native OpenWrt Probe installer and updater",
+        "summary": "The static native OpenWrt installer and updater (Agent)",
         "operationId": "install_openwrt",
         "responses": {
           "200": {
@@ -5053,7 +4789,7 @@
         "tags": [
           "ops"
         ],
-        "summary": "The signed release manifest of the component an install code is for (exact signed bytes)",
+        "summary": "The signed release manifest an install code may fetch (exact signed bytes)",
         "operationId": "install_manifest",
         "parameters": [
           {
@@ -5119,7 +4855,7 @@
         "tags": [
           "ops"
         ],
-        "summary": "The static compose file of agent, probe or backend (agent.yaml, probe.yaml, backend.yaml; same bytes for everyone)",
+        "summary": "The static compose file of the agent or the backend (agent.yaml, backend.yaml; same bytes for everyone)",
         "operationId": "install_compose",
         "parameters": [
           {
@@ -5153,7 +4889,7 @@
         "tags": [
           "ops"
         ],
-        "summary": "The static Podman Quadlet unit of agent or probe (agent.container, probe.container; same bytes for everyone)",
+        "summary": "The static Podman Quadlet unit of the agent (agent.container; same bytes for everyone)",
         "operationId": "install_quadlet",
         "parameters": [
           {
@@ -5316,13 +5052,14 @@
           "name",
           "status",
           "online",
-          "probe_connected",
-          "probes",
+          "listens",
+          "dialer_connected",
+          "dialers",
+          "outgoing",
           "host",
           "public_host",
-          "probe_tcp_port",
-          "probe_udp_ports",
-          "probe_quic_ports",
+          "tcp_port",
+          "quic_ports",
           "labels",
           "public_visible",
           "kinds",
@@ -5351,13 +5088,22 @@
           "online": {
             "type": "boolean"
           },
-          "probe_connected": {
+          "listens": {
             "type": "boolean"
           },
-          "probes": {
+          "dialer_connected": {
+            "type": "boolean"
+          },
+          "dialers": {
             "type": "array",
             "items": {
-              "$ref": "#/components/schemas/ConnectedProbeDto"
+              "$ref": "#/components/schemas/ConnectedDialerDto"
+            }
+          },
+          "outgoing": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/OutgoingConnectionDto"
             }
           },
           "host": {
@@ -5373,7 +5119,7 @@
           "public_host": {
             "type": "string"
           },
-          "probe_tcp_port": {
+          "tcp_port": {
             "pattern": "^-?(?:0|[1-9]\\d*)$",
             "type": [
               "integer",
@@ -5381,18 +5127,7 @@
             ],
             "format": "int32"
           },
-          "probe_udp_ports": {
-            "type": "array",
-            "items": {
-              "pattern": "^-?(?:0|[1-9]\\d*)$",
-              "type": [
-                "integer",
-                "string"
-              ],
-              "format": "int32"
-            }
-          },
-          "probe_quic_ports": {
+          "quic_ports": {
             "type": "array",
             "items": {
               "pattern": "^-?(?:0|[1-9]\\d*)$",
@@ -5592,6 +5327,12 @@
             "type": [
               "null",
               "boolean"
+            ]
+          },
+          "isp": {
+            "type": [
+              "null",
+              "string"
             ]
           }
         }
@@ -6075,16 +5816,16 @@
           }
         }
       },
-      "ConnectedProbeDto": {
+      "ConnectedDialerDto": {
         "required": [
-          "probe_id",
+          "dialer_id",
           "version",
           "remote",
           "connected_since"
         ],
         "type": "object",
         "properties": {
-          "probe_id": {
+          "dialer_id": {
             "type": "string"
           },
           "version": {
@@ -6787,7 +6528,6 @@
       "HostItemDto": {
         "required": [
           "id",
-          "kind",
           "name",
           "online",
           "stale",
@@ -6797,9 +6537,6 @@
         "type": "object",
         "properties": {
           "id": {
-            "type": "string"
-          },
-          "kind": {
             "type": "string"
           },
           "name": {
@@ -7016,10 +6753,6 @@
           "created_at": {
             "format": "date-time"
           },
-          "role": {
-            "type": "string",
-            "default": "agent"
-          },
           "created_by": {
             "type": [
               "null",
@@ -7077,12 +6810,12 @@
         "required": [
           "id",
           "agent_id",
-          "probe_id",
-          "probe_name",
+          "dialer_id",
+          "dialer_name",
           "name",
           "labels",
           "online",
-          "probe_connected",
+          "dialer_connected",
           "data_since",
           "kinds",
           "last_test"
@@ -7095,10 +6828,10 @@
           "agent_id": {
             "type": "string"
           },
-          "probe_id": {
+          "dialer_id": {
             "type": "string"
           },
-          "probe_name": {
+          "dialer_name": {
             "type": "string"
           },
           "name": {
@@ -7113,7 +6846,7 @@
           "online": {
             "type": "boolean"
           },
-          "probe_connected": {
+          "dialer_connected": {
             "type": "boolean"
           },
           "data_since": {
@@ -7157,28 +6890,28 @@
       },
       "LinkDto": {
         "required": [
-          "probe_id",
-          "probe_name",
-          "agent_id",
-          "agent_name",
+          "dialer_id",
+          "dialer_name",
+          "listener_id",
+          "listener_name",
           "linked",
           "override",
           "connected",
-          "probe_runtime_status",
-          "agent_runtime_status"
+          "dialer_runtime_status",
+          "listener_runtime_status"
         ],
         "type": "object",
         "properties": {
-          "probe_id": {
+          "dialer_id": {
             "type": "string"
           },
-          "probe_name": {
+          "dialer_name": {
             "type": "string"
           },
-          "agent_id": {
+          "listener_id": {
             "type": "string"
           },
-          "agent_name": {
+          "listener_name": {
             "type": "string"
           },
           "linked": {
@@ -7193,15 +6926,15 @@
           "connected": {
             "type": "boolean"
           },
-          "probe_runtime_status": {
+          "dialer_runtime_status": {
             "$ref": "#/components/schemas/NodeRuntimeStatus"
           },
-          "agent_runtime_status": {
+          "listener_runtime_status": {
             "$ref": "#/components/schemas/NodeRuntimeStatus"
           },
           "connection_state": {
             "type": "string",
-            "default": "connecting"
+            "default": "control_connecting"
           },
           "connection_reason": {
             "type": [
@@ -7238,6 +6971,7 @@
       "LinkMatrixDto": {
         "required": [
           "auto_link",
+          "nodes",
           "items"
         ],
         "type": "object",
@@ -7245,11 +6979,44 @@
           "auto_link": {
             "type": "boolean"
           },
+          "nodes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LinkNodeDto"
+            }
+          },
           "items": {
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/LinkDto"
             }
+          }
+        }
+      },
+      "LinkNodeDto": {
+        "required": [
+          "id",
+          "name",
+          "listens",
+          "online",
+          "runtime_status"
+        ],
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "listens": {
+            "type": "boolean"
+          },
+          "online": {
+            "type": "boolean"
+          },
+          "runtime_status": {
+            "$ref": "#/components/schemas/NodeRuntimeStatus"
           }
         }
       },
@@ -7510,7 +7277,6 @@
       "NodeBuildDto": {
         "required": [
           "id",
-          "kind",
           "os",
           "os_name",
           "arch",
@@ -7522,9 +7288,6 @@
         "type": "object",
         "properties": {
           "id": {
-            "type": "string"
-          },
-          "kind": {
             "type": "string"
           },
           "os": {
@@ -7593,7 +7356,6 @@
       "NodeInfoDto": {
         "required": [
           "id",
-          "kind",
           "os",
           "os_name",
           "arch",
@@ -7604,9 +7366,6 @@
         "type": "object",
         "properties": {
           "id": {
-            "type": "string"
-          },
-          "kind": {
             "type": "string"
           },
           "os": {
@@ -7750,7 +7509,7 @@
         "enum": [
           "initializing",
           "running",
-          "probe_paused",
+          "idle",
           "maintenance",
           "stopping",
           "offline",
@@ -7800,6 +7559,47 @@
           }
         }
       },
+      "OutgoingConnectionDto": {
+        "required": [
+          "listener_id",
+          "listener_name",
+          "listener_online",
+          "version",
+          "remote",
+          "connected_since"
+        ],
+        "type": "object",
+        "properties": {
+          "listener_id": {
+            "type": "string"
+          },
+          "listener_name": {
+            "type": "string"
+          },
+          "listener_online": {
+            "type": "boolean"
+          },
+          "version": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "remote": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "connected_since": {
+            "format": "date-time"
+          },
+          "ip_version": {
+            "type": "string",
+            "default": "ipv4"
+          }
+        }
+      },
       "OverviewDto": {
         "required": [
           "range",
@@ -7842,12 +7642,12 @@
         "required": [
           "id",
           "agent_id",
-          "probe_id",
-          "probe_name",
+          "dialer_id",
+          "dialer_name",
           "name",
           "labels",
           "online",
-          "probe_connected",
+          "dialer_connected",
           "endpoint_changes",
           "summary",
           "last_test"
@@ -7860,10 +7660,10 @@
           "agent_id": {
             "type": "string"
           },
-          "probe_id": {
+          "dialer_id": {
             "type": "string"
           },
-          "probe_name": {
+          "dialer_name": {
             "type": "string"
           },
           "name": {
@@ -7878,7 +7678,7 @@
           "online": {
             "type": "boolean"
           },
-          "probe_connected": {
+          "dialer_connected": {
             "type": "boolean"
           },
           "endpoint_changes": {
@@ -8212,27 +8012,6 @@
           }
         }
       },
-      "PageDtoOfProbeDto": {
-        "required": [
-          "items",
-          "next_cursor"
-        ],
-        "type": "object",
-        "properties": {
-          "items": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/ProbeDto"
-            }
-          },
-          "next_cursor": {
-            "type": [
-              "null",
-              "string"
-            ]
-          }
-        }
-      },
       "PageDtoOfRawChunkMetaDto": {
         "required": [
           "items",
@@ -8555,26 +8334,6 @@
           }
         }
       },
-      "PatchProbeRequest": {
-        "required": [
-          "name"
-        ],
-        "type": "object",
-        "properties": {
-          "name": {
-            "type": [
-              "null",
-              "string"
-            ]
-          },
-          "isp": {
-            "type": [
-              "null",
-              "string"
-            ]
-          }
-        }
-      },
       "PatchTaskRequest": {
         "required": [
           "params",
@@ -8679,105 +8438,6 @@
             "items": {
               "type": "string"
             }
-          }
-        }
-      },
-      "ProbeConnectionDto": {
-        "required": [
-          "agent_id",
-          "agent_name",
-          "agent_online",
-          "version",
-          "remote",
-          "connected_since"
-        ],
-        "type": "object",
-        "properties": {
-          "agent_id": {
-            "type": "string"
-          },
-          "agent_name": {
-            "type": "string"
-          },
-          "agent_online": {
-            "type": "boolean"
-          },
-          "version": {
-            "type": [
-              "null",
-              "string"
-            ]
-          },
-          "remote": {
-            "type": [
-              "null",
-              "string"
-            ]
-          },
-          "connected_since": {
-            "format": "date-time"
-          },
-          "ip_version": {
-            "type": "string",
-            "default": "ipv4"
-          }
-        }
-      },
-      "ProbeDto": {
-        "required": [
-          "id",
-          "name",
-          "created_at",
-          "revoked_at",
-          "revoked",
-          "online",
-          "connections",
-          "runtime_status"
-        ],
-        "type": "object",
-        "properties": {
-          "id": {
-            "type": "string"
-          },
-          "name": {
-            "type": "string"
-          },
-          "created_at": {
-            "format": "date-time"
-          },
-          "revoked_at": {
-            "format": "date-time"
-          },
-          "revoked": {
-            "type": "boolean"
-          },
-          "online": {
-            "type": "boolean"
-          },
-          "connections": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/ProbeConnectionDto"
-            }
-          },
-          "runtime_status": {
-            "$ref": "#/components/schemas/NodeRuntimeStatus"
-          },
-          "ipv6": {
-            "oneOf": [
-              {
-                "type": "null"
-              },
-              {
-                "$ref": "#/components/schemas/Ipv6DiagnosticDto"
-              }
-            ]
-          },
-          "added_by": {
-            "type": [
-              "null",
-              "string"
-            ]
           }
         }
       },
@@ -9068,6 +8728,10 @@
               "string"
             ],
             "format": "int64"
+          },
+          "control_state": {
+            "type": "string",
+            "default": "dialing"
           }
         }
       },
@@ -9366,7 +9030,7 @@
         "required": [
           "line_id",
           "agent_id",
-          "probe_id",
+          "dialer_id",
           "from",
           "to",
           "step",
@@ -9389,7 +9053,7 @@
           "agent_id": {
             "type": "string"
           },
-          "probe_id": {
+          "dialer_id": {
             "type": "string"
           },
           "from": {
@@ -9724,7 +9388,7 @@
         "required": [
           "id",
           "agent_id",
-          "probe_id",
+          "dialer_id",
           "plan",
           "phases",
           "status",
@@ -9744,7 +9408,7 @@
           "agent_id": {
             "type": "string"
           },
-          "probe_id": {
+          "dialer_id": {
             "type": "string"
           },
           "plan": {
@@ -10108,9 +9772,6 @@
     },
     {
       "name": "admin-join-tokens"
-    },
-    {
-      "name": "admin-probe"
     },
     {
       "name": "admin-tasks"

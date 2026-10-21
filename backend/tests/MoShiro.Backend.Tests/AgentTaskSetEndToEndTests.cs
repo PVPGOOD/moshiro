@@ -5,7 +5,7 @@ using MoShiro.TestSupport;
 
 namespace MoShiro.Backend.Tests;
 
-/// <summary>Exercises the complete Backend → Agent → Probe desired task update with an isolated Backend fixture.</summary>
+/// <summary>Exercises the complete Backend → Agent → Dialer desired task update with an isolated Backend fixture.</summary>
 [Trait("Category", "Slow")]
 public sealed class AgentTaskSetEndToEndTests : IClassFixture<BackendFixture>
 {
@@ -17,12 +17,12 @@ public sealed class AgentTaskSetEndToEndTests : IClassFixture<BackendFixture>
     }
 
     [Fact]
-    public async Task LineTaskSet_FollowsTheDesiredState_AndIsPushedToTheProbe()
+    public async Task LineTaskSet_FollowsTheDesiredState_AndIsPushedToTheDialer()
     {
         await using AgentHarness agent = await AgentHarness.StartAsync(_backend);
         await agent.OverrideLineTasksAsync(rateHz: 30);
-        await using ProbeSimulator probe = await agent.ConnectProbeAsync();
-        LineTask udp = (await probe.WaitForTasksAsync(s => s.Tasks.Any(t => t.Kind == "udp_echo" && t.Port == agent.App.QuicPorts[0])))
+        await using DialerSimulator dialer = await agent.ConnectDialerAsync();
+        LineTask udp = (await dialer.WaitForTasksAsync(s => s.Tasks.Any(t => t.Kind == "udp_echo" && t.Port == agent.App.QuicPorts[0])))
             .Tasks.Single(t => t.Kind == "udp_echo");
 
         JsonNode tasks = await _backend.GetJsonAsync(_backend.Admin, "/api/admin/tasks");
@@ -30,7 +30,7 @@ public sealed class AgentTaskSetEndToEndTests : IClassFixture<BackendFixture>
         using HttpResponseMessage disabled = await _backend.Admin.PatchAsync("/api/admin/tasks/" + mine["id"]!.GetValue<string>(), BackendFixture.Json(new JsonObject { ["enabled"] = false }, "application/merge-patch+json"));
         disabled.EnsureSuccessStatusCode();
 
-        LineTaskSet next = await probe.WaitForTasksAsync(s => s.Tasks.All(t => t.Kind != "udp_echo") && s.Version > 0);
+        LineTaskSet next = await dialer.WaitForTasksAsync(s => s.Tasks.All(t => t.Kind != "udp_echo") && s.Version > 0);
         Assert.DoesNotContain(next.Tasks, t => t.Id == udp.Id);
     }
 }

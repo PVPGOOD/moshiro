@@ -16,9 +16,8 @@ public static class ApplicationServiceCollectionExtensions
         services.AddHostedService<StartupTasks>();
 
         services.AddSingleton<AgentRuntime>();
-        services.AddSingleton<ProbeRuntime>();
         services.AddSingleton<NodeRuntimeLogService>();
-        services.AddSingleton<ProbeQuicRuntime>();
+        services.AddSingleton<LinkRuntime>();
         services.AddSingleton<LiveHub>();
         services.AddSingleton<HotLayer>();
         services.AddSingleton<BackendCounters>();
@@ -31,7 +30,6 @@ public static class ApplicationServiceCollectionExtensions
         services.AddSingleton<AgentEventService>();
         services.AddSingleton<HostStatusService>();
         services.AddSingleton<NodeInfoService>();
-        services.AddSingleton<ProbeService>();
         services.AddSingleton<LinkService>();
         services.AddSingleton<LineService>();
         services.AddSingleton<TestService>();

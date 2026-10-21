@@ -111,7 +111,7 @@ public sealed class ModelAndTestEvaluatorTests
     [Fact]
     public void TestEvaluator_Hy2Ladder_APhaseSplitIntoSeveralChunksIsOneStep()
     {
-        // 真实的 Probe 把一个阶段切成几块（一块最多 50000 条记录）：阶梯里的一步是一个阶段，不是一个块
+        // 真实的拨号侧 Agent 把一个阶段切成几块（一块最多 50000 条记录）：阶梯里的一步是一个阶段，不是一个块
         RawChunk[] chunks =
         [
             ChunkFactory.Train(s_agent, T0, 10, 0),

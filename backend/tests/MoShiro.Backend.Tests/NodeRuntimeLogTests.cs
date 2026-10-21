@@ -10,7 +10,7 @@ public sealed class NodeRuntimeLogTests
     public void DiagnosticFieldsSurviveUpload_WhileSecretsAndOversizedFieldsRemainBounded()
     {
         var service = new NodeRuntimeLogService(TimeProvider.System);
-        var node = new NodeId("prb_diagnostics");
+        var node = new NodeId("agt_diagnostics");
         Dictionary<string, string> fields = Enumerable.Range(0, 18).ToDictionary(i => "field_" + i, _ => "value");
         fields.Add("api_token", "must-not-survive");
         fields.Add("detail", new string('x', 500));

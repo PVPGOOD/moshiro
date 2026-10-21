@@ -1,6 +1,6 @@
 namespace MoShiro.Measurement;
 
-/// <summary>节点的单调时钟（微秒）：t1…t4、t_send、t_recv 都用它；Probe 和 Agent 各自一个，块头里的时钟锚点把它对应到 UTC。</summary>
+/// <summary>节点的单调时钟（微秒）：t1…t4、t_send、t_recv 都用它；每个节点各一个，块头里的时钟锚点把它对应到 UTC。</summary>
 public sealed class MonoClock
 {
     private readonly TimeProvider _time;

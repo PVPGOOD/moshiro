@@ -1,7 +1,7 @@
-namespace MoShiro.Probe;
+namespace MoShiro.Agent;
 
-/// <summary>Reconnect cadence for a single Probe-to-Agent path: 1, 2, 4, 8, 16, then five 32-second waits, then once per minute.</summary>
-public sealed class ProbeReconnectBackoff
+/// <summary>Reconnect cadence for the control connection of a single dialer-to-listener path: 1, 2, 4, 8, 16, then five 32-second waits, then once per minute.</summary>
+public sealed class ControlBackoff
 {
     private static readonly TimeSpan[] s_delays =
     [

@@ -14,7 +14,6 @@ public static class StorageServiceCollectionExtensions
         services.AddSingleton<IAgentStore>(p => p.GetRequiredService<SqliteAgentStore>());
         services.AddSingleton<IFleetStore>(p => p.GetRequiredService<SqliteAgentStore>());
         services.AddSingleton<IJoinTokenStore, SqliteJoinTokenStore>();
-        services.AddSingleton<IProbeStore, SqliteProbeStore>();
         services.AddSingleton<ISettingsStore, SqliteSettingsStore>();
         services.AddSingleton<ITaskStore, SqliteTaskStore>();
         services.AddSingleton<ITestStore, SqliteTestStore>();

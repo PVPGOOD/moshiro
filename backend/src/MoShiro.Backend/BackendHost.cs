@@ -38,7 +38,7 @@ public static class BackendHost
         IServiceCollection services = builder.Services;
         services.AddSingleton(time ?? TimeProvider.System);
         services.AddMoShiroSqlite(options.DataDirectory);
-        // 国家和运营商：Backend 用节点的来源地址查一次（Probe、Agent 不访问任何外部服务）；地址留空就不查
+        // 国家和运营商：Backend 用节点的来源地址查一次（拨号方、Agent 不访问任何外部服务）；地址留空就不查
         if (string.IsNullOrWhiteSpace(options.GeoLookupUrl))
         {
             services.AddSingleton<IGeoLookup, NoGeoLookup>();

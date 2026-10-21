@@ -15,7 +15,7 @@ public enum GapOutput
     MaxMs,
 }
 
-/// <summary>回显流（stream <c>msg</c>）的列：t1/t4 是 Probe 时钟，t2/t3 是 Agent 时钟；缺失的 t2 表示上行丢失，缺失的 t4 表示下行丢失。</summary>
+/// <summary>回显流（stream <c>msg</c>）的列：t1/t4 是 拨号方 时钟，t2/t3 是 Agent 时钟；缺失的 t2 表示上行丢失，缺失的 t4 表示下行丢失。</summary>
 internal readonly struct EchoColumns
 {
     public EchoColumns(RawStream stream)
