@@ -1,7 +1,7 @@
 import { Download, KeyRound, Plus, Trash2 } from 'lucide-react'
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { api } from '@shared/api/client'
-import type { AgentDto, ApiTokenDto, BuildInfoDto, NodeOwnerDto, CapabilityCatalogDto, MeDto, PasskeyDto, NodeUpdateDto, ReleaseDto, CreatedApiTokenDto, AuditDto, EventDto, Page, ProbeDto, RawChunkMetaDto, RecomputeDto, SettingDto, UserDto } from '@shared/api/types'
+import type { AgentDto, ApiTokenDto, BuildInfoDto, NodeOwnerDto, CapabilityCatalogDto, MeDto, PasskeyDto, NodeUpdateDto, ReleaseDto, CreatedApiTokenDto, AuditDto, EventDto, Page, RawChunkMetaDto, RecomputeDto, SettingDto, UserDto } from '@shared/api/types'
 import { fmtBuiltAt, frontendBuild } from '@shared/buildInfo'
 import { fmtNum, fmtTime } from '@shared/format'
 import { translateSetting } from '@shared/i18n'
@@ -48,7 +48,7 @@ function RestartCard({ items, onSaved }: { items: SettingDto[]; onSaved: () => v
 
   return (
     <div className="card" style={{ marginBottom: 16 }}>
-      <div className="card-title">定时重启（Agent 和 Probe）</div>
+      <div className="card-title">定时重启（Agent）</div>
       <div className="row wrap" style={{ gap: 16 }}>
         <label className="switch">
           <input type="checkbox" checked={draft.enabled} onChange={(e) => setDraft({ ...draft, enabled: e.target.checked })} />
@@ -241,14 +241,13 @@ function UpdateCell({ update, busy, onUpdate }: { update?: NodeUpdateDto | null;
   )
 }
 
-/** 每个程序的版本：后端、前端、每个 Agent 和 Probe 自己上报的，以及 CI 发布的最新签名清单和各节点的更新状态。 */
+/** 每个程序的版本：后端、前端、每个 Agent 自己上报的，以及 CI 发布的最新签名清单和各节点的更新状态。 */
 function Versions() {
   const { busy, run } = useAction()
   const releases = useQuery(() => api.get<Page<ReleaseDto>>('/api/admin/releases'), [], 30_000)
   const info = useQuery(() => api.get<BuildInfoDto>('/api/admin/build-info'), [], 15_000)
   const agents = useQuery(() => api.get<Page<AgentDto>>('/api/admin/agents'), [], 30_000)
-  const probes = useQuery(() => api.get<Page<ProbeDto>>('/api/admin/probes'), [], 30_000)
-  const names = new Map<string, string>([...(agents.data?.items ?? []).map((a) => [a.id, a.name] as const), ...(probes.data?.items ?? []).map((p) => [p.id, p.name] as const)])
+  const names = new Map<string, string>([...(agents.data?.items ?? []).map((a) => [a.id, a.name] as const)])
   const back = info.data?.backend
   const nodes = info.data?.nodes ?? []
   // 以后端的版本为准，节点的版本不一样就标出来（升级了一半的时候一眼能看到）
@@ -301,7 +300,7 @@ function Versions() {
             <tr key={n.id}>
               <td style={{ fontWeight: 600 }}>{names.get(n.id) ?? n.id}</td>
               <td>
-                <Chip>{n.kind}</Chip>
+                <Chip>Agent</Chip>
               </td>
               <td className="mono">
                 {n.version ? mismatch(n.version) ? <Chip tone="warn">{n.version}</Chip> : n.version : <span className="faint">—</span>}
@@ -717,7 +716,7 @@ function Events() {
   return (
     <div className="card">
       <div className="row" style={{ marginBottom: 12 }}>
-        <input className="input" style={{ width: 240 }} placeholder="按类型筛选，例如 probe_connected" value={kind} onChange={(e) => setKind(e.target.value)} />
+        <input className="input" style={{ width: 240 }} placeholder="按类型筛选，例如 dialer_connected" value={kind} onChange={(e) => setKind(e.target.value)} />
         <span className="right">{events.loading && !events.data ? <Spinner /> : null}</span>
       </div>
       <ErrorNotice error={events.error} />

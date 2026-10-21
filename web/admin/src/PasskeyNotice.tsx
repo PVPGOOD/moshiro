@@ -54,7 +54,7 @@ export function PasskeyNotice() {
       <div className="row wrap">
         <KeyRound size={16} />
         <span>
-          <b>还没有 Passkey</b>：不注册 Passkey、不建立信任根就无法添加 Agent 和 Probe，现在只能做基础管理（架构如此：节点只信任由 Passkey 签名的信任根）。Passkey 也可以用来登录，不用输密码。
+          <b>还没有 Passkey</b>：不注册 Passkey、不建立信任根就无法添加 Agent，现在只能做基础管理（架构如此：节点只信任由 Passkey 签名的信任根）。Passkey 也可以用来登录，不用输密码。
         </span>
         <span className="right row">
           <button type="button" className="btn small text" onClick={later}>

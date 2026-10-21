@@ -6,13 +6,12 @@ type S = components['schemas']
 type NarrowValue<V> = unknown extends V ? string : number extends V ? Exclude<V, string> : V extends readonly (infer U)[] ? NarrowValue<U>[] : V extends object ? Narrow<V> : V
 type Narrow<T> = { [K in keyof T]: NarrowValue<T[K]> }
 
+export type HostDto = Narrow<S['HostDto']>
+export type HostItemDto = Narrow<S['HostItemDto']>
 export type AgentDto = Narrow<S['AgentDto']>
 export type NodeRuntimeLogsDto = Narrow<S['NodeRuntimeLogsDto']>
 export type NodeRuntimeStatus = S['NodeRuntimeStatus']
 export type AgentIpv6Dto = Narrow<S['AgentIpv6Dto']>
-export type ConnectedProbeDto = Narrow<S['ConnectedProbeDto']>
-export type ProbeDto = Narrow<S['ProbeDto']>
-export type ProbeConnectionDto = Narrow<S['ProbeConnectionDto']>
 export type LineDto = Narrow<S['LineDto']>
 export type NodeInfoDto = Narrow<S['NodeInfoDto']>
 export type AboutDto = Narrow<S['AboutDto']>

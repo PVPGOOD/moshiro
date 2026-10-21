@@ -2,12 +2,13 @@ import { ChevronLeft, FlaskConical, Pencil, Unplug } from 'lucide-react'
 import { useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { api } from '@shared/api/client'
-import type { AgentDto, EventDto, Page, ProbeDto } from '@shared/api/types'
+import type { AgentDto, EventDto, Page } from '@shared/api/types'
 import { fmtAgo, fmtNum, fmtTime } from '@shared/format'
 import { useQuery } from '@shared/hooks'
 import { Chip, Confirm, Dialog, Empty, ErrorNotice, Field, Spinner, useAction } from '@shared/ui'
 import { AgentStatus } from './Agents'
 import { IPV6_STATES } from '@shared/ipVersions'
+import { Links } from './Links'
 import { RuntimeLogs } from '../RuntimeLogs'
 
 function EditDialog({ agent, onClose, onSaved }: { agent: AgentDto; onClose: () => void; onSaved: () => void }) {
@@ -63,7 +64,7 @@ function EditDialog({ agent, onClose, onSaved }: { agent: AgentDto; onClose: () 
           </Field>
         </div>
         <div className="wide">
-          <Field label="IPv4 地址" hint="Probe 用它测 IPv4：IPv4 地址或域名（A 记录）。默认由 Agent 上报自动识别">
+          <Field label="IPv4 地址" hint="其他 Agent 用它测 IPv4：IPv4 地址或域名（A 记录）。默认由 Agent 上报自动识别">
             <input className="input" value={host} disabled={hostAuto} onChange={(e) => setHost(e.target.value)} />
             <label className="switch">
               <input type="checkbox" checked={hostAuto} onChange={(e) => setHostAuto(e.target.checked)} />
@@ -99,9 +100,9 @@ function EditDialog({ agent, onClose, onSaved }: { agent: AgentDto; onClose: () 
 type Action = 'approve' | 'disable' | 'enable' | 'takeover' | 'delete'
 
 const ACTIONS: Record<Action, { label: string; text: string; danger?: boolean }> = {
-  approve: { label: '审批通过', text: '审批之后，这个 Agent 会被启用并加入所有 Probe 的列表。' },
-  enable: { label: '启用', text: '启用之后，这个 Agent 会重新加入 Probe 的列表。' },
-  disable: { label: '停用', text: '停用之后，Agent 的连接会被断开，它也会从 Probe 的列表里消失。数据保留。', danger: true },
+  approve: { label: '审批通过', text: '审批之后，这个 Agent 会被启用并加入其他 Agent 的列表。' },
+  enable: { label: '启用', text: '启用之后，这个 Agent 会重新加入 其他 Agent 的拨号目标。' },
+  disable: { label: '停用', text: '停用之后，Agent 的连接会被断开，它也会从 其他 Agent 的拨号目标里消失。数据保留。', danger: true },
   takeover: { label: '接管同名节点', text: '用这个待审批的节点替换同名的旧节点，并保留旧节点的历史数据。', danger: true },
   delete: { label: '删除', text: '删除 Agent。已经入库的数据按保留策略自然过期。', danger: true },
 }
@@ -110,14 +111,14 @@ export function AgentDetail() {
   const { id = '' } = useParams()
   const navigate = useNavigate()
   const agent = useQuery(() => api.get<AgentDto>(`/api/admin/agents/${id}`), [id], 5000)
-  const probes = useQuery(() => api.get<Page<ProbeDto>>('/api/admin/probes'), [])
+  const dialers = useQuery(() => api.get<Page<AgentDto>>('/api/admin/agents'), [])
   const events = useQuery(() => api.get<Page<EventDto>>('/api/admin/events', { agent_id: id, limit: 20 }), [id], 15_000)
   const [editing, setEditing] = useState(false)
   const [pending, setPending] = useState<Action>()
   const { run } = useAction()
 
   const a = agent.data
-  const probeName = (probeId: string) => probes.data?.items.find((p) => p.id === probeId)?.name ?? probeId
+  const dialerName = (dialerId: string) => dialers.data?.items.find((p) => p.id === dialerId)?.name ?? dialerId
 
   const act = async (action: Action) => {
     if (action === 'delete') {
@@ -176,15 +177,16 @@ export function AgentDetail() {
 
       {a ? (
         <div className="stack">
+          <Links dialerId={a.id} />
           <div className="card">
-            <div className="card-title">连着的 Probe（{a.probes.length}）</div>
-            {a.probes.length === 0 ? (
-              <Empty>现在没有 Probe 连着这个 Agent</Empty>
+            <div className="card-title">接入 Agent（{a.dialers.length}）</div>
+            {a.dialers.length === 0 ? (
+              <Empty>现在没有 Agent 接入此节点</Empty>
             ) : (
               <table className="table">
                 <thead>
                   <tr>
-                    <th>Probe</th>
+                    <th>来源 Agent</th>
                     <th>版本</th>
                     <th>来源地址</th>
                     <th>连接时间</th>
@@ -192,11 +194,11 @@ export function AgentDetail() {
                   </tr>
                 </thead>
                 <tbody>
-                  {a.probes.map((p) => (
-                    <tr key={`${p.probe_id}~${p.ip_version}`}>
+                  {a.dialers.map((p) => (
+                    <tr key={`${p.dialer_id}~${p.ip_version}`}>
                       <td>
-                        <div style={{ fontWeight: 600 }}>{probeName(p.probe_id)} <Chip>{p.ip_version === 'ipv6' ? 'IPv6' : 'IPv4'}</Chip></div>
-                        <div className="mono faint">{p.probe_id}</div>
+                        <div style={{ fontWeight: 600 }}>{dialerName(p.dialer_id)} <Chip>{p.ip_version === 'ipv6' ? 'IPv6' : 'IPv4'}</Chip></div>
+                        <div className="mono faint">{p.dialer_id}</div>
                       </td>
                       <td>{p.version ?? '—'}</td>
                       <td className="mono">{p.remote ?? '—'}</td>
@@ -205,7 +207,7 @@ export function AgentDetail() {
                       </td>
                       <td className="r">
                         <span className="row" style={{ justifyContent: 'flex-end' }}>
-                          <Link className="btn small" to={`/tests?agent=${a.id}&probe=${p.probe_id}&ip_version=${p.ip_version}`}>
+                          <Link className="btn small" to={`/tests?agent=${a.id}&dialer=${p.dialer_id}&ip_version=${p.ip_version}`}>
                             <FlaskConical size={14} />
                             测试
                           </Link>
@@ -213,7 +215,7 @@ export function AgentDetail() {
                             type="button"
                             className="btn small danger"
                             onClick={async () => {
-                              await run(() => api.post(`/api/admin/agents/${a.id}/probes/${p.probe_id}/disconnect`), '已断开（Probe 会自动重连，除非已被吊销）')
+                              await run(() => api.post(`/api/admin/agents/${a.id}/dialers/${p.dialer_id}/disconnect`), '已断开；线路开启时对端会自动重连')
                               agent.reload()
                             }}
                           >
@@ -255,10 +257,12 @@ export function AgentDetail() {
                 <dd>{a.ipv6?.has_global_address == null ? '未知' : a.ipv6.has_global_address ? '已获得' : '未获得'}</dd>
                 <dt>IPv6 默认路由</dt>
                 <dd>{a.ipv6?.has_default_route == null ? '未知' : a.ipv6.has_default_route ? '存在' : '缺失'}</dd>
+                <dt>监听</dt>
+                <dd>{a.listens ? '已开启' : '已关闭'}</dd>
                 <dt>控制端口</dt>
-                <dd className="mono">{a.probe_tcp_port}/tcp</dd>
+                <dd className="mono">{a.tcp_port}/tcp</dd>
                 <dt>数据端口</dt>
-                <dd className="mono">{a.probe_quic_ports.map((p) => `${p}/udp (QUIC)`).join(', ') || '—'}</dd>
+                <dd className="mono">{a.quic_ports.map((p) => `${p}/udp (QUIC)`).join(', ') || '—'}</dd>
                 <dt>版本</dt>
                 <dd>{a.agent_version ?? '—'}</dd>
                 <dt>展示页可见</dt>

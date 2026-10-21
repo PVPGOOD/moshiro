@@ -309,7 +309,7 @@ export function Tasks() {
             tasks.reload()
           }}
         >
-          删除之后，Agent 和 Probe 会在下一次同步时停止这个任务。
+          删除之后，Agent 会在下一次同步时停止这个任务。
         </Confirm>
       ) : null}
     </>

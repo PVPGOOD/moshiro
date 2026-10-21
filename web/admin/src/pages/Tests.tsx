@@ -3,7 +3,7 @@ import { useEffect, useState } from 'react'
 import { IpVersionPicker, ipVersionOf } from '@shared/ipVersions'
 import { useSearchParams } from 'react-router-dom'
 import { api } from '@shared/api/client'
-import type { AgentDto, Page, PlanDto, ProbeDto, TestDto } from '@shared/api/types'
+import type { AgentDto, Page, PlanDto, TestDto } from '@shared/api/types'
 import { fmtMbps, fmtMs, fmtPct, fmtTime, scoreTone } from '@shared/format'
 import { translatePlan } from '@shared/i18n'
 import { useQuery } from '@shared/hooks'
@@ -87,18 +87,17 @@ export function Tests() {
   const [params, setParams] = useSearchParams()
   const ipVersion = ipVersionOf(params.get('ip_version'))
   const agents = useQuery(() => api.get<Page<AgentDto>>('/api/admin/agents'), [], 10_000)
-  const probes = useQuery(() => api.get<Page<ProbeDto>>('/api/admin/probes'), [])
   const plans = useQuery(() => api.get<Page<PlanDto>>('/api/public/catalog/plans'), [])
   const { busy, run } = useAction()
 
   const active = (agents.data?.items ?? []).filter((a) => a.status === 'active')
   const agentId = params.get('agent') ?? active[0]?.id ?? ''
   const agent = active.find((a) => a.id === agentId)
-  const connected = (agent?.probes ?? []).filter((p) => ipVersionOf(p.ip_version) === ipVersion)
-  const probeId = params.get('probe') ?? connected[0]?.probe_id ?? ''
+  const connected = (agent?.dialers ?? []).filter((p) => ipVersionOf(p.ip_version) === ipVersion)
+  const dialerId = params.get('dialer') ?? connected[0]?.dialer_id ?? ''
   const [planId, setPlanId] = useState('')
   const [selected, setSelected] = useState<string>()
-  const line = agentId && probeId ? `${agentId}~${probeId}${ipVersion === 'ipv6' ? '~ipv6' : ''}` : ''
+  const line = agentId && dialerId ? `${agentId}~${dialerId}${ipVersion === 'ipv6' ? '~ipv6' : ''}` : ''
 
   useEffect(() => {
     if (!planId && plans.data?.items[0]) setPlanId(plans.data.items[0].id)
@@ -108,7 +107,7 @@ export function Tests() {
 
   const tests = useQuery(() => (line ? api.get<Page<TestDto>>(`/api/admin/lines/${encodeURIComponent(line)}/tests`, { limit: 20 }) : Promise.resolve(undefined)), [line], 3000)
   const detail = useQuery(() => (selected ? api.get<TestDto>(`/api/public/tests/${selected}`) : Promise.resolve(undefined)), [selected, tests.data?.items[0]?.status], 3000)
-  const probeName = (id: string) => probes.data?.items.find((p) => p.id === id)?.name ?? id
+  const dialerName = (id: string) => agents.data?.items.find((p) => p.id === id)?.name ?? id
   const rawPlan = plans.data?.items.find((p) => p.id === planId)
   const plan = rawPlan ? translatePlan(rawPlan.id, rawPlan.title, rawPlan.description) : undefined
 
@@ -131,11 +130,11 @@ export function Tests() {
         <div className="card">
           <div className="card-title">发起测试</div>
           <p className="muted" style={{ marginBottom: 16 }}>
-            测试会在选中的线路（一个 Agent 和一个连着它的 Probe）上跑，会占用链路带宽，请不要太频繁。
+            选择来源和目标 Agent，测试沿该方向运行并占用线路带宽。
           </p>
           <div className="form-grid">
-            <Field label="Agent">
-              <select className="select" value={agentId} onChange={(e) => set({ agent: e.target.value, probe: '' })}>
+            <Field label="目标 Agent">
+              <select className="select" value={agentId} onChange={(e) => set({ agent: e.target.value, dialer: '' })}>
                 {active.map((a) => (
                   <option key={a.id} value={a.id}>
                     {a.name}
@@ -144,11 +143,11 @@ export function Tests() {
                 ))}
               </select>
             </Field>
-            <Field label="Probe" hint={connected.length === 0 ? '这个 Agent 现在没有 Probe 连着，不能发起测试' : undefined}>
-              <select className="select" value={probeId} onChange={(e) => set({ probe: e.target.value })} disabled={connected.length === 0}>
+            <Field label="来源 Agent" hint={connected.length === 0 ? '目标 Agent 暂无接入会话，连接建立后可发起测试' : undefined}>
+              <select className="select" value={dialerId} onChange={(e) => set({ dialer: e.target.value })} disabled={connected.length === 0}>
                 {connected.map((p) => (
-                  <option key={p.probe_id} value={p.probe_id}>
-                    {probeName(p.probe_id)}
+                  <option key={p.dialer_id} value={p.dialer_id}>
+                    {dialerName(p.dialer_id)}
                   </option>
                 ))}
               </select>
@@ -195,7 +194,7 @@ export function Tests() {
             ) : (
               <table className="table hover">
                 <tbody>
-                  {tests.data?.items.filter((t) => t.agent_id === agentId && t.probe_id === probeId && ipVersionOf(t.ip_version) === ipVersion).map((t) => (
+                  {tests.data?.items.filter((t) => t.agent_id === agentId && t.dialer_id === dialerId && ipVersionOf(t.ip_version) === ipVersion).map((t) => (
                     <tr key={t.id} onClick={() => setSelected(t.id)} style={selected === t.id ? { background: 'var(--app-card-hover)' } : undefined}>
                       <td>
                         <Chip tone={STATUS[t.status]?.tone ?? ''}>{STATUS[t.status]?.label ?? t.status}</Chip>

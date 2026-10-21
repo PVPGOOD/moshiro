@@ -45,7 +45,7 @@ export function Setup() {
           <div className="stack">
             <p className="muted">
               Passkey 是整个系统的根：它给「操作员集合」签名，节点只认从它出发的信任根，以后 web ssh 等敏感操作也只认它。
-              <b>不注册 Passkey、不建立信任根就无法使用这些功能：添加不了 Agent 和 Probe，只能进入面板做基础管理</b>，这是架构如此，面板自己没法替你代签。
+              <b>不注册 Passkey、不建立信任根就无法使用这些功能：添加不了 Agent，只能进入面板做基础管理</b>，这是架构如此，面板自己没法替你代签。
               {passkeySupported() ? '' : ' 这个浏览器不支持 Passkey（需要 HTTPS 或 localhost）。'}
             </p>
             <PasskeyAddForm compact onAdded={() => setStep(2)} />

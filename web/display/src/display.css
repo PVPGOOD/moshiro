@@ -1008,7 +1008,7 @@
   pointer-events: none;
 }
 
-/* ── 对比：每个 Probe 的最佳线路 + 矩阵 ── */
+/* ── 对比：每个 来源 Agent 的最佳线路 + 矩阵 ── */
 .winners {
   margin-top: 24px;
   display: grid;
@@ -1792,7 +1792,7 @@
   fill: var(--isp-broadnet);
 }
 
-/* 线路行：国旗在 Probe 名字前面，运营商图标在后面 */
+/* 线路行：国旗在 来源 Agent 名字前面，运营商图标在后面 */
 .line-name {
   display: inline-flex;
   align-items: center;

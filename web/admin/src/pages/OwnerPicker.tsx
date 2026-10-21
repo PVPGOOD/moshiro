@@ -30,7 +30,7 @@ export function OwnerPicker({ value, onChange }: { value: string[] | null; onCha
   if (!trust.initialized) {
     return (
       <div className="notice warn">
-        还没有建立信任根，所以现在无法添加 Agent 和 Probe：每个节点都要绑定到属主的 Passkey 上，节点只信任由 Passkey 签名的信任根。没有信任根时只能进入面板做基础管理，这是架构如此。请先到「系统 → 信任」注册 Passkey 并建立信任根。
+        还没有建立信任根，所以现在无法添加 Agent：每个节点都要绑定到属主的 Passkey 上，节点只信任由 Passkey 签名的信任根。没有信任根时只能进入面板做基础管理，这是架构如此。请先到「系统 → 信任」注册 Passkey 并建立信任根。
       </div>
     )
   }

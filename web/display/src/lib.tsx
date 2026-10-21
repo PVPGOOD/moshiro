@@ -51,6 +51,6 @@ export function PageError({ error }: { error: unknown }) {
   return <div className="notice bad" style={{ marginTop: 24 }}>{describeError(error)}</div>
 }
 
-export const lineLabel = (name: string, probe: string) => `${name} · ${probe}`
+export const lineLabel = (target: string, source: string) => `${source} → ${target}`
 
 export const num = (v: number | null | undefined) => (v === null || v === undefined ? null : v)
