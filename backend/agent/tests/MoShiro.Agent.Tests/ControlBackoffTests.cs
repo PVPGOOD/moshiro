@@ -4,7 +4,7 @@ namespace MoShiro.Agent.Tests;
 public sealed class ControlBackoffTests
 {
     [Fact]
-    public void Next_UsesRequestedEscalationThenCapsAtOneMinute()
+    public void Next_UsesRequestedEscalationThenKeepsDoublingToTenMinutes()
     {
         var backoff = new ControlBackoff();
         TimeSpan[] expected =
@@ -13,7 +13,8 @@ public sealed class ControlBackoffTests
             TimeSpan.FromSeconds(8), TimeSpan.FromSeconds(16),
             TimeSpan.FromSeconds(32), TimeSpan.FromSeconds(32), TimeSpan.FromSeconds(32),
             TimeSpan.FromSeconds(32), TimeSpan.FromSeconds(32),
-            TimeSpan.FromMinutes(1), TimeSpan.FromMinutes(1),
+            TimeSpan.FromMinutes(1), TimeSpan.FromMinutes(2), TimeSpan.FromMinutes(4),
+            TimeSpan.FromMinutes(8), TimeSpan.FromMinutes(10), TimeSpan.FromMinutes(10),
         ];
 
         Assert.Equal(expected, expected.Select(_ => backoff.Next()));

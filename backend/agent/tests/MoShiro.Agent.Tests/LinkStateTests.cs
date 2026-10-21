@@ -16,6 +16,10 @@ public sealed class LinkStateTests
         int[] seconds = [1, 2, 3, 5, 5, 5];
         Assert.Equal(seconds, seconds.Select(_ => (int)backoff.Next().TotalSeconds));
 
+        // 连续失败很多次（路径是死的）：翻倍退避，最长五分钟
+        int[] later = [.. Enumerable.Range(0, 12).Select(_ => (int)backoff.Next().TotalSeconds)];
+        Assert.Equal([5, 5, 5, 10, 20, 40, 80, 160, 300], later[3..]);
+
         backoff.Reset();
 
         Assert.Equal(TimeSpan.FromSeconds(1), backoff.Next());
