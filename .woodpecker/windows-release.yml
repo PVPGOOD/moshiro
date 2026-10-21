@@ -30,14 +30,6 @@ steps:
       - ./ci/release-cross-platform.ps1 -RuntimeIdentifier $env:RID -Component $env:COMPONENT
     depends_on: []
 
-  - name: build-linux-x64-probe
-    image: powershell
-    environment: &rid-linux-x64-probe
-      <<: *build-environment
-      COMPONENT: probe
-    commands: *build-commands
-    depends_on: []
-
   - name: build-linux-x64-enroll
     image: powershell
     environment: &rid-linux-x64-enroll
@@ -51,14 +43,6 @@ steps:
     environment: &rid-linux-arm64-agent
       <<: *build-environment
       RID: linux-arm64
-    commands: *build-commands
-    depends_on: []
-
-  - name: build-linux-arm64-probe
-    image: powershell
-    environment: &rid-linux-arm64-probe
-      <<: *rid-linux-arm64-agent
-      COMPONENT: probe
     commands: *build-commands
     depends_on: []
 
@@ -78,14 +62,6 @@ steps:
     commands: *build-commands
     depends_on: []
 
-  - name: build-linux-musl-x64-probe
-    image: powershell
-    environment: &rid-linux-musl-x64-probe
-      <<: *rid-linux-musl-x64-agent
-      COMPONENT: probe
-    commands: *build-commands
-    depends_on: []
-
   - name: build-linux-musl-x64-enroll
     image: powershell
     environment: &rid-linux-musl-x64-enroll
@@ -99,14 +75,6 @@ steps:
     environment: &rid-linux-musl-arm64-agent
       <<: *build-environment
       RID: linux-musl-arm64
-    commands: *build-commands
-    depends_on: []
-
-  - name: build-linux-musl-arm64-probe
-    image: powershell
-    environment: &rid-linux-musl-arm64-probe
-      <<: *rid-linux-musl-arm64-agent
-      COMPONENT: probe
     commands: *build-commands
     depends_on: []
 
@@ -126,14 +94,6 @@ steps:
     commands: *build-commands
     depends_on: []
 
-  - name: build-macos-x64-probe
-    image: powershell
-    environment: &rid-macos-x64-probe
-      <<: *rid-macos-x64-agent
-      COMPONENT: probe
-    commands: *build-commands
-    depends_on: []
-
   - name: build-macos-x64-enroll
     image: powershell
     environment: &rid-macos-x64-enroll
@@ -147,14 +107,6 @@ steps:
     environment: &rid-macos-arm64-agent
       <<: *build-environment
       RID: osx-arm64
-    commands: *build-commands
-    depends_on: []
-
-  - name: build-macos-arm64-probe
-    image: powershell
-    environment: &rid-macos-arm64-probe
-      <<: *rid-macos-arm64-agent
-      COMPONENT: probe
     commands: *build-commands
     depends_on: []
 
@@ -174,14 +126,6 @@ steps:
     commands: *build-commands
     depends_on: []
 
-  - name: build-windows-x64-probe
-    image: powershell
-    environment: &rid-windows-x64-probe
-      <<: *rid-windows-x64-agent
-      COMPONENT: probe
-    commands: *build-commands
-    depends_on: []
-
   - name: build-windows-x64-enroll
     image: powershell
     environment: &rid-windows-x64-enroll
@@ -195,14 +139,6 @@ steps:
     environment: &rid-windows-arm64-agent
       <<: *build-environment
       RID: win-arm64
-    commands: *build-commands
-    depends_on: []
-
-  - name: build-windows-arm64-probe
-    image: powershell
-    environment: &rid-windows-arm64-probe
-      <<: *rid-windows-arm64-agent
-      COMPONENT: probe
     commands: *build-commands
     depends_on: []
 
@@ -222,26 +158,18 @@ steps:
       - ./ci/package-cross-platform.ps1
     depends_on:
       - build-linux-x64-agent
-      - build-linux-x64-probe
       - build-linux-x64-enroll
       - build-linux-arm64-agent
-      - build-linux-arm64-probe
       - build-linux-arm64-enroll
       - build-linux-musl-x64-agent
-      - build-linux-musl-x64-probe
       - build-linux-musl-x64-enroll
       - build-linux-musl-arm64-agent
-      - build-linux-musl-arm64-probe
       - build-linux-musl-arm64-enroll
       - build-macos-x64-agent
-      - build-macos-x64-probe
       - build-macos-x64-enroll
       - build-macos-arm64-agent
-      - build-macos-arm64-probe
       - build-macos-arm64-enroll
       - build-windows-x64-agent
-      - build-windows-x64-probe
       - build-windows-x64-enroll
       - build-windows-arm64-agent
-      - build-windows-arm64-probe
       - build-windows-arm64-enroll

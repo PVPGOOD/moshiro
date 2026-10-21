@@ -7,7 +7,7 @@ param(
     )]
     [string]$RuntimeIdentifier,
     [Parameter(Mandatory)]
-    [ValidateSet('agent', 'probe', 'fleet-enroll')]
+    [ValidateSet('agent', 'fleet-enroll')]
     [string]$Component
 )
 
@@ -44,7 +44,6 @@ if ($RuntimeIdentifier -in @('win-x64', 'win-arm64')) {
 
 $project = switch ($Component) {
     'agent' { 'agent/src/MoShiro.Agent' }
-    'probe' { 'probe/src/MoShiro.Probe' }
     'fleet-enroll' { 'fleet/tools/fleet-enroll' }
 }
 $output = Join-Path $root ".release\publish\$RuntimeIdentifier\$Component"

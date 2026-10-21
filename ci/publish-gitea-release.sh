@@ -29,7 +29,7 @@ trap 'rm -rf "$tmp"' EXIT
 root_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 install_sh="$(sha256sum "$root_dir/packaging/install/install.sh" | cut -d" " -f1)"
 install_ps1="$(sha256sum "$root_dir/packaging/install/install.ps1" | cut -d" " -f1)"
-release_body="Install script SHA-256 (compare with the panel before you run an install command): install.sh $install_sh, install.ps1 $install_ps1. Agent and Probe builds: Linux glibc and musl (x64, arm64), macOS (x64, arm64), and Windows (x64, arm64). Linux glibc Agent and Probe OCI images: registry.oeo.one/moshiro/moshiro-agent:$version and registry.oeo.one/moshiro/moshiro-probe:$version (linux/amd64 and linux/arm64). Backend OCI image: registry.oeo.one/moshiro/moshiro-backend:$version (linux/amd64 and linux/arm64). Compose files for Agent, Probe and Backend: moshiro-compose-<role>.yaml (images use :latest, or pin MOSHIRO_VERSION in .env). macOS binaries are not Developer ID signed or notarized."
+release_body="Install script SHA-256 (compare with the panel before you run an install command): install.sh $install_sh, install.ps1 $install_ps1. Agent builds: Linux glibc and musl (x64, arm64), macOS (x64, arm64), and Windows (x64, arm64). Linux musl Agent OCI image: registry.oeo.one/moshiro/moshiro-agent:$version (linux/amd64 and linux/arm64). Backend OCI image: registry.oeo.one/moshiro/moshiro-backend:$version (linux/amd64 and linux/arm64). Compose files for Agent and Backend: moshiro-compose-<role>.yaml (images use :latest, or pin MOSHIRO_VERSION in .env). macOS binaries are not Developer ID signed or notarized."
 payload="$(printf '{"tag_name":"%s","target_commitish":"%s","name":"MoShiro %s","body":"%s","draft":false,"prerelease":false}' \
   "$tag" "${CI_COMMIT_SHA:-}" "$tag" "$release_body")"
 release_status="$(curl --silent --show-error --retry 3 --netrc-file "$netrc" \
@@ -65,20 +65,12 @@ curl --fail-with-body --silent --show-error --retry 3 --netrc-file "$netrc" \
 assets=(
   "moshiro-agent-v$version-linux-amd64.tar.gz"
   "moshiro-agent-v$version-linux-arm64.tar.gz"
-  "moshiro-probe-v$version-linux-amd64.tar.gz"
-  "moshiro-probe-v$version-linux-arm64.tar.gz"
   "moshiro-agent-v$version-linux-musl-amd64.tar.gz"
-  "moshiro-probe-v$version-linux-musl-amd64.tar.gz"
   "moshiro-agent-v$version-linux-musl-arm64.tar.gz"
-  "moshiro-probe-v$version-linux-musl-arm64.tar.gz"
   "moshiro-agent-v$version-macos-x64.tar.gz"
-  "moshiro-probe-v$version-macos-x64.tar.gz"
   "moshiro-agent-v$version-macos-arm64.tar.gz"
-  "moshiro-probe-v$version-macos-arm64.tar.gz"
   "moshiro-agent-v$version-windows-amd64.zip"
   "moshiro-agent-v$version-windows-arm64.zip"
-  "moshiro-probe-v$version-windows-amd64.zip"
-  "moshiro-probe-v$version-windows-arm64.zip"
 )
 
 upload_release_asset() {
@@ -129,13 +121,13 @@ upload_local_asset() {
   echo "attached $name"
 }
 
-# compose 文件（Agent、Probe、Backend 各一份）和节点的 Podman Quadlet 单元（Agent、Probe 各一份），都是静态的（镜像用 :latest）：作为发布资产，
+# compose 文件（Agent、Backend 各一份）和节点的 Podman Quadlet 单元（Agent 各一份），都是静态的（镜像用 :latest）：作为发布资产，
 # 第一次部署 Backend 时还没有面板，就从这里下载；它们也记进 SHA256SUMS（有签名密钥时一起签名）。
-for role in agent probe backend; do
+for role in agent backend; do
   cp "$root_dir/packaging/compose/$role/compose.yaml" "$tmp/moshiro-compose-$role.yaml"
   upload_local_asset "moshiro-compose-$role.yaml" "$tmp/moshiro-compose-$role.yaml"
 done
-for role in agent probe; do
+for role in agent; do
   cp "$root_dir/packaging/quadlet/moshiro-$role.container" "$tmp/moshiro-quadlet-$role.container"
   upload_local_asset "moshiro-quadlet-$role.container" "$tmp/moshiro-quadlet-$role.container"
 done
@@ -149,7 +141,7 @@ if [[ -n "${RELEASE_SIGNING_KEY:-}" ]]; then
     cat "$tmp/$archive.sha256" >> "$sums"
   done
   [[ "$(wc -l < "$sums")" -eq "${#assets[@]}" ]] || { echo "SHA256SUMS does not have one line per archive" >&2; exit 1; }
-  for file in moshiro-compose-agent.yaml moshiro-compose-probe.yaml moshiro-compose-backend.yaml moshiro-quadlet-agent.container moshiro-quadlet-probe.container; do
+  for file in moshiro-compose-agent.yaml moshiro-compose-backend.yaml moshiro-quadlet-agent.container; do
     printf '%s  %s\n' "$(sha256sum "$tmp/$file" | cut -d' ' -f1)" "$file" >> "$sums"
   done
   signing_key="$(mktemp)"

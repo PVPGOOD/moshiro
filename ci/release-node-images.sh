@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Publish musl OCI images for the Linux Agent and Probe on amd64 and arm64.
+# Publish musl OCI images for the Linux Agent on amd64 and arm64.
 set -euo pipefail
 
 tag="${CI_COMMIT_TAG:-}"
@@ -70,7 +70,7 @@ build_arch_image() {
   install -m 0755 "$work/fleet-enroll" "$context/app/fleet-enroll"
   install -m 0755 "$work/moshiro-$component" "$context/app/moshiro-$component"
   install -m 0644 "$work"/lib*.so.* "$context/app/"
-  if [[ "$component" == probe && -n "${RELEASE_SIGNING_KEY:-}" && "$version" != *-* ]]; then
+  if [[ "$component" == agent && -n "${RELEASE_SIGNING_KEY:-}" && "$version" != *-* ]]; then
     native_rid=linux-musl-x64
     [[ "$arch" != arm64 ]] || native_rid=linux-musl-arm64
     bash "$root/ci/publish-openwrt.sh" release "$native_rid" "$context/app"
@@ -115,7 +115,7 @@ publish_index() {
   fi
 }
 
-for component in agent probe; do
+for component in agent; do
   build_arch_image "$component" amd64 musl-amd64
   build_arch_image "$component" arm64 musl-arm64
   publish_index "$component"
