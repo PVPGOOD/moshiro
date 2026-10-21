@@ -24,4 +24,7 @@ for image in "${expired[@]}"; do
 done
 echo "expired build layers considered: ${#expired[@]} (retention: 7 days; NuGet cache retained)"
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-buildah unshare python3 "$root/ci/cleanup-retired-stores.py" /home/justme/woodpecker/buildah-home
+# 旧的 Buildah 存储目录需要在 buildah unshare 里删（属主是映射后的 uid）；这台主机上 unshare 失败时（memfd_create 之类）只警告，下次再试，不影响调用方。
+if ! buildah unshare python3 "$root/ci/cleanup-retired-stores.py" /home/justme/woodpecker/buildah-home; then
+  echo 'warning: retired Buildah stores were not cleaned (buildah unshare failed); the next run retries' >&2
+fi
