@@ -752,7 +752,7 @@ function Raw() {
     <div className="card">
       <div className="row wrap" style={{ marginBottom: 12 }}>
         <input className="input" style={{ width: 200 }} placeholder="Agent ID" value={agent} onChange={(e) => setAgent(e.target.value)} />
-        <input className="input" style={{ width: 200 }} placeholder="采集方法，例如 udp_echo" value={kind} onChange={(e) => setKind(e.target.value)} />
+        <input className="input" style={{ width: 200 }} placeholder="采集方法，例如 quic_ping" value={kind} onChange={(e) => setKind(e.target.value)} />
         <span className="muted">原始块按保留期限保存，可以下载后离线分析。</span>
       </div>
       <ErrorNotice error={chunks.error} />
