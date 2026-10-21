@@ -9,19 +9,32 @@ internal static class TcpInfoTime
         side is not null && side.Values[row] == 0 ? view.DialerToUtcMs(ts.Values[row]) : view.AgentToUtcMs(ts.Values[row]);
 }
 
-/// <summary>两次采样之间累计计数的差值（分子）与另一个累计计数的差值（分母），按 (side, conn) 分别计算；旧数据没有 conn 时按 side 计算。</summary>
+/// <summary>哪一侧的内核采样：拨号方 一侧发出的段走去程（拨号方到 Agent），Agent 一侧发出的段走回程。</summary>
+public enum TcpSide
+{
+    Both,
+    Forward,
+    Return,
+}
+
+/// <summary>
+/// 两次采样之间累计计数的差值（分子）与另一个累计计数的差值（分母），按 (side, conn) 分别计算；旧数据没有 conn 时按 side 计算。
+/// 只取一侧时，另一侧的行整个跳过（基线也不记），所以去程和回程的重传各自只由自己这一侧发出的段算出。
+/// </summary>
 internal sealed class KernelDeltaOp : MetricOp
 {
     private readonly string _field;
     private readonly string _over;
+    private readonly TcpSide _only;
 
-    public KernelDeltaOp(string field, string over)
+    public KernelDeltaOp(string field, string over, TcpSide only = TcpSide.Both)
     {
         _field = field;
         _over = over;
+        _only = only;
     }
 
-    public override string Signature => $"kernel_delta/{_field}/{_over}/2";
+    public override string Signature => _only == TcpSide.Both ? $"kernel_delta/{_field}/{_over}/2" : $"kernel_delta/{_field}/{_over}/{_only}/2";
 
     public override void Evaluate(ChunkView view, RawStream stream, IObservationSink sink)
     {
@@ -43,7 +56,13 @@ internal sealed class KernelDeltaOp : MetricOp
                 continue;
             }
 
-            var key = (side?.Values[i] ?? 0, connection?.IsValid(i) == true ? connection.Values[i] : 0);
+            long rowSide = side?.Values[i] ?? 0;
+            if ((_only == TcpSide.Forward && rowSide != 0) || (_only == TcpSide.Return && rowSide == 0))
+            {
+                continue;
+            }
+
+            var key = (rowSide, connection?.IsValid(i) == true ? connection.Values[i] : 0);
             if (last.TryGetValue(key, out (long Ts, long Field, long Over) previous))
             {
                 // Ignore delayed/duplicate samples without replacing the newer baseline.

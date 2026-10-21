@@ -23,7 +23,7 @@ public static class Ops
 
     public static MetricOp RowCount { get; } = new RowCountOp();
 
-    public static MetricOp KernelDelta(string field, string over) => new KernelDeltaOp(field, over);
+    public static MetricOp KernelDelta(string field, string over, TcpSide only = TcpSide.Both) => new KernelDeltaOp(field, over, only);
 
     public static MetricOp Column(string column, double scale) => new ColumnValueOp(column, scale);
 

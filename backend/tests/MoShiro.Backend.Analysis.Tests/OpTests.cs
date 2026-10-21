@@ -261,6 +261,23 @@ public sealed class OpTests
     }
 
     [Fact]
+    public void Retrans_ForwardAndReturnAreSplitBySide()
+    {
+        long ts = ChunkFactory.DialerUs(0);
+        var builder = new StreamBuilder(Kinds.TcpEcho.FindStream("tcp_info")!);
+        builder.Add(ts, 0, 40_000, 0, 10, 10, 1000, 0, 1);
+        builder.Add(ts, 1, 40_000, 0, 10, 100, 2000, 0, 1);
+        builder.Add(ts + 1_000_000, 0, 40_000, 0, 10, 11, 1100, 0, 1);
+        builder.Add(ts + 1_000_000, 1, 40_000, 0, 10, 102, 2200, 0, 1);
+        RawChunk chunk = ChunkFactory.Echo(s_agent, "tcp_echo", T0, 10, 100,
+            _ => new EchoPacket(false, false, 20_000, 20_000), extraStreams: [builder.Build()]);
+        var forward = (RatioAcc)EvaluateOneBucket(chunk, "tcp.retrans.up").Items["tcp.retrans.up"];
+        var back = (RatioAcc)EvaluateOneBucket(chunk, "tcp.retrans.down").Items["tcp.retrans.down"];
+        Assert.Equal((1UL, 100UL), (forward.Numerator, forward.Denominator));
+        Assert.Equal((2UL, 200UL), (back.Numerator, back.Denominator));
+    }
+
+    [Fact]
     public void Connect_Outcomes_AreCountedByClass()
     {
         RawChunk chunk = ChunkFactory.Connect(
