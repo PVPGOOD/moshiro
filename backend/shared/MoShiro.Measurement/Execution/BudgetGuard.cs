@@ -148,7 +148,7 @@ public sealed class BudgetGuard
 
     private static long EstimatePps(string kindId, ParamValues values) => kindId switch
     {
-        "udp_echo" or "tcp_echo" => values.GetInt("rate_hz") * 2,
+        "udp_echo" or "tcp_echo" => Kinds.PeakRateHz(kindId, values) * 2,
         "icmp_echo" => values.GetInt("rate_hz") * 2,
         "udp_train" => (long)(values.GetNumber("mbps") * 1_000_000 / 8 / Math.Max(1, values.GetInt("size"))),
         "connect" => values.GetInt("per_minute") * 6 / 60,

@@ -160,10 +160,10 @@ public sealed class DialerSimulator : IAsyncDisposable
         _echoes.TryRemove(task.StreamId, out _);
         _quic.Unregister(task.StreamId);
 
-        var msg = new StreamBuilder(new StreamSpec("msg", [Col.Seq("seq"), Col.U16("size"), Col.TsDialer("t1"), Col.TsDialer("t4", nullable: true)]));
+        var msg = new StreamBuilder(new StreamSpec("msg", [Col.Seq("seq"), Col.U16("size"), Col.U16("w"), Col.TsDialer("t1"), Col.TsDialer("t4", nullable: true)]));
         foreach ((uint seq, long t1) in collector.Sent.OrderBy(p => p.Key))
         {
-            msg.Add(seq, size, t1, collector.Received.TryGetValue(seq, out long t4) ? t4 : null);
+            msg.Add(seq, size, 1, t1, collector.Received.TryGetValue(seq, out long t4) ? t4 : null);
         }
 
         RawChunkHeader header = Header("udp_echo", task.Id, null, null, startUtc, (int)Math.Max(1, count * interval.TotalMilliseconds), task.Params);
@@ -195,7 +195,7 @@ public sealed class DialerSimulator : IAsyncDisposable
         await stream.WriteAsync(auth, ct);
 
         long startUtc = TimeProvider.System.GetUtcNow().ToUnixTimeMilliseconds();
-        var msg = new StreamBuilder(new StreamSpec("msg", [Col.Seq("seq"), Col.U16("size"), Col.TsDialer("t1"), Col.TsDialer("t4", nullable: true)]));
+        var msg = new StreamBuilder(new StreamSpec("msg", [Col.Seq("seq"), Col.U16("size"), Col.U16("w"), Col.TsDialer("t1"), Col.TsDialer("t4", nullable: true)]));
         int received = 0;
         for (uint seq = 0; seq < count; seq++)
         {
@@ -207,7 +207,7 @@ public sealed class DialerSimulator : IAsyncDisposable
             byte[]? reply = await TcpWire.ReadMessageAsync(stream, ct);
             long? t4 = reply is not null && TcpWire.TryReadEchoBody(reply, out uint echoed, out _) && echoed == seq ? NowUs() : null;
             received += t4 is null ? 0 : 1;
-            msg.Add(seq, body.Length, t1, t4);
+            msg.Add(seq, body.Length, 1, t1, t4);
             await Task.Delay(interval, ct);
         }
 

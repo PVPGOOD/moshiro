@@ -186,6 +186,8 @@ public sealed class BlockSpec
 
     public long Int(string name) => Params.GetInt(name);
 
+    public double Number(string name) => Params.GetNumber(name);
+
     public bool Bool(string name) => Params.GetBool(name);
 
     /// <summary>参数或端口变化时调和器重启这个积木（不含流编号：Agent 的流编号每次重建都会重新分配）。</summary>
@@ -220,6 +222,9 @@ public sealed class BlockEnv
     public required Func<DataSession?> Session { get; init; }
 
     public QuicDatagramTransport? Datagrams { get; init; }
+
+    /// <summary>拨号方：这条线路在每个时刻（单调时钟，微秒）丢包的历史概率（0 到 1），自适应探测用它在高发时段提前升频；没有历史为 null。</summary>
+    public Func<long, double?>? LossPrior { get; init; }
 
     /// <summary>监听方的准入策略（限速等）；拨号方为 null。</summary>
     public IAdmission? Admission { get; init; }
@@ -257,6 +262,7 @@ public sealed class BlockEnv
             Log = Log,
             Session = () => session,
             Datagrams = Datagrams,
+            LossPrior = LossPrior,
             Admission = Admission,
             Counters = Counters,
             TcpListen = TcpListen,

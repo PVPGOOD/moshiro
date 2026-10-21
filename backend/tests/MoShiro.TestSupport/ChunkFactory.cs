@@ -48,7 +48,8 @@ public static class ChunkFactory
         Func<int, EchoPacket> packet,
         int durationMs = 10_000,
         IReadOnlyDictionary<string, JsonElement>? parameters = null,
-        IEnumerable<RawStream>? extraStreams = null)
+        IEnumerable<RawStream>? extraStreams = null,
+        Func<int, int>? weight = null)
     {
         var msg = new StreamBuilder(Kinds.Find(kind)!.FindStream("msg")!);
         for (int i = 0; i < count; i++)
@@ -58,7 +59,7 @@ public static class ChunkFactory
             long t2 = t1 + DialerOffsetUs + p.OwdUpUs;
             long t3 = t2 + p.ProcessUs;
             long t4 = t3 - DialerOffsetUs + p.OwdDownUs;
-            msg.Add(i, 64, t1, p.LostUp ? null : t2, p.LostUp ? null : t3, p.LostUp || p.LostDown ? null : t4);
+            msg.Add(i, 64, weight?.Invoke(i) ?? 1, t1, p.LostUp ? null : t2, p.LostUp ? null : t3, p.LostUp || p.LostDown ? null : t4);
         }
 
         var streams = new List<RawStream> { msg.Build() };

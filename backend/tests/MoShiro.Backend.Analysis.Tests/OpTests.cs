@@ -32,6 +32,25 @@ public sealed class OpTests
     }
 
     [Fact]
+    public void SampleWeights_KeepRttQuantilesAndLossTimeAveraged_WhenTheProbeRateChanges()
+    {
+        static EchoPacket At(int i) => new(LostUp: i % 20 < 2, LostDown: false, i % 10 < 2 ? 100_000 : 20_000, 20_000);
+
+        // 每 100 ms 一个包，每个权重 1；对照：只取偶数行，每 200 ms 一个包，每个权重 2——代表同样长的时间
+        RawChunk dense = ChunkFactory.Echo(s_agent, "udp_echo", T0, 100, 100, At);
+        RawChunk sparse = ChunkFactory.Echo(s_agent, "udp_echo", T0, 50, 200, i => At(i * 2), weight: _ => 2);
+
+        MetricSet d = EvaluateOneBucket(dense, "rtt", "loss.up", "loss.total");
+        MetricSet s = EvaluateOneBucket(sparse, "rtt", "loss.up", "loss.total");
+        var dr = (HistogramAcc)d.Items["rtt"];
+        var sr = (HistogramAcc)s.Items["rtt"];
+        Assert.Equal(dr.Count, sr.Count); // 稀疏的 45 个回复各按权重 2 累计，和密集的 90 个一样
+        Assert.Equal(dr.Quantile(0.5), sr.Quantile(0.5));
+        Assert.Equal(dr.Quantile(0.95), sr.Quantile(0.95));
+        Assert.Equal(((RatioAcc)d.Items["loss.up"]).Percent, ((RatioAcc)s.Items["loss.up"]).Percent);
+    }
+
+    [Fact]
     public void Loss_SeparatesUpAndDown()
     {
         RawChunk chunk = ChunkFactory.Echo(
