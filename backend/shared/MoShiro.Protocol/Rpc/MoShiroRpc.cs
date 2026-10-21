@@ -488,7 +488,7 @@ public sealed class ControlHealth
 /// <summary>任务层：测量自己使用的链路。TCP 类积木自带套接字和重拨，QUIC 数据通道由拨号方单独维护。</summary>
 public sealed class TaskHealth
 {
-    /// <summary>正在运行的 TCP 类线路积木数（tcp_echo、connect、hold、tcp_bulk）。</summary>
+    /// <summary>正在运行的 TCP 类线路积木数（tcp_ping、connect、hold、tcp_transfer）。</summary>
     [JsonPropertyName("tcp_blocks")]
     public int TcpBlocks { get; set; }
 
@@ -496,7 +496,7 @@ public sealed class TaskHealth
     public QuicHealth Quic { get; set; } = new();
 }
 
-/// <summary>QUIC 数据通道（udp_echo、udp_train 使用）的状态、握手统计和传输层统计。</summary>
+/// <summary>QUIC 数据通道（quic_ping、quic_stream 使用）的状态、握手统计和传输层统计。</summary>
 public sealed class QuicHealth
 {
     [JsonPropertyName("state")]

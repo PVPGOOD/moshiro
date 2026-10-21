@@ -55,7 +55,7 @@ public sealed class DialSession
         }
     }
 
-    private static bool IsTcpKind(string kind) => kind is "tcp_echo" or "connect" or "hold" or "tcp_bulk";
+    private static bool IsTcpKind(string kind) => kind is "tcp_ping" or "tcp_connect" or "tls_hold" or "tcp_transfer";
 
     /// <summary>调和线路任务：参数没有变化的积木继续运行，其余启动或停止。返回被拒绝的任务（不认识的 Kind、参数非法、超过上限）。</summary>
     public async Task<List<RejectedItem>> ApplyAsync(LineTaskSet set)
@@ -137,7 +137,7 @@ public sealed class DialSession
             return false;
         }
 
-        if (start.Kind == "udp_train")
+        if (start.Kind == "quic_stream")
         {
             double mbps = start.Params["mbps"].GetDouble();
             long size = start.Params["size"].GetInt64();
@@ -167,7 +167,7 @@ public sealed class DialSession
         }
 
         // 最后一批包（单向数据流）、最后几个回显的回复还在途中
-        await Task.Delay(TimeSpan.FromMilliseconds(phase.Kind == "udp_train" ? 200 : 300), BlockEnv.Time, ct);
+        await Task.Delay(TimeSpan.FromMilliseconds(phase.Kind == "quic_stream" ? 200 : 300), BlockEnv.Time, ct);
         await phase.Running.StopAsync();
         return phase.Running.Block.Flush(FlushMode.All, end.SentCount);
     }

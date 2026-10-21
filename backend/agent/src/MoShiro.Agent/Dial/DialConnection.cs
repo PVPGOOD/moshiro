@@ -11,7 +11,7 @@ using MoShiro.Protocol;
 namespace MoShiro.Agent;
 
 /// <summary>所有连接共用的东西。</summary>
-public sealed record DialEnv(NodeIdentity Identity, string NodeId, LimitsSection Limits, DialDirectory Directory, MonoClock Clock, TimeProvider Time, INodeLog Log);
+public sealed record DialEnv(NodeIdentity Identity, string NodeId, LimitsSection Limits, QuicSettings Quic, DialDirectory Directory, MonoClock Clock, TimeProvider Time, INodeLog Log);
 
 /// <summary>
 /// 与一个 Agent 的点对点连接，分两层：
@@ -170,7 +170,8 @@ public sealed class DialConnection : IDisposable
             new DataPlaneCounters(),
             _attemptLog,
             new IPEndPoint(remote.Address, quicPort),
-            agentKey);
+            agentKey,
+            _env.Quic);
         Volatile.Write(ref _activeDatagrams, datagrams);
         using CancellationTokenSource cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
 

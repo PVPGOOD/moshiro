@@ -219,7 +219,7 @@ public sealed class TrainDialer : BlockBase
                 [FragmentKeys.SeqTo] = Number(to),
             };
             Env.Fragments!.Ship(
-                "udp_train",
+                "quic_stream",
                 Spec.Scope,
                 fragments == 0 ? [pkt, _step.Cut(0, 1, includeKey: false)] : [pkt],
                 parameters,
