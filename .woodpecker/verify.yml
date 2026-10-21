@@ -20,6 +20,7 @@ steps:
     commands:
       - sh -n packaging/openwrt/install.sh
       - bash -n ci/publish-openwrt.sh
+      - python3 scripts/test-linux-agent-build.py
       - python3 scripts/test-openwrt-updater.py
   - name: backend-tests
     image: bash

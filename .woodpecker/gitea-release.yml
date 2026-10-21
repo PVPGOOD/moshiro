@@ -14,6 +14,7 @@ when:
 
 depends_on:
   - linux-release
+  - linux-agent
   - windows-release
 
 steps:
@@ -31,7 +32,7 @@ steps:
       RELEASE_SIGNING_KEY:
         from_secret: release_signing_key
     commands:
-      - bash ci/release-node-images.sh
+      - python3 ci/run-with-timeout.py 900 bash ci/release-node-images.sh
     depends_on: []
 
   - name: publish-gitea-release

@@ -35,10 +35,6 @@ function New-TarGzArchive([string]$SourceDirectory, [string]$ArchivePath, [strin
 
 try {
     $targets = @(
-        @{ Rid = 'linux-x64'; Os = 'linux'; Arch = 'amd64'; Windows = $false },
-        @{ Rid = 'linux-arm64'; Os = 'linux'; Arch = 'arm64'; Windows = $false },
-        @{ Rid = 'linux-musl-x64'; Os = 'linux'; Arch = 'musl-amd64'; Windows = $false },
-        @{ Rid = 'linux-musl-arm64'; Os = 'linux'; Arch = 'musl-arm64'; Windows = $false },
         @{ Rid = 'osx-x64'; Os = 'macos'; Arch = 'x64'; Windows = $false },
         @{ Rid = 'osx-arm64'; Os = 'macos'; Arch = 'arm64'; Windows = $false },
         @{ Rid = 'win-x64'; Os = 'windows'; Arch = 'amd64'; Windows = $true },
@@ -56,21 +52,11 @@ try {
             }
         }
 
-        $quicRuntimeDirectory = $null
-        if ($target.Os -eq 'linux') {
-            $quicRuntimeDirectory = Join-Path $root ".release\quic-runtime\$($target.Rid)"
-            & (Join-Path $PSScriptRoot 'Bundle-QuicRuntime.ps1') -RuntimeIdentifier $target.Rid -Destination $quicRuntimeDirectory
-            if ($LASTEXITCODE -and $LASTEXITCODE -ne 0) { throw "Could not bundle QUIC runtime for $($target.Rid)." }
-        }
-
         foreach ($role in @('agent')) {
             $stage = Join-Path $root ".release\stage\$($target.Rid)\$role"
             $null = New-Item -ItemType Directory -Force -Path $stage
             $extension = if ($target.Windows) { '.exe' } else { '' }
             Copy-Item -LiteralPath (Join-Path (Join-Path $root ".release\publish\$($target.Rid)\$role") "moshiro-$role$extension") -Destination $stage
-            if ($quicRuntimeDirectory) {
-                Copy-Item -Path (Join-Path $quicRuntimeDirectory '*.so.*') -Destination $stage -ErrorAction Stop
-            }
             Copy-Item -LiteralPath (Join-Path $root 'LICENSE') -Destination $stage
             Copy-Item -LiteralPath (Join-Path $root "backend\$role\README.md") -Destination $stage
 
@@ -78,20 +64,7 @@ try {
             $enrollName = if ($target.Windows) { 'fleet-enroll.exe' } else { 'fleet-enroll' }
             Copy-Item -LiteralPath (Join-Path $enrollDirectory $enrollName) -Destination $stage
             $executables += $enrollName
-            if ($target.Os -eq 'linux') {
-                Copy-Item -LiteralPath (Join-Path $root 'packaging/install.sh') -Destination $stage
-                $executables += 'install.sh'
-                $systemd = Join-Path $stage 'systemd'
-                $null = New-Item -ItemType Directory -Force -Path $systemd
-                Copy-Item -LiteralPath (Join-Path $root "packaging/systemd/moshiro-$role.service") -Destination $systemd
-                if ($role -eq 'agent') {
-                    $openwrt = Join-Path $stage 'openwrt'
-                    $null = New-Item -ItemType Directory -Force -Path $openwrt
-                    Copy-Item -LiteralPath (Join-Path $root 'packaging/openwrt/moshiro-agent.init') -Destination $openwrt
-                    Copy-Item -LiteralPath (Join-Path $root 'packaging/openwrt/moshiro.keep') -Destination $openwrt
-                }
-            }
-            elseif ($target.Os -eq 'macos') {
+            if ($target.Os -eq 'macos') {
                 @'
 This macOS NativeAOT binary is not signed with a Developer ID certificate and
 has not been notarized by Apple. Apple Silicon builds receive an ad-hoc code
@@ -172,6 +145,11 @@ else {
         }
         $runspacePool.Close()
         $runspacePool.Dispose()
+    }
+    # Packaging starts after every producer has finished; uploaded outputs are disposable.
+    foreach ($directory in @('publish', 'build', 'stage', 'packages')) {
+        $path = Join-Path $root ".release\$directory"
+        if (Test-Path -LiteralPath $path) { Remove-Item -LiteralPath $path -Recurse -Force }
     }
 }
 finally {

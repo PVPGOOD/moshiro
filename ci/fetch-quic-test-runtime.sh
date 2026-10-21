@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Prepare the native MsQuic runtime for in-process Agent tests.
+# Prepare the glibc MsQuic sidecars for Agent packages and in-process tests.
 # Debian packages are extracted locally (no root install); downloads live in
 # the persistent backend test cache so fast and slow workflows reuse them.
 set -euo pipefail
@@ -9,16 +9,16 @@ runtime="$cache/runtime"
 downloads="$cache/downloads"
 mkdir -p "$runtime" "$downloads"
 
-if command -v apk >/dev/null 2>&1; then
+if [[ -z "${2:-}" ]] && command -v apk >/dev/null 2>&1; then
   # The Alpine test image installs runtime libraries into the normal loader path.
   apk add --no-cache libmsquic numactl lttng-ust zlib >/dev/null
   exit 0
 fi
 
-case "$(uname -m)" in
-  x86_64) deb_arch=amd64 ;;
+case "${2:-$(uname -m)}" in
+  x86_64|amd64) deb_arch=amd64 ;;
   aarch64|arm64) deb_arch=arm64 ;;
-  *) echo "unsupported architecture for QUIC test runtime: $(uname -m)" >&2; exit 2 ;;
+  *) echo "unsupported architecture for QUIC runtime: ${2:-$(uname -m)}" >&2; exit 2 ;;
 esac
 
 download() {

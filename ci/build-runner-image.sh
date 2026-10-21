@@ -31,4 +31,17 @@ mv "$cache/nativeaot-builder.key.tmp" "$cache/nativeaot-builder.key"
 podman build --layers --pull=missing --isolation chroot --network host \
   --build-arg "NATIVEAOT_BUILDER_IMAGE=$builder_image" \
   -f "$root/packaging/container/Woodpecker.Agent.Containerfile" -t "$runner_image" "$cache/context"
+python3 - "$cache" "$archive" <<'PYCODE'
+from pathlib import Path
+import sys
+cache, active = Path(sys.argv[1]), Path(sys.argv[2])
+archives = sorted(cache.glob('nativeaot-builder-*.oci'), key=lambda p: p.stat().st_mtime, reverse=True)
+previous = next((path for path in archives if path != active), None)
+keep = {active, previous}
+for path in archives:
+    if path not in keep:
+        path.unlink()
+for path in cache.glob('nativeaot-builder-*.oci.tmp'):
+    path.unlink()
+PYCODE
 echo "built $runner_image; unchanged tool layers are reused"

@@ -15,89 +15,24 @@ when:
 concurrency: 1
 
 steps:
-  - name: build-linux-x64-agent
+  - name: build-macos-x64-agent
     image: powershell
     environment: &build-environment
       GITEA_BASE: http://localhost:3100
       GITEA_TOKEN:
         from_secret: gitea_token
       NUGET_PACKAGES: 'C:\Users\JustMe-NAS\.nuget\packages'
-      MOSHIRO_QUIC_CACHE: 'C:\Users\JustMe-NAS\.nuget\moshiro-quic-runtime'
-      RID: linux-x64
+      RID: osx-x64
       COMPONENT: agent
     commands: &build-commands
       - Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass -Force
       - ./ci/release-cross-platform.ps1 -RuntimeIdentifier $env:RID -Component $env:COMPONENT
     depends_on: []
 
-  - name: build-linux-x64-enroll
-    image: powershell
-    environment: &rid-linux-x64-enroll
-      <<: *build-environment
-      COMPONENT: fleet-enroll
-    commands: *build-commands
-    depends_on: []
-
-  - name: build-linux-arm64-agent
-    image: powershell
-    environment: &rid-linux-arm64-agent
-      <<: *build-environment
-      RID: linux-arm64
-    commands: *build-commands
-    depends_on: []
-
-  - name: build-linux-arm64-enroll
-    image: powershell
-    environment: &rid-linux-arm64-enroll
-      <<: *rid-linux-arm64-agent
-      COMPONENT: fleet-enroll
-    commands: *build-commands
-    depends_on: []
-
-  - name: build-linux-musl-x64-agent
-    image: powershell
-    environment: &rid-linux-musl-x64-agent
-      <<: *build-environment
-      RID: linux-musl-x64
-    commands: *build-commands
-    depends_on: []
-
-  - name: build-linux-musl-x64-enroll
-    image: powershell
-    environment: &rid-linux-musl-x64-enroll
-      <<: *rid-linux-musl-x64-agent
-      COMPONENT: fleet-enroll
-    commands: *build-commands
-    depends_on: []
-
-  - name: build-linux-musl-arm64-agent
-    image: powershell
-    environment: &rid-linux-musl-arm64-agent
-      <<: *build-environment
-      RID: linux-musl-arm64
-    commands: *build-commands
-    depends_on: []
-
-  - name: build-linux-musl-arm64-enroll
-    image: powershell
-    environment: &rid-linux-musl-arm64-enroll
-      <<: *rid-linux-musl-arm64-agent
-      COMPONENT: fleet-enroll
-    commands: *build-commands
-    depends_on: []
-
-  - name: build-macos-x64-agent
-    image: powershell
-    environment: &rid-macos-x64-agent
-      <<: *build-environment
-      RID: osx-x64
-    commands: *build-commands
-    depends_on: []
-
   - name: build-macos-x64-enroll
     image: powershell
     environment: &rid-macos-x64-enroll
-      <<: *rid-macos-x64-agent
+      <<: *build-environment
       COMPONENT: fleet-enroll
     commands: *build-commands
     depends_on: []
@@ -157,14 +92,6 @@ steps:
       - Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass -Force
       - ./ci/package-cross-platform.ps1
     depends_on:
-      - build-linux-x64-agent
-      - build-linux-x64-enroll
-      - build-linux-arm64-agent
-      - build-linux-arm64-enroll
-      - build-linux-musl-x64-agent
-      - build-linux-musl-x64-enroll
-      - build-linux-musl-arm64-agent
-      - build-linux-musl-arm64-enroll
       - build-macos-x64-agent
       - build-macos-x64-enroll
       - build-macos-arm64-agent
