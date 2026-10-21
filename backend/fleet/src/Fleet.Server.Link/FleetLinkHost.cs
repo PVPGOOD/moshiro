@@ -24,8 +24,10 @@ public sealed class FleetLinkHost : IFleetConnections, IStateNotifier
         IEnumerable<IInbox> inboxes,
         IEnumerable<INodeEventSink> sinks,
         FleetRouter router,
-        IServerIdentity? serverIdentity = null)
+        IServerIdentity? serverIdentity = null,
+        IFleetVersionPolicy? versionPolicy = null)
     {
+        VersionPolicy = versionPolicy;
         ServerIdentity = serverIdentity;
         Store = store;
         Options = options;
@@ -42,6 +44,8 @@ public sealed class FleetLinkHost : IFleetConnections, IStateNotifier
 
     /// <summary>服务器的身份密钥；没有时节点连接用旧的明文认证。</summary>
     internal IServerIdentity? ServerIdentity { get; }
+
+    internal IFleetVersionPolicy? VersionPolicy { get; }
 
     internal FleetServerOptions Options { get; }
 

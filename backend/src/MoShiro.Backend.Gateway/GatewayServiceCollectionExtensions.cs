@@ -16,6 +16,7 @@ public static class GatewayServiceCollectionExtensions
     public static IServiceCollection AddMoShiroGateway(this IServiceCollection services)
     {
         services.AddSingleton<IAgentGateway, FleetGateway>();
+        services.AddSingleton<IFleetVersionPolicy, BackendVersionPolicy>();
         services.AddHostedService<ConnectionShutdown>();
         services.AddFleetEnrollment();
         services.AddFleetServer(options => options.NodeIdPrefix = AgentIds.Prefix)
@@ -43,4 +44,12 @@ public static class GatewayServiceCollectionExtensions
                 MoShiroJsonContext.Default.TestStatusParams,
                 (context, parameters, ct) => services.GetRequiredService<TestService>().OnStatusAsync(context.Node.Id, parameters, ct));
     }
+}
+
+/// <summary>握手时的版本要求：告诉 Agent 面板的版本，并要求 Agent 不低于配置的最低版本。</summary>
+internal sealed class BackendVersionPolicy(BackendOptions options) : IFleetVersionPolicy
+{
+    public string? ServerVersion => BuildInfo.Version;
+
+    public string? MinNodeVersion => string.IsNullOrWhiteSpace(options.MinAgentVersion) ? null : options.MinAgentVersion;
 }

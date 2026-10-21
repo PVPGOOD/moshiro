@@ -60,6 +60,9 @@ public sealed class BackendOptions
 
     public int LoginAttemptsPerMinute { get; set; } = 10;
 
+    /// <summary>Agent 至少要是哪个版本才能连上（如 <c>0.4.2-dev.80</c>）；空 = 不要求。低于它的 Agent 握手时被拒绝，5 秒后重试（它可能正在更新）。环境变量 <c>MoShiro__MinAgentVersion</c>。</summary>
+    public string? MinAgentVersion { get; set; }
+
     public int RawRetentionDays { get; set; } = 30;
 
     public int TestRawRetentionDays { get; set; } = 90;
