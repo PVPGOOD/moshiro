@@ -6,7 +6,6 @@ binaries="${2:?}"; destination="${3:?}"
 case "$rid" in
   linux-x64) suffix=amd64 ;;
   linux-arm64) suffix=arm64 ;;
-  linux-musl-x64) suffix=musl-amd64 ;;
   linux-musl-arm64) suffix=musl-arm64 ;;
   *) echo "unsupported Linux RID: $rid" >&2; exit 2 ;;
 esac

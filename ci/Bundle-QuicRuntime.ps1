@@ -1,6 +1,6 @@
 param(
     [Parameter(Mandatory)]
-    [ValidateSet('linux-x64', 'linux-arm64', 'linux-musl-x64', 'linux-musl-arm64')]
+    [ValidateSet('linux-x64', 'linux-arm64', 'linux-musl-arm64')]
     [string]$RuntimeIdentifier,
     [Parameter(Mandatory)]
     [string]$Destination

@@ -5,7 +5,7 @@ set -euo pipefail
 channel="${1:?usage: publish-openwrt.sh <dev|release> <rid> <binary-directory>}"
 rid="${2:?}"; source_dir="${3:?}"
 [[ "$channel" == dev || "$channel" == release ]] || exit 2
-[[ "$rid" == linux-musl-arm64 || "$rid" == linux-musl-x64 ]] || exit 2
+[[ "$rid" == linux-musl-arm64 ]] || exit 2
 if [[ "$channel" == release ]]; then
   [[ "${CI_COMMIT_TAG:-}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo 'release feed requires a stable version tag' >&2; exit 2; }
 else
