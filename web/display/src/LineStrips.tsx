@@ -1,4 +1,4 @@
-import { useRef, useState, type MouseEvent } from 'react'
+import { useRef, useState, type CSSProperties, type MouseEvent } from 'react'
 import { api } from '@shared/api/client'
 import type { SeriesDto } from '@shared/api/types'
 import { fmtMs, fmtPct } from '@shared/format'
@@ -21,6 +21,24 @@ type Level = 'ok' | 'warn' | 'bad' | 'none'
 const levelOf = (loss: number | null | undefined): Level => (loss === null || loss === undefined ? 'none' : loss <= 0.5 ? 'ok' : loss < 3 ? 'warn' : 'bad')
 
 const clock = (ms: number, showDate: boolean) => new Date(ms).toLocaleString('zh-CN', { ...(showDate ? { month: '2-digit', day: '2-digit' } : {}), hour: '2-digit', minute: '2-digit', hour12: false })
+
+const hhmm = (ms: number) => new Date(ms).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', hour12: false })
+
+/** 时间轴刻度：在整点（或整半点、整几小时）的格子边界上画一条细线并标时间，最多约 6 个；零点那条标日期。 */
+function axisTicks(t: number[], stepMin: number, hours: number): { pos: number; label: string }[] {
+  if (t.length === 0) return []
+  const interval = [30, 60, 120, 180, 360, 720, 1440].find((m) => (hours * 60) / m <= 6) ?? 1440
+  const offset = new Date(t[0]).getTimezoneOffset() * 60_000
+  const ticks: { pos: number; label: string }[] = []
+  for (let i = 0; i <= t.length; i++) {
+    const at = i < t.length ? t[i] : t[t.length - 1] + stepMin * 60_000
+    if (Math.round((at - offset) / 60_000) % interval !== 0) continue
+    const day = new Date(at)
+    const label = day.getHours() === 0 && day.getMinutes() === 0 ? `${String(day.getMonth() + 1).padStart(2, '0')}-${String(day.getDate()).padStart(2, '0')}` : hhmm(at)
+    ticks.push({ pos: (i / t.length) * 100, label })
+  }
+  return ticks
+}
 
 interface Props {
   lineId: string
@@ -62,21 +80,37 @@ export function LineStrips({ lineId, dialer, listener, range, m }: Props) {
   const lossDown = col('loss.down')
   const retransUp = col('tcp.retrans.up')
   const retransDown = col('tcp.retrans.down')
+  // 最后一格是还没走完的时间段：统计要等这一格结束才有值，不能当成「没有数据」
+  const lastIndex = t.length - 1
+  const pendingLast = Boolean(s?.edge_partial.last) && lastIndex >= 0 && [lossUp, lossDown, retransUp, retransDown].every((c) => c[lastIndex] === null || c[lastIndex] === undefined)
+  const ticks = axisTicks(t, info.stepMin, info.hours)
   const lossText = (v: number | null | undefined) => (v === null || v === undefined ? '丢包 —' : `${fmtPct(v)} 丢包`)
   const retransText = (v: number | null | undefined) => (v === null || v === undefined ? '重传 —' : `${fmtPct(v)} 重传`)
+  const cells = s ? Math.max(t.length, 1) : common.cells
   const cellsOf = (values: (number | null)[]) => (s ? values : Array.from({ length: common.cells }, () => null))
-  // 一个方向下的一行：协议名、数值徽标和质量点阵。
-  const row = (id: string, proto: string, label: string, value: number | null | undefined, text: string, values: (number | null)[]) => (
+  // 一个方向下的一行：协议名、质量点阵和数值徽标，三列和同一方向的另一行对齐。
+  const row = (id: string, gridRow: number, proto: string, label: string, value: number | null | undefined, text: string, values: (number | null)[]) => (
     <div className="line-mini-row" key={id}>
-      <div className="line-mini-direction-head" title={`${proto} ${label}`}>
-        <span>{proto}</span>
-        <span className={`line-mini-badge ${levelOf(value)}`}>{text}</span>
-      </div>
-      <div className="bars" role="img" aria-label={`近 ${common.hoursText}每 ${common.stepText}的 ${proto} ${label}`}>
+      <span className="line-mini-proto" style={{ gridRow }} title={`${proto} ${label}`}>{proto}</span>
+      <div className="bars" style={{ gridRow, '--cells': cells } as CSSProperties} role="img" aria-label={`近 ${common.hoursText}每 ${common.stepText}的 ${proto} ${label}`}>
         {cellsOf(values).map((v, i) => (
-          <span key={`${id}-${t[i] ?? i}`} className={`bar ${s ? levelOf(v) : 'none'}${hover === i ? ' on' : ''}`} />
+          <span key={`${id}-${t[i] ?? i}`} className={`bar ${s ? levelOf(v) : 'none'}${pendingLast && i === lastIndex ? ' pending' : ''}${hover === i ? ' on' : ''}`} />
         ))}
       </div>
+      <span className={`line-mini-badge ${levelOf(value)}`} style={{ gridRow }}>{text}</span>
+    </div>
+  )
+  const direction = (id: string, route: string, title: string, rows: ReturnType<typeof row>[]) => (
+    <div className="line-mini-direction" key={id}>
+      <div className="line-mini-route" title={title}>{route}</div>
+      {rows}
+      {ticks.length > 0 ? (
+        <div className="line-mini-axis" aria-hidden="true">
+          {ticks.map((tick) => (
+            <span key={tick.pos} style={{ left: `${tick.pos}%` }}>{tick.label}</span>
+          ))}
+        </div>
+      ) : null}
     </div>
   )
   return (
@@ -89,16 +123,14 @@ export function LineStrips({ lineId, dialer, listener, range, m }: Props) {
           <small>悬停看 p95 / p99</small>
           {series.error ? <span className="line-mini-badge bad" title={`上一次取数失败：${series.error.message}`}>数据未更新</span> : null}
         </div>
-        <div className="line-mini-direction">
-          <div className="line-mini-route" title={`去程：${dialer} → ${listener}`}>{dialer} → {listener}</div>
-          {row('up-quic', 'QUIC', '去程丢包', m['loss.up'], lossText(m['loss.up']), lossUp)}
-          {row('up-tcp', 'TCP', '去程重传', m['tcp.retrans.up'], retransText(m['tcp.retrans.up']), retransUp)}
-        </div>
-        <div className="line-mini-direction">
-          <div className="line-mini-route" title={`回程：${listener} → ${dialer}`}>{listener} → {dialer}</div>
-          {row('down-quic', 'QUIC', '回程丢包', m['loss.down'], lossText(m['loss.down']), lossDown)}
-          {row('down-tcp', 'TCP', '回程重传', m['tcp.retrans.down'], retransText(m['tcp.retrans.down']), retransDown)}
-        </div>
+        {direction('up', `${dialer} → ${listener}`, `去程：${dialer} → ${listener}`, [
+          row('up-quic', 2, 'QUIC', '去程丢包', m['loss.up'], lossText(m['loss.up']), lossUp),
+          row('up-tcp', 3, 'TCP', '去程重传', m['tcp.retrans.up'], retransText(m['tcp.retrans.up']), retransUp),
+        ])}
+        {direction('down', `${listener} → ${dialer}`, `回程：${listener} → ${dialer}`, [
+          row('down-quic', 2, 'QUIC', '回程丢包', m['loss.down'], lossText(m['loss.down']), lossDown),
+          row('down-tcp', 3, 'TCP', '回程重传', m['tcp.retrans.down'], retransText(m['tcp.retrans.down']), retransDown),
+        ])}
       </div>
       <div className={`pop num${hover !== null && at !== null ? ' open' : ''}`} role="tooltip" aria-hidden={hover === null}>
         {at !== null ? (
@@ -106,6 +138,7 @@ export function LineStrips({ lineId, dialer, listener, range, m }: Props) {
             <b className="pop-time">
               {clock(t[at], info.hours >= 24)}–{clock(t[at] + info.stepMin * 60_000, info.hours >= 24)}
             </b>
+            {pendingLast && at === lastIndex ? <span className="pop-note">这一格还没走完，结束后才有统计</span> : <>
             <div className="pop-group">
               <span className="pop-name">QUIC Datagram</span>
               <span>RTT p50 <em>{fmtMs(col('rtt.p50')[at])}</em></span>
@@ -130,6 +163,7 @@ export function LineStrips({ lineId, dialer, listener, range, m }: Props) {
                 RTT p50 <em>{fmtMs(col('tcp.rtt.p50')[at])}</em>
               </span>
             </div>
+            </>}
           </>
         ) : null}
       </div>
