@@ -1897,7 +1897,7 @@
         "tags": [
           "admin-nodes"
         ],
-        "summary": "Recent runtime logs of a node",
+        "summary": "Recent runtime logs of a node: pulled from the node when it is online, otherwise what the backend kept",
         "operationId": "node_runtime_logs",
         "parameters": [
           {

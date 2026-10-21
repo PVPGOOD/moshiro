@@ -508,7 +508,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Recent runtime logs of a node */
+        /** Recent runtime logs of a node: pulled from the node when it is online, otherwise what the backend kept */
         get: operations["node_runtime_logs"];
         put?: never;
         post?: never;
