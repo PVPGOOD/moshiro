@@ -26,7 +26,7 @@ steps:
     environment:
       NUGET_PACKAGES: /home/justme/woodpecker/cache/nuget/packages
     commands:
-      - python3 ci/run-with-timeout.py 3600 bash ci/restore-linux-dependencies.sh dev
+      - python3 ci/guard-step.py restore-linux-dependencies 3600 bash ci/restore-linux-dependencies.sh dev
     depends_on: []
 
   - name: build-linux-amd64-backend
@@ -41,7 +41,7 @@ steps:
       RELEASE_SIGNING_KEY:
         from_secret: release_signing_key
     commands:
-      - python3 ci/run-with-timeout.py 1800 bash ci/build-dev-image.sh backend
+      - python3 ci/guard-step.py build-linux-amd64-backend 1800 bash ci/build-dev-image.sh backend
     depends_on:
       - restore-linux-dependencies
 
@@ -54,7 +54,7 @@ steps:
       RELEASE_SIGNING_KEY:
         from_secret: release_signing_key
     commands:
-      - python3 ci/run-with-timeout.py 3600 bash ci/build-linux-agent.sh linux-musl-arm64
+      - python3 ci/guard-step.py build-arm64-agent-musl 3600 bash ci/build-linux-agent.sh linux-musl-arm64
     depends_on:
       - restore-linux-dependencies
 
@@ -67,7 +67,7 @@ steps:
       RELEASE_SIGNING_KEY:
         from_secret: release_signing_key
     commands:
-      - python3 ci/run-with-timeout.py 3600 bash ci/build-linux-agent.sh linux-x64
+      - python3 ci/guard-step.py build-amd64-agent 3600 bash ci/build-linux-agent.sh linux-x64
     depends_on:
       - restore-linux-dependencies
 
@@ -80,7 +80,7 @@ steps:
       RELEASE_SIGNING_KEY:
         from_secret: release_signing_key
     commands:
-      - python3 ci/run-with-timeout.py 3600 bash ci/build-linux-agent.sh linux-arm64
+      - python3 ci/guard-step.py build-arm64-agent 3600 bash ci/build-linux-agent.sh linux-arm64
     depends_on:
       - restore-linux-dependencies
 
@@ -98,7 +98,7 @@ steps:
       RELEASE_SIGNING_KEY:
         from_secret: release_signing_key
     commands:
-      - python3 ci/run-with-timeout.py 900 bash ci/release-node-images.sh
+      - python3 ci/guard-step.py publish-agent-images 900 bash ci/release-node-images.sh
     depends_on:
       - build-amd64-agent
       - build-arm64-agent-musl
@@ -110,7 +110,7 @@ steps:
     environment:
       NUGET_PACKAGES: /home/justme/woodpecker/cache/nuget/packages
     commands:
-      - bash ci/verify-backend.sh slow
+      - python3 ci/guard-step.py backend-e2e-tests 1500 bash ci/verify-backend.sh slow
     depends_on:
       - publish-agent-images
       - build-linux-amd64-backend

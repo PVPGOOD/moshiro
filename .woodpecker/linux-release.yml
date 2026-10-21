@@ -23,9 +23,7 @@ steps:
       NPM_CONFIG_CACHE: /home/justme/.npm
     commands:
       # 版本取自 tag：先写进工作区（仓库里的版本号只是占位），前端才会带上对的版本
-      - bash ci/version.sh apply
-      - npm ci --prefix web --prefer-offline
-      - timeout 600 npm run build --prefix web
+      - python3 ci/guard-step.py web-build 900 bash ci/build-release-web.sh
     depends_on: []
 
   - name: restore-linux-dependencies
@@ -33,7 +31,7 @@ steps:
     environment:
       NUGET_PACKAGES: /home/justme/woodpecker/cache/nuget/packages
     commands:
-      - python3 ci/run-with-timeout.py 1800 bash ci/restore-linux-dependencies.sh release
+      - python3 ci/guard-step.py restore-linux-dependencies 1800 bash ci/restore-linux-dependencies.sh release
     depends_on:
       - web-build
 
@@ -46,7 +44,7 @@ steps:
       ZOT_SECRET:
         from_secret: zot_secret
     commands:
-      - bash ci/release-linux.sh amd64 backend
+      - python3 ci/guard-step.py linux-amd64-backend 1800 bash ci/release-linux.sh amd64 backend
     depends_on:
       - restore-linux-dependencies
 
@@ -59,7 +57,7 @@ steps:
       ZOT_SECRET:
         from_secret: zot_secret
     commands:
-      - bash ci/release-linux.sh arm64 backend
+      - python3 ci/guard-step.py linux-arm64-backend 1800 bash ci/release-linux.sh arm64 backend
     depends_on:
       - restore-linux-dependencies
 
@@ -75,7 +73,7 @@ steps:
       RELEASE_SIGNING_KEY:
         from_secret: release_signing_key
     commands:
-      - bash ci/index-backend-image.sh
+      - python3 ci/guard-step.py backend-multiarch-index 900 bash ci/index-backend-image.sh
     depends_on:
       - linux-amd64-backend
       - linux-arm64-backend

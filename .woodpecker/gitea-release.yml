@@ -32,7 +32,7 @@ steps:
       RELEASE_SIGNING_KEY:
         from_secret: release_signing_key
     commands:
-      - python3 ci/run-with-timeout.py 900 bash ci/release-node-images.sh
+      - python3 ci/guard-step.py publish-agent-oci 900 bash ci/release-node-images.sh
     depends_on: []
 
   - name: publish-gitea-release
@@ -44,6 +44,6 @@ steps:
       RELEASE_SIGNING_KEY:
         from_secret: release_signing_key
     commands:
-      - bash ci/publish-gitea-release.sh
+      - python3 ci/guard-step.py publish-gitea-release 1800 bash ci/publish-gitea-release.sh
     depends_on:
       - publish-agent-oci

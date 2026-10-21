@@ -21,4 +21,4 @@ steps:
       NPM_CONFIG_CACHE: /home/justme/.npm
     commands:
       # node_modules 按锁文件哈希缓存，展示端和管理端并行构建，再检查 CSS，见 ci/web-build.sh
-      - bash ci/web-build.sh
+      - python3 ci/guard-step.py web-build 900 bash ci/web-build.sh

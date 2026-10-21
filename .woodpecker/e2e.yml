@@ -29,4 +29,4 @@ steps:
       NUGET_PACKAGES: /home/justme/woodpecker/cache/nuget/packages
     commands:
       # 标了 Category=Slow 的端到端测试，见 ci/verify-backend.sh
-      - bash ci/verify-backend.sh slow
+      - python3 ci/guard-step.py backend-e2e-tests 1500 bash ci/verify-backend.sh slow

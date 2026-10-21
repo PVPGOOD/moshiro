@@ -21,7 +21,7 @@ steps:
     environment:
       NUGET_PACKAGES: /home/justme/woodpecker/cache/nuget/packages
     commands:
-      - python3 ci/run-with-timeout.py 3600 bash ci/restore-linux-dependencies.sh agent
+      - python3 ci/guard-step.py restore-linux-dependencies 3600 bash ci/restore-linux-dependencies.sh agent
     depends_on: []
 
   - name: build-arm64-agent-musl
@@ -33,7 +33,7 @@ steps:
       RELEASE_SIGNING_KEY:
         from_secret: release_signing_key
     commands:
-      - python3 ci/run-with-timeout.py 3600 bash ci/build-linux-agent.sh linux-musl-arm64
+      - python3 ci/guard-step.py build-arm64-agent-musl 3600 bash ci/build-linux-agent.sh linux-musl-arm64
     depends_on:
       - restore-linux-dependencies
 
@@ -46,7 +46,7 @@ steps:
       RELEASE_SIGNING_KEY:
         from_secret: release_signing_key
     commands:
-      - python3 ci/run-with-timeout.py 3600 bash ci/build-linux-agent.sh linux-x64
+      - python3 ci/guard-step.py build-amd64-agent 3600 bash ci/build-linux-agent.sh linux-x64
     depends_on:
       - restore-linux-dependencies
 
@@ -59,6 +59,6 @@ steps:
       RELEASE_SIGNING_KEY:
         from_secret: release_signing_key
     commands:
-      - python3 ci/run-with-timeout.py 3600 bash ci/build-linux-agent.sh linux-arm64
+      - python3 ci/guard-step.py build-arm64-agent 3600 bash ci/build-linux-agent.sh linux-arm64
     depends_on:
       - restore-linux-dependencies
