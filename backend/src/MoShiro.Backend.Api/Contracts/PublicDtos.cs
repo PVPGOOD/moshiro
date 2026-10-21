@@ -52,7 +52,8 @@ public sealed record QuicLineHealthDto(
     string State = "connecting",
     int RetryAttempt = 0,
     long? RetryInMs = null,
-    string ControlState = "dialing");
+    string ControlState = "dialing",
+    DateTimeOffset? ControlDownSince = null);
 
 public sealed record OverviewDto(string Range, DateTimeOffset From, DateTimeOffset To, string Step, string Source, bool Degraded, IReadOnlyList<OverviewLineDto> Lines);
 

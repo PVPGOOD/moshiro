@@ -53,7 +53,7 @@ public static class Mappers
                 QuicState.Retrying => "retry_wait",
                 QuicState.Idle => "idle",
                 _ => "connecting",
-            }, quic.RetryAttempt, quic.RetryInMs, ControlStateName(link.Control.State));
+            }, quic.RetryAttempt, quic.RetryInMs, ControlStateName(link.Control.State), Time(snapshot.DownSinceMs));
     }
 
     private static string ControlStateName(ControlState state) => state switch

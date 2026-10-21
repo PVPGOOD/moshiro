@@ -8774,7 +8774,8 @@
           "control_state": {
             "type": "string",
             "default": "dialing"
-          }
+          },
+          "control_down_since": {}
         }
       },
       "RawChunkMetaDto": {

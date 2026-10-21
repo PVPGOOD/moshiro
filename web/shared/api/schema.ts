@@ -2120,6 +2120,7 @@ export interface components {
             retry_in_ms?: null | number | string;
             /** @default dialing */
             control_state: string;
+            control_down_since?: unknown;
         };
         RawChunkMetaDto: {
             chunk_id: string;
