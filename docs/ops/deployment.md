@@ -112,7 +112,7 @@ Pull request 和 `main` 的 push 会跑三个 workflow：
 
 - `verify`：后端的快测试（除了标了 `Category=Slow` 的全部，约 20 秒）；
 - `web-build`：前端构建和 CSS 检查，和 `verify` 并行（约 15 秒）；
-- 标了 `Category=Slow` 的端到端测试（真实时间的 Hy2 阶梯、IPv6 和真探针的几条，一百来秒）：带 `[CI]` 的推送，在 `dev-image` 里等三个镜像都构建、推送完再跑（不和 NativeAOT 编译抢内存——同时跑过一次，Backend 的 AOT 编译被内存不足杀掉了）；PR 和没带 `[CI]` 的推送由 `e2e` workflow 在 `verify` 之后跑。失败照样红，但不影响已经推出去的镜像。
+- 标了 `Category=Slow` 的端到端测试（真实时间的 Hy2 阶梯、IPv6 和真探针的几条，一百来秒）：只在 PR 和没带 `[CI]` 的推送上由 `e2e` workflow 在 `verify` 之后跑；带 `[CI]` 的推送只出镜像。
 
 后端测试用增量编译（`ci/verify-backend.sh`）：源码按内容同步到 CI 主机上一个固定目录，保留 `obj/bin`，只重编译变了的项目；同一时间只有一条流水线用这份缓存。失败的测试会单独重跑（最多两次），重跑通过算通过。给新的慢测试打标记：`[Trait("Category", "Slow")]`。
 
