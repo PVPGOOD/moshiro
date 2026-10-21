@@ -2041,11 +2041,148 @@ input {
 .line-grid {
   display: grid;
   gap: 12px;
-  grid-template-columns: repeat(auto-fill, minmax(min(100%, 360px), 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 440px), 1fr));
+}
+
+.agent-filter {
+  position: relative;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.agent-filter-trigger,
+.agent-filter-tag {
+  padding: 5px 12px;
+  border: 0;
+  border-radius: var(--r-pill);
+  background: var(--app-card-inset);
+  color: var(--app-ink-muted);
+  cursor: pointer;
+  font: inherit;
+  font-size: 13px;
+}
+
+.agent-filter-trigger.on,
+.agent-filter-tag {
+  background: var(--app-accent-container);
+  color: var(--app-accent);
+}
+
+.agent-filter-tag {
+  max-width: 160px;
+  overflow: hidden;
+  padding: 4px 10px;
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.agent-filter-panel {
+  position: absolute;
+  z-index: 5;
+  top: calc(100% + 6px);
+  left: 0;
+  display: grid;
+  gap: 8px;
+  width: min(320px, 86vw);
+  padding: 10px;
+  border-radius: var(--r-control);
+  background: var(--app-card);
+  box-shadow: var(--glass-bar-drop);
+}
+
+.agent-filter-search {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 6px 10px;
+  border: 1px solid var(--app-outline-soft);
+  border-radius: var(--r-control);
+  background: var(--app-card-inset);
+  color: var(--app-ink);
+  font: inherit;
+  font-size: 13px;
+}
+
+.agent-filter-actions {
+  display: flex;
+  gap: 8px;
+}
+
+.agent-filter-actions > button {
+  padding: 3px 10px;
+  border: 0;
+  border-radius: var(--r-pill);
+  background: var(--app-card-inset);
+  color: var(--app-ink-muted);
+  cursor: pointer;
+  font: inherit;
+  font-size: 12px;
+}
+
+.agent-filter-actions > button:disabled {
+  cursor: default;
+  opacity: 0.45;
+}
+
+.agent-filter-list {
+  display: grid;
+  max-height: 280px;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+}
+
+.agent-filter-list label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 4px;
+  cursor: pointer;
+  font-size: 13px;
+}
+
+.agent-filter-list label > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .line-card {
   padding: 10px 12px;
+  container-type: inline-size;
+}
+
+/* 卡片窄了就收紧：数值徽标和协议名的列变窄，去掉提示文字；再窄把 QUIC/TCP 并排的 RTT 换行 */
+@container (width < 400px) {
+  .line-mini-stack {
+    --lm-label: 28px;
+    --lm-badge: 66px;
+    --lm-gap: 6px;
+  }
+
+  .line-mini-quic-head > small {
+    display: none;
+  }
+}
+
+@container (width < 320px) {
+  .line-mini-stack {
+    --lm-label: 0px;
+    --lm-badge: 58px;
+  }
+
+  .line-mini-proto {
+    display: none;
+  }
+
+  .line-mini-quic-head {
+    flex-wrap: wrap;
+  }
 }
 
 .line-card .line-name {
