@@ -80,6 +80,8 @@ public sealed partial class AgentService
         _gateway = gateway;
         _planner = planner;
         _settings = settings;
+        // 线路的默认方向看国家（国内的节点默认只拨出）：国家查到或变了就重新下发
+        _nodes.OnCountryChanged = () => AfterAgentSetChangedAsync(CancellationToken.None);
     }
 
     public async ValueTask<IReadOnlyList<AgentView>> ListAsync(CancellationToken ct)

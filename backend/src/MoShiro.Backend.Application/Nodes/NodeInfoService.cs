@@ -29,6 +29,9 @@ public sealed class NodeInfoService
     private readonly ConcurrentDictionary<string, long> _lastTry = new();
     private Task? _load;
 
+    /// <summary>某个节点的国家变了（第一次查到或查到了不同的结果）时调用：线路的默认方向取决于国家，需要重新下发。</summary>
+    public Func<ValueTask>? OnCountryChanged { get; set; }
+
     public NodeInfoService(INodeMetaStore store, IGeoLookup geo, TimeProvider time)
     {
         _store = store;
@@ -148,15 +151,22 @@ public sealed class NodeInfoService
             }
 
             string country = geo.Country.ToUpperInvariant();
+            bool countryChanged = !string.Equals(current.Info.Country, country, StringComparison.Ordinal);
             if (current.Info.IspManual)
             {
                 // 运营商是手动指定的：只更新国家，不覆盖运营商
                 await SaveAsync(current with { Info = current.Info with { Country = country }, GeoHost = host, GeoAtMs = now, UpdatedAtMs = now }, ct);
-                return;
+            }
+            else
+            {
+                (string key, string name) = IspClassifier.Classify(geo.Asn, geo.Organization);
+                await SaveAsync(current with { Info = current.Info with { Country = country, IspKey = key, IspName = Clean(name, 40) }, GeoHost = host, GeoAtMs = now, UpdatedAtMs = now }, ct);
             }
 
-            (string key, string name) = IspClassifier.Classify(geo.Asn, geo.Organization);
-            await SaveAsync(current with { Info = current.Info with { Country = country, IspKey = key, IspName = Clean(name, 40) }, GeoHost = host, GeoAtMs = now, UpdatedAtMs = now }, ct);
+            if (countryChanged && OnCountryChanged is { } notify)
+            {
+                await notify();
+            }
         }
         finally
         {
