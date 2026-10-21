@@ -1,16 +1,16 @@
 #!/bin/sh /etc/rc.common
-# procd service for moshiro-probe (OpenWrt). Installed as /etc/init.d/moshiro-probe.
+# procd service for moshiro-agent (OpenWrt). Installed as /etc/init.d/moshiro-agent.
 
 START=95
 STOP=10
 USE_PROCD=1
 
-PROG=/usr/lib/moshiro/moshiro-probe
-CONF=/etc/moshiro/probe.json
+PROG=/usr/lib/moshiro/moshiro-agent
+CONF=/etc/moshiro/agent.json
 
 start_service() {
 	[ -f "$CONF" ] || {
-		logger -t moshiro-probe "$CONF not found: enroll first (install.sh probe --server URL --join TOKEN --name NAME)"
+		logger -t moshiro-agent "$CONF not found: enroll first (install.sh agent --server URL --join TOKEN --name NAME)"
 		return 1
 	}
 	procd_open_instance

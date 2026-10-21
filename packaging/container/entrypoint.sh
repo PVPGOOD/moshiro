@@ -1,9 +1,10 @@
 #!/bin/sh
-# 容器入口（Agent 和 Probe 共用）：第一次启动用 MOSHIRO_SERVER / MOSHIRO_JOIN（MOSHIRO_NAME 不写就用主机名）自己注册并写配置，
+# 容器入口（监听和拨号两种模式共用，镜像里只有 moshiro-agent）：第一次启动用 MOSHIRO_SERVER / MOSHIRO_JOIN（MOSHIRO_NAME 不写就用主机名）自己注册并写配置，
 # 身份和配置都在命名卷 /etc/moshiro 里，之后重启（或换新镜像重建容器）直接启动，不需要再给参数。
 set -eu
 
-role="${MOSHIRO_ROLE:?MOSHIRO_ROLE is set by the image}"
+# 所有节点默认同时监听和拨号，身份与配置统一保存。
+role=agent
 # Quadlet 单元和 compose 默认用宿主网络；Docker Desktop（没有宿主网络）的 .env 里写 MOSHIRO_NETWORK_SCOPE=container
 export MOSHIRO_NETWORK_SCOPE="${MOSHIRO_NETWORK_SCOPE:-host}"
 dir=/etc/moshiro
@@ -39,11 +40,7 @@ if [ ! -f "$config" ]; then
     echo "$config is missing: set MOSHIRO_SERVER to create it" >&2
     exit 1
   fi
-  if [ "$role" = agent ]; then
-    printf '{"fleet":{"server":"%s","identity_dir":"%s"},"listen":{"bind":"::"}}\n' "$MOSHIRO_SERVER" "$identity" > "$config"
-  else
-    printf '{"fleet":{"server":"%s","identity_dir":"%s"}}\n' "$MOSHIRO_SERVER" "$identity" > "$config"
-  fi
+  printf '{"fleet":{"server":"%s","identity_dir":"%s"},"listen":{"bind":"::"}}\n' "$MOSHIRO_SERVER" "$identity" > "$config"
 fi
 
-exec "/usr/local/bin/moshiro-$role" "$@"
+exec /usr/local/bin/moshiro-agent --config "$config" "$@"

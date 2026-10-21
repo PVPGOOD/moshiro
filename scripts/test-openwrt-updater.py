@@ -44,11 +44,11 @@ elif name == 'jsonfilter':
     args = sys.argv[1:]
     data = json.loads(pathlib.Path(args[args.index('-i') + 1]).read_text() if '-i' in args else sys.stdin.read())
     query = args[args.index('-e') + 1]
-    value = data['moshiro-probe']['instances']['default']['pid'] if query.startswith('@[') else data.get(query[2:])
+    value = data['moshiro-agent']['instances']['default']['pid'] if query.startswith('@[') else data.get(query[2:])
     if value is None: sys.exit(1)
     print(value)
 elif name == 'ubus':
-    print(json.dumps({'moshiro-probe': {'instances': {'default': {'pid': 1234}}}}))
+    print(json.dumps({'moshiro-agent': {'instances': {'default': {'pid': 1234}}}}))
 elif name == 'service':
     with (base / 'restarts').open('a') as f: f.write('restart\n')
     if os.environ.get('HEALTH') != 'good': sys.exit(0)
@@ -93,7 +93,7 @@ class UpdaterTests(unittest.TestCase):
 
     def publish(self, *, seq=100, version="1.0.1-dev.1", members=None, changes=None):
         payload = io.BytesIO()
-        members = members or {name: b"executable\n" for name in ("moshiro-probe", "fleet-enroll", "openwrt.sh", "probe.init", "updater.init")}
+        members = members or {name: b"executable\n" for name in ("moshiro-agent", "fleet-enroll", "openwrt.sh", "agent.init", "updater.init")}
         with tarfile.open(fileobj=payload, mode="w:gz") as archive:
             for name, content in members.items():
                 entry = tarfile.TarInfo(name)
@@ -101,11 +101,11 @@ class UpdaterTests(unittest.TestCase):
                 archive.addfile(entry, io.BytesIO(content))
         data = payload.getvalue()
         self.hash = hashlib.sha256(data).hexdigest()
-        package = f"probe-linux-musl-arm64-{self.hash}.tar.gz"
+        package = f"agent-linux-musl-arm64-{self.hash}.tar.gz"
         version_dir = self.base / "feed" / version
         version_dir.mkdir(exist_ok=True)
         (version_dir / package).write_bytes(data)
-        self.manifest = dict(schema=1, component="probe", channel="dev", rid="linux-musl-arm64", version=version,
+        self.manifest = dict(schema=1, component="agent", channel="dev", rid="linux-musl-arm64", version=version,
                              package=package, sha256=self.hash, size=len(data), seq=seq)
         self.manifest.update(changes or {})
         self.sign()
@@ -144,7 +144,7 @@ class UpdaterTests(unittest.TestCase):
     def test_ci_publisher_produces_a_signed_package_the_updater_can_install(self):
         binaries = self.base / "binaries"
         binaries.mkdir()
-        for name in ("moshiro-probe", "fleet-enroll"):
+        for name in ("moshiro-agent", "fleet-enroll"):
             (binaries / name).write_bytes(b"native executable fixture\n")
         env = dict(self.env, CI_COMMIT_TAG="", CI_PIPELINE_EVENT="push", CI_COMMIT_BRANCH="main", CI_COMMIT_MESSAGE="[CI] fixture", GITEA_BASE="https://test.invalid",
                    GITEA_TOKEN="test-token", RELEASE_SIGNING_KEY=self.key.read_text())
