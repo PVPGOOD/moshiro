@@ -119,6 +119,7 @@ public sealed class AgentHarness : IAsyncDisposable
             bool enabled = kind != "connect";
             if (rateHz is { } hz && kind != "connect")
             {
+                parameters["adaptive"] = false; // 固定频率：用例按这个速率发包，限速也按它算
                 parameters["rate_hz"] = hz;
             }
 
