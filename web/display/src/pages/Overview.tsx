@@ -11,6 +11,7 @@ import { OsIcon } from '@shared/osIcon'
 import { PageError } from '../lib'
 import { IPV6_STATES, IpVersionPicker, ipVersionOf } from '@shared/ipVersions'
 import { LineStrips, OVERVIEW_RANGES, type OverviewRange } from '../LineStrips'
+import { TargetCards } from '../TargetCards'
 
 const METRICS = ['rtt.p50', 'rtt.p95', 'rtt.p99', 'loss.total', 'loss.up', 'loss.down', 'tcp.rtt.p50', 'tcp.retrans', 'tcp.retrans.up', 'tcp.retrans.down'].join(',')
 
@@ -381,6 +382,8 @@ export function Overview() {
           )
         ) : null}
       </section>
+
+      <TargetCards range={range} />
     </main>
   )
 }

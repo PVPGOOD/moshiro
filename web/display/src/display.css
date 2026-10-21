@@ -2588,3 +2588,93 @@ input {
     0 0 0 2px var(--app-primary),
     0 0 0 4px color-mix(in srgb, var(--app-primary) 25%, transparent);
 }
+
+.targets-panel {
+  margin-top: 16px;
+}
+
+.target-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 340px), 1fr));
+  gap: 12px;
+  margin-top: 12px;
+}
+
+.target-card {
+  display: grid;
+  gap: 6px;
+  padding: 12px 14px;
+}
+
+.target-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.target-agent {
+  font-size: 13px;
+}
+
+.target-url {
+  overflow: hidden;
+  font-size: 13px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.target-note {
+  margin: 0;
+  font-size: 12px;
+}
+
+.target-figures {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 14px;
+  font-size: 13px;
+}
+
+.bad-text {
+  color: var(--app-bad);
+}
+
+.target-bars {
+  display: grid;
+  gap: 3px;
+}
+
+/* 时间轴原本是线路卡片网格里的第 2 列，这里是普通的一行 */
+.target-bars .line-mini-axis {
+  grid-column: auto;
+  grid-row: auto;
+}
+
+.target-card {
+  position: relative;
+}
+
+.target-card:has(.pop.open) {
+  z-index: 30;
+}
+
+/* 整张卡片是链接：悬停时也不要下划线（全局的 a:hover 会加） */
+.target-card,
+.target-card:hover {
+  color: inherit;
+  text-decoration: none;
+}
+
+/* 弹出面板是固定宽度、不换行的；失败原因的名字可能很长，允许它换行，次数靠右 */
+.pop .pop-fail {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  white-space: normal;
+}
+
+/* 「这一格还没走完」这类整句提示：面板不换行，长句会冲出去，这里允许换行 */
+.pop .pop-note {
+  white-space: normal;
+}
