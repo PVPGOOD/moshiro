@@ -18,7 +18,7 @@ public static class Plans
     private static JsonElement S(string value) => JsonSerializer.SerializeToElement(value, PlanJson.Default.String);
 
     private static PhaseSpec Train(double mbps) =>
-        new("udp_train", new Dictionary<string, JsonElement> { ["mbps"] = N(mbps), ["duration_s"] = N(10) }, 10);
+        new("quic_stream", new Dictionary<string, JsonElement> { ["mbps"] = N(mbps), ["duration_s"] = N(10) }, 10);
 
     public static readonly PlanSpec Hy2Ladder = new(
         "hy2_ladder",
@@ -31,9 +31,9 @@ public static class Plans
         "REALITY session",
         "Connection establishment, a short (4 s) bulk transfer for the peak throughput and a held connection.",
         [
-            new PhaseSpec("connect", new Dictionary<string, JsonElement> { ["per_minute"] = N(20) }, 30),
-            new PhaseSpec("tcp_bulk", new Dictionary<string, JsonElement> { ["duration_s"] = N(4), ["direction"] = S("rev") }, 4),
-            new PhaseSpec("hold", new Dictionary<string, JsonElement> { ["heartbeat_s"] = N(5) }, 30),
+            new PhaseSpec("tcp_connect", new Dictionary<string, JsonElement> { ["per_minute"] = N(20) }, 30),
+            new PhaseSpec("tcp_transfer", new Dictionary<string, JsonElement> { ["duration_s"] = N(4), ["direction"] = S("rev") }, 4),
+            new PhaseSpec("tls_hold", new Dictionary<string, JsonElement> { ["heartbeat_s"] = N(5) }, 30),
         ]);
 
     public static readonly IReadOnlyList<PlanSpec> All = [Hy2Ladder, RealitySession];

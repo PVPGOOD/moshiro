@@ -25,6 +25,7 @@ namespace MoShiro.Backend.Api;
 [JsonSerializable(typeof(QuicLineHealthDto))]
 [JsonSerializable(typeof(TestDto))]
 [JsonSerializable(typeof(PageDto<TestDto>))]
+[JsonSerializable(typeof(PageDto<TargetDto>))]
 [JsonSerializable(typeof(PageDto<KindDto>))]
 [JsonSerializable(typeof(PageDto<PlanDto>))]
 [JsonSerializable(typeof(PageDto<MetricDto>))]

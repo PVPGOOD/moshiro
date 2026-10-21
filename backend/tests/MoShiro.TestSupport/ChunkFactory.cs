@@ -71,13 +71,13 @@ public static class ChunkFactory
         return new RawChunk(Header(agent, kind, startUtcMs, durationMs, parameters), streams);
     }
 
-    /// <summary>10 Hz 的 udp_echo，没有丢包，RTT = 2 × owdMs。</summary>
+    /// <summary>10 Hz 的 quic_ping，没有丢包，RTT = 2 × owdMs。</summary>
     public static RawChunk UdpEchoClean(NodeId agent, long startUtcMs, int count = 100, double owdMs = 20) =>
-        Echo(agent, "udp_echo", startUtcMs, count, 100, _ => new EchoPacket(false, false, (long)(owdMs * 1000), (long)(owdMs * 1000)));
+        Echo(agent, "quic_ping", startUtcMs, count, 100, _ => new EchoPacket(false, false, (long)(owdMs * 1000), (long)(owdMs * 1000)));
 
     public static RawStream TcpInfo(IEnumerable<(long TsUs, byte Side, uint SrttUs, uint RetransTotal, uint SegsOut)> samples)
     {
-        var builder = new StreamBuilder(Kinds.TcpEcho.FindStream("tcp_info")!);
+        var builder = new StreamBuilder(Kinds.TcpPing.FindStream("tcp_info")!);
         foreach ((long ts, byte side, uint srtt, uint retrans, uint segs) in samples)
         {
             builder.Add(ts, side, srtt, srtt / 4, 10, retrans, segs, segs * 100L, null);
@@ -88,7 +88,7 @@ public static class ChunkFactory
 
     public static RawChunk Connect(NodeId agent, long startUtcMs, IEnumerable<(long TcpUs, long? TlsUs, ConnectOutcomeCode Outcome)> attempts)
     {
-        var builder = new StreamBuilder(Kinds.Connect.FindStream("conn")!);
+        var builder = new StreamBuilder(Kinds.TcpConnect.FindStream("conn")!);
         int i = 0;
         foreach ((long tcp, long? tls, ConnectOutcomeCode outcome) in attempts)
         {
@@ -96,16 +96,16 @@ public static class ChunkFactory
             i++;
         }
 
-        return new RawChunk(Header(agent, "connect", startUtcMs), [builder.Build()]);
+        return new RawChunk(Header(agent, "tcp_connect", startUtcMs), [builder.Build()]);
     }
 
-    /// <summary>udp_train：Agent 以固定间隔发包，Dialer 记录收到的时刻；<paramref name="lossEvery"/> 为 N 时每 N 个包丢一个。</summary>
+    /// <summary>quic_stream：Agent 以固定间隔发包，Dialer 记录收到的时刻；<paramref name="lossEvery"/> 为 N 时每 N 个包丢一个。</summary>
     public static RawChunk Train(NodeId agent, long startUtcMs, double mbps, int phase, int seconds = 10, int lossEvery = 0, long owdUs = 20_000)
     {
         const int size = 1250;
         int packets = (int)(mbps * 1_000_000 / 8 / size * seconds);
         double intervalUs = seconds * 1_000_000.0 / packets;
-        var pkt = new StreamBuilder(Kinds.UdpTrain.FindStream("pkt")!);
+        var pkt = new StreamBuilder(Kinds.QuicStream.FindStream("pkt")!);
         for (int i = 0; i < packets; i++)
         {
             long sendAgent = AgentMonoAnchorUs + (long)(i * intervalUs);
@@ -119,10 +119,10 @@ public static class ChunkFactory
             ["mbps"] = JsonSerializer.SerializeToElement(mbps, FactoryJson.Default.Double),
             ["duration_s"] = JsonSerializer.SerializeToElement((double)seconds, FactoryJson.Default.Double),
         };
-        RawChunkHeader header = Header(agent, "udp_train", startUtcMs, seconds * 1000, parameters);
+        RawChunkHeader header = Header(agent, "quic_stream", startUtcMs, seconds * 1000, parameters);
         header.Phase = phase;
         header.TestId = new TestId("tst_test");
-        return new RawChunk(header, [pkt.Build(), new StreamBuilder(Kinds.UdpTrain.FindStream("step")!).Build()]);
+        return new RawChunk(header, [pkt.Build(), new StreamBuilder(Kinds.QuicStream.FindStream("step")!).Build()]);
     }
 }
 

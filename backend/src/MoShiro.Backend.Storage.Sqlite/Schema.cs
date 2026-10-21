@@ -3,18 +3,33 @@ using Microsoft.Data.Sqlite;
 namespace MoShiro.Backend.Storage.Sqlite;
 
 /// <summary>
-/// 表结构。版本记录在 <c>PRAGMA user_version</c>。当前只有一个版本：不是这个版本的数据库（包括更早的构建留下的）不会被迁移，
-/// 启动时报错，删除 <c>moshiro.db</c> 和 <c>raw/</c> 之后重新开始。以后的结构变更按版本号追加内置 SQL。
+/// 表结构。版本记录在 <c>PRAGMA user_version</c>。版本 1 到 2 只改了 Kind 的名字（见 <see cref="RenameKinds"/>）；
+/// 其他版本的数据库（包括更早的构建留下的）不会被迁移，启动时报错，删除 <c>moshiro.db</c> 和 <c>raw/</c> 之后重新开始。以后的结构变更按版本号追加内置 SQL。
 /// </summary>
 internal static class Schema
 {
-    public const int CurrentVersion = 1;
+    public const int CurrentVersion = 2;
 
     public static void Migrate(SqliteConnection connection)
     {
         int version = connection.Scalar<int>("PRAGMA user_version");
         if (version == CurrentVersion)
         {
+            return;
+        }
+
+        if (version == 1)
+        {
+            using SqliteTransaction upgrade = connection.BeginTransaction();
+            foreach ((string from, string to) in RenameKinds)
+            {
+                connection.Exec($"UPDATE tasks SET kind = '{to}' WHERE kind = '{from}'");
+                connection.Exec($"UPDATE raw_chunks SET kind = '{to}' WHERE kind = '{from}'");
+                connection.Exec($"UPDATE tests SET plan = REPLACE(plan, '\"{from}\"', '\"{to}\"')");
+            }
+
+            connection.Exec("PRAGMA user_version = 2");
+            upgrade.Commit();
             return;
         }
 
@@ -25,9 +40,16 @@ internal static class Schema
 
         using SqliteTransaction transaction = connection.BeginTransaction();
         connection.Exec(V1);
-        connection.Exec("PRAGMA user_version = 1");
+        connection.Exec("PRAGMA user_version = 2");
         transaction.Commit();
     }
+
+    /// <summary>版本 2：Kind 改成「协议 + 做什么」的名字。任务和原始数据索引跟着改；已经落盘的原始块头里还是旧名字，按旧名字解不出指标，重算不到它们，已经算好的指标不受影响。</summary>
+    private static readonly (string From, string To)[] RenameKinds =
+    [
+        ("udp_echo", "quic_ping"), ("tcp_echo", "tcp_ping"), ("udp_train", "quic_stream"), ("tcp_bulk", "tcp_transfer"),
+        ("connect", "tcp_connect"), ("hold", "tls_hold"), ("icmp_echo", "icmp_ping"),
+    ];
 
     /// <summary>
     /// 新增 Kind 或指标都不需要改表结构：指标是 <c>metric_*.metrics</c> 里的一个键，Kind 只是 <c>raw_chunks.kind</c> 的一个取值。

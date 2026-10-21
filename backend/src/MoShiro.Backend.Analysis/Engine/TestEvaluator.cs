@@ -31,7 +31,7 @@ public sealed class TestResult
 
 /// <summary>
 /// 测试结果的计算：所有阶段的块到达之后，按方案算出指标和曲线。
-/// udp_train 的各个阶段作为码率阶梯：可持续码率、有效吞吐、限速开始的位置。
+/// quic_stream 的各个阶段作为码率阶梯：可持续码率、有效吞吐、限速开始的位置。
 /// </summary>
 public static class TestEvaluator
 {
@@ -43,7 +43,7 @@ public static class TestEvaluator
     {
         var result = new TestResult();
         EvaluateMetrics(chunks, result);
-        if (chunks.Any(c => c.Header.Kind == Kinds.UdpTrain.Id))
+        if (chunks.Any(c => c.Header.Kind == Kinds.QuicStream.Id))
         {
             EvaluateLadder(chunks, result);
         }
@@ -95,7 +95,7 @@ public static class TestEvaluator
 
         // 一个阶段（一档码率）可能被切成好几个块（一个块最多 50000 条记录，100 Mbit/s 的 10 秒要切 3～4 块）：
         // 阶梯里的一步是一个阶段，不是一个块——同一阶段的块先合并，再算丢包、抖动和实际吞吐。
-        foreach (IGrouping<int, RawChunk> phase in chunks.Where(c => c.Header.Kind == Kinds.UdpTrain.Id).GroupBy(c => c.Header.Phase ?? 0).OrderBy(g => g.Key))
+        foreach (IGrouping<int, RawChunk> phase in chunks.Where(c => c.Header.Kind == Kinds.QuicStream.Id).GroupBy(c => c.Header.Phase ?? 0).OrderBy(g => g.Key))
         {
             RawChunk[] parts = [.. phase.Where(c => c.Find("pkt") is not null).OrderBy(c => c.Header.StartUtcMs)];
             if (parts.Length == 0)

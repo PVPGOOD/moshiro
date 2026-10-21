@@ -32,6 +32,7 @@ public static class ApplicationServiceCollectionExtensions
         services.AddSingleton<NodeInfoService>();
         services.AddSingleton<LinkService>();
         services.AddSingleton<LineService>();
+        services.AddSingleton<TargetService>();
         services.AddSingleton<TestService>();
         services.AddSingleton<IngestService>();
         services.AddSingleton<WindowComputer>();

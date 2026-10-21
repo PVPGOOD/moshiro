@@ -1,11 +1,11 @@
 namespace MoShiro.Backend.Analysis;
 
-/// <summary>TCP 建连、长连接、QUIC Datagram 压测（legacy kind udp_train）的指标。</summary>
+/// <summary>TCP 建连、长连接、QUIC Datagram 压测（legacy kind quic_stream）的指标。</summary>
 public static class SessionMetrics
 {
-    private static readonly string[] s_conn = ["connect.conn"];
-    private static readonly string[] s_hold = ["hold.hold"];
-    private static readonly string[] s_train = ["udp_train.pkt"];
+    private static readonly string[] s_conn = ["tcp_connect.conn"];
+    private static readonly string[] s_hold = ["tls_hold.hold"];
+    private static readonly string[] s_train = ["quic_stream.pkt"];
 
     public static readonly MetricDef ConnectSuccess = new(
         "connect.success", AccKind.Ratio, s_conn, Ops.OutcomeRatio(ConnectOutcome.Ok), "Connect success", "Share of connection attempts that completed.", Better.Higher,

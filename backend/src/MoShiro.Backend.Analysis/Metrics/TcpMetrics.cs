@@ -3,9 +3,9 @@ namespace MoShiro.Backend.Analysis;
 /// <summary>TCP 指标：回显的 RTT 与卡顿、内核采样的重传、批量传输的吞吐。</summary>
 public static class TcpMetrics
 {
-    private static readonly string[] s_tcpMsg = ["tcp_echo.msg"];
-    private static readonly string[] s_tcpInfo = ["tcp_echo.tcp_info", "tcp_bulk.tcp_info"];
-    private static readonly string[] s_bulkBytes = ["tcp_bulk.bytes"];
+    private static readonly string[] s_tcpMsg = ["tcp_ping.msg"];
+    private static readonly string[] s_tcpInfo = ["tcp_ping.tcp_info", "tcp_transfer.tcp_info"];
+    private static readonly string[] s_bulkBytes = ["tcp_transfer.bytes"];
 
     public static readonly MetricDef Rtt = Metric.Histogram(
         "tcp.rtt", s_tcpMsg, Ops.Rtt, "TCP RTT", "Application-level echo round trip over TCP (includes retransmission delay).", Unit.Ms,
@@ -47,5 +47,5 @@ public static class TcpMetrics
         [Stat.Max], Better.Higher);
 
     public static readonly MetricDef SamplesTcp = Metric.Counter(
-        "n.tcp_echo", s_tcpMsg, Ops.RowCount, "tcp_echo samples", "Number of tcp_echo records.", new MetricExport("n.tcp_echo", Stat.Count, Unit.Count), Better.None);
+        "n.tcp_ping", s_tcpMsg, Ops.RowCount, "tcp_ping samples", "Number of tcp_ping records.", new MetricExport("n.tcp_ping", Stat.Count, Unit.Count), Better.None);
 }

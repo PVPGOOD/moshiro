@@ -41,7 +41,7 @@ public sealed class TaskService
     public ValueTask<TaskRecord?> GetAsync(TaskId id, CancellationToken ct) => _tasks.GetAsync(id, ct);
 
     /// <summary>
-    /// 创建默认的线路任务模板，这样新 Agent 注册后自动获得任务：udp_echo、tcp_echo 持续运行，connect（TCP 建连和 TLS 握手耗时，
+    /// 创建默认的线路任务模板，这样新 Agent 注册后自动获得任务：quic_ping、tcp_ping 持续运行，connect（TCP 建连和 TLS 握手耗时，
     /// 每分钟 6 次）也持续运行。每一批默认任务只种一次，用设置里的标记记住；你删掉的默认模板不会被重新建出来，
     /// 后来新增的默认任务（connect）在已有部署升级后会补建一次。
     /// </summary>
@@ -49,13 +49,13 @@ public sealed class TaskService
     {
         if (await _settings.GetAsync("tasks.seeded", ct) is null)
         {
-            await SeedAsync([Kinds.UdpEcho, Kinds.TcpEcho], ct);
+            await SeedAsync([Kinds.QuicPing, Kinds.TcpPing], ct);
             await _settings.SetAsync("tasks.seeded", "1", ct);
         }
 
         if (await _settings.GetAsync("tasks.seeded.connect", ct) is null)
         {
-            await SeedAsync([Kinds.Connect], ct);
+            await SeedAsync([Kinds.TcpConnect], ct);
             await _settings.SetAsync("tasks.seeded.connect", "1", ct);
         }
     }
@@ -223,9 +223,31 @@ public sealed class TaskService
 
         if (scope == EffectiveTasks.TargetScope)
         {
-            if (agentId is null || !TryNormalizeTarget(target, out string? normalized))
+            // 单个 Agent 的任务：没有 agent_id 是模板（所有 Agent 各自对这个目标执行），有 agent_id 是只属于这个 Agent 的任务，
+            // 或者（带 base_task_id）覆盖模板的参数、停用它、换一个目标
+            if (baseTaskId is { } templateId)
             {
-                return ValidationError.Fail<ValidatedTask>("target", agentId is null ? "agent_id is required for target tasks" : "must be an IP address with an optional port");
+                TaskRecord? template = await _tasks.GetAsync(templateId, ct);
+                if (agentId is null || template is null || template.AgentId is not null || template.Scope != EffectiveTasks.TargetScope)
+                {
+                    return ValidationError.Fail<ValidatedTask>("base_task_id", "must reference a single-agent template and requires agent_id");
+                }
+
+                if (template.Kind != kind)
+                {
+                    return ValidationError.Fail<ValidatedTask>("kind", "an override must use the same kind as its template");
+                }
+
+                if (target is null)
+                {
+                    return Result<ValidatedTask>.Ok(new ValidatedTask(null));
+                }
+            }
+
+            string? normalized = TargetHost.Normalize(kind, target);
+            if (normalized is null)
+            {
+                return ValidationError.Fail<ValidatedTask>("target", kind == TargetHost.HttpKind ? "must be an http:// or https:// URL" : "must be a host name or IP address with an optional port");
             }
 
             return Result<ValidatedTask>.Ok(new ValidatedTask(normalized));
@@ -287,29 +309,5 @@ public sealed class TaskService
         }
 
         return Result<bool>.Ok(true);
-    }
-
-    /// <summary>只接受 IP 地址（可带端口），不做 DNS 解析，避免把 Agent 用作解析器。</summary>
-    public static bool TryNormalizeTarget(string? target, out string? normalized)
-    {
-        normalized = null;
-        if (string.IsNullOrWhiteSpace(target))
-        {
-            return false;
-        }
-
-        if (IPAddress.TryParse(target, out IPAddress? ip))
-        {
-            normalized = ip.ToString();
-            return true;
-        }
-
-        if (IPEndPoint.TryParse(target, out IPEndPoint? endpoint) && endpoint.Port is > 0 and <= 65535)
-        {
-            normalized = endpoint.ToString();
-            return true;
-        }
-
-        return false;
     }
 }

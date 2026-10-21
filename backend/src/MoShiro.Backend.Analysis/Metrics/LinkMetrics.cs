@@ -1,10 +1,10 @@
 namespace MoShiro.Backend.Analysis;
 
-/// <summary>线路基础指标（udp_echo / icmp_echo 的回显流）。新增指标 = 加一行声明。</summary>
+/// <summary>线路基础指标（quic_ping / icmp_ping 的回显流）。新增指标 = 加一行声明。</summary>
 public static class LinkMetrics
 {
-    private static readonly string[] s_udpMsg = ["udp_echo.msg"];
-    private static readonly string[] s_udpOrIcmpMsg = ["udp_echo.msg", "icmp_echo.msg"];
+    private static readonly string[] s_udpMsg = ["quic_ping.msg"];
+    private static readonly string[] s_udpOrIcmpMsg = ["quic_ping.msg", "icmp_ping.msg"];
 
     public static readonly MetricDef Rtt = Metric.Histogram(
         "rtt", s_udpOrIcmpMsg, Ops.Rtt, "RTT", "Round-trip time with the Agent processing time removed.", Unit.Ms,
@@ -45,5 +45,5 @@ public static class LinkMetrics
         "dup", s_udpMsg, Ops.Dup, "Duplicates", "Replies received more than once.", new MetricExport("dup", Stat.Count, Unit.Count));
 
     public static readonly MetricDef SamplesUdp = Metric.Counter(
-        "n.udp_echo", s_udpMsg, Ops.RowCount, "udp_echo samples", "Number of udp_echo records.", new MetricExport("n.udp_echo", Stat.Count, Unit.Count), Better.None);
+        "n.quic_ping", s_udpMsg, Ops.RowCount, "quic_ping samples", "Number of quic_ping records.", new MetricExport("n.quic_ping", Stat.Count, Unit.Count), Better.None);
 }

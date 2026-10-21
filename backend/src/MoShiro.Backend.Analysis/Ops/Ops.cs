@@ -37,6 +37,12 @@ public static class Ops
 
     public static MetricOp OutcomeCount(ConnectOutcome code) => new OutcomeOp(code, asRatio: false);
 
+    public static MetricOp HttpSuccess { get; } = new HttpOutcomeOp(HttpOutcome.Ok, asRatio: true);
+
+    public static MetricOp HttpOutcomeCount(HttpOutcome code) => new HttpOutcomeOp(code, asRatio: false);
+
+    public static MetricOp HttpPhaseMs(string column) => new HttpPhaseMsOp(column);
+
     public static MetricOp HoldEvents(HoldEvent holdEvent) => new HoldEventOp(holdEvent);
 
     public static MetricOp HoldLifetime { get; } = new HoldLifetimeOp();

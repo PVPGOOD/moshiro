@@ -32,7 +32,7 @@ public sealed class BaseModel : ServiceModelBase
 
 /// <summary>
 /// Minecraft：TCP 上不会丢包，丢包表现为重传和卡顿（队头阻塞）。
-/// 没有 tcp_echo 数据时，用 udp_echo 的丢包与 RTT 代入简化的 TCP 恢复模型估算，并标记为 estimated。
+/// 没有 tcp_ping 数据时，用 quic_ping 的丢包与 RTT 代入简化的 TCP 恢复模型估算，并标记为 estimated。
 /// </summary>
 public sealed class McModel : ServiceModelBase
 {
@@ -99,7 +99,7 @@ public sealed class McModel : ServiceModelBase
 
 /// <summary>
 /// Hysteria2（Brutal 固定码率）：有 hy2_ladder 测试结果时，用可持续码率、有效吞吐和限速开始的位置评分；
-/// 没有测试时，只能用持续的 udp_echo 趋势粗略估算，并标记为 estimated。
+/// 没有测试时，只能用持续的 quic_ping 趋势粗略估算，并标记为 estimated。
 /// </summary>
 public sealed class Hy2Model : ServiceModelBase
 {

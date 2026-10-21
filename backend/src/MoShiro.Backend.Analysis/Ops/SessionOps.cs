@@ -330,7 +330,7 @@ internal sealed class HoldLifetimeOp : MetricOp
     }
 }
 
-/// <summary>单向 UDP 流（udp_train）的丢包：接收端没有记录到 t_recv 即为丢失。</summary>
+/// <summary>单向 UDP 流（quic_stream）的丢包：接收端没有记录到 t_recv 即为丢失。</summary>
 internal sealed class TrainLossOp : MetricOp
 {
     public override string Signature => "train_loss/1";
