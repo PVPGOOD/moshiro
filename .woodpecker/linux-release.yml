@@ -28,6 +28,15 @@ steps:
       - timeout 600 npm run build --prefix web
     depends_on: []
 
+  - name: restore-linux-dependencies
+    image: bash
+    environment:
+      NUGET_PACKAGES: /home/justme/woodpecker/cache/nuget/packages
+    commands:
+      - python3 ci/run-with-timeout.py 1800 bash ci/restore-linux-dependencies.sh release
+    depends_on:
+      - web-build
+
   - name: linux-amd64-backend
     image: bash
     environment:
@@ -39,7 +48,7 @@ steps:
     commands:
       - bash ci/release-linux.sh amd64 backend
     depends_on:
-      - web-build
+      - restore-linux-dependencies
 
   - name: linux-arm64-backend
     image: bash
@@ -52,7 +61,7 @@ steps:
     commands:
       - bash ci/release-linux.sh arm64 backend
     depends_on:
-      - web-build
+      - restore-linux-dependencies
 
   - name: backend-multiarch-index
     image: bash

@@ -16,7 +16,15 @@ when:
 concurrency: 1
 
 steps:
-  - name: build-musl-arm64
+  - name: restore-linux-dependencies
+    image: bash
+    environment:
+      NUGET_PACKAGES: /home/justme/woodpecker/cache/nuget/packages
+    commands:
+      - python3 ci/run-with-timeout.py 3600 bash ci/restore-linux-dependencies.sh agent
+    depends_on: []
+
+  - name: build-arm64-agent-musl
     image: bash
     environment:
       GITEA_BASE: http://127.0.0.1:3100
@@ -26,9 +34,10 @@ steps:
         from_secret: release_signing_key
     commands:
       - python3 ci/run-with-timeout.py 3600 bash ci/build-linux-agent.sh linux-musl-arm64
-    depends_on: []
+    depends_on:
+      - restore-linux-dependencies
 
-  - name: build-glibc-amd64
+  - name: build-amd64-agent
     image: bash
     environment:
       GITEA_BASE: http://127.0.0.1:3100
@@ -38,9 +47,10 @@ steps:
         from_secret: release_signing_key
     commands:
       - python3 ci/run-with-timeout.py 3600 bash ci/build-linux-agent.sh linux-x64
-    depends_on: []
+    depends_on:
+      - restore-linux-dependencies
 
-  - name: build-glibc-arm64
+  - name: build-arm64-agent
     image: bash
     environment:
       GITEA_BASE: http://127.0.0.1:3100
@@ -50,4 +60,5 @@ steps:
         from_secret: release_signing_key
     commands:
       - python3 ci/run-with-timeout.py 3600 bash ci/build-linux-agent.sh linux-arm64
-    depends_on: []
+    depends_on:
+      - restore-linux-dependencies
