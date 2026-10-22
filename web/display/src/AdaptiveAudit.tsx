@@ -17,12 +17,12 @@ const STATES = [
   { key: 'quiet', label: '平稳', level: 'ok' },
   { key: 'watch', label: '观察', level: 'warn' },
   { key: 'active', label: '活跃', level: 'bad' },
-  { key: 'dead', label: '不通', level: 'none' },
+  { key: 'dead', label: '不通', level: 'dead' },
 ] as const
 type StateKey = (typeof STATES)[number]['key']
 
 const KIND_NAMES: Record<string, string> = { quic_ping: 'QUIC 往返', tcp_ping: 'TCP 往返', tcp_connect: 'TCP 建连', http_request: 'HTTP 请求' }
-const STATE_LABEL: Record<string, string> = { quiet: '平稳', watch: '观察', active: '活跃', dead: '不通' }
+const STATE_LABEL: Record<string, string> = { start: '启动', quiet: '平稳', watch: '观察', active: '活跃', dead: '不通' }
 
 const secondsOf = (b: AdaptiveBucketDto, state: StateKey) => b[`${state}_seconds` as const]
 
@@ -141,6 +141,9 @@ export function AdaptiveAudit({ lineId }: { lineId: string }) {
             <i className={`bar ${s.level}`} /> {s.label}
           </span>
         ))}
+        <span>
+          <i className="bar none" /> 无记录
+        </span>
       </div>
       {data.kinds.map((k) => (
         <Row key={k.kind} kind={k.kind} buckets={k.buckets} step={info.step} />

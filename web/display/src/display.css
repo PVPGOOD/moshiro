@@ -2752,3 +2752,9 @@ input {
   color: var(--app-ink-muted);
   font-size: 13px;
 }
+
+/* 自适应审计里「不通」：比「没有记录」（灰、半透明）深 */
+.bar.dead {
+  background: var(--app-ink-muted);
+  opacity: 1;
+}
