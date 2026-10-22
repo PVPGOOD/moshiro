@@ -10,6 +10,7 @@ import { NodeTag, useNodeInfos } from '@shared/nodes'
 import { useQuery } from '@shared/hooks'
 import { Chip, Dot, LoadingBar, Segmented, Spinner, Stat } from '@shared/ui'
 import { PageError, ScoreChips } from '../lib'
+import { AdaptiveAudit } from '../AdaptiveAudit'
 import { Minimap } from '../Minimap'
 import { readSpec, usePeriod, usePeriodSeries, writeSpec } from '../periods'
 import { dayBounds, dayKey, RangePicker, WINDOWS, type WindowValue } from '../ranges'
@@ -356,6 +357,8 @@ export function Line() {
           </div>
           {chartSections}
           </section>
+
+          <AdaptiveAudit lineId={id} />
 
           {test.data && result ? (
             <div className="card">

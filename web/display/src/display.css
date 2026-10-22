@@ -2678,3 +2678,77 @@ input {
 .pop .pop-note {
   white-space: normal;
 }
+
+/* ── 线路详情：自适应探测频率审计 ── */
+.adaptive-card {
+  display: grid;
+  gap: 12px;
+  margin-top: 16px;
+  padding: 16px 20px;
+}
+
+.adaptive-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}
+
+.adaptive-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  color: var(--app-ink-muted);
+  font-size: 12px;
+}
+
+.adaptive-legend .bar {
+  display: inline-block;
+  width: 12px;
+  height: 10px;
+  margin-right: 4px;
+  vertical-align: middle;
+}
+
+.adaptive-row {
+  display: grid;
+  grid-template-columns: 88px minmax(0, 1fr);
+  align-items: start;
+  gap: 8px;
+}
+
+.adaptive-name {
+  padding-top: 0;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.adaptive-body {
+  position: relative;
+  display: grid;
+  gap: 3px;
+}
+
+.adaptive-body .bars {
+  height: 14px;
+}
+
+.adaptive-body .line-mini-axis {
+  grid-column: auto;
+  grid-row: auto;
+}
+
+/* 提示框弹在这一行的上方，不盖住别的行 */
+.adaptive-pop {
+  top: auto;
+  bottom: calc(100% + 6px);
+  left: 0;
+  width: 190px;
+  transform-origin: left bottom;
+}
+
+.adaptive-changes summary {
+  cursor: pointer;
+  color: var(--app-ink-muted);
+  font-size: 13px;
+}
