@@ -19,7 +19,7 @@ jobs:
       - name: Validate the tag
         if: github.event_name == 'push'
         run: |
-          bash ci/version.sh
+          bash ci/release-notes.sh >/dev/null
           git merge-base --is-ancestor HEAD origin/main
 
   verify:
@@ -75,8 +75,8 @@ jobs:
           - { rid: linux-musl-arm64, runner: ubuntu-24.04 }
           - { rid: win-x64, runner: windows-2022 }
           - { rid: win-arm64, runner: windows-11-arm }
-          - { rid: osx-x64, runner: macos-15-intel }
-          - { rid: osx-arm64, runner: macos-15 }
+          - { rid: osx-x64, runner: macos-26-intel }
+          - { rid: osx-arm64, runner: macos-26 }
     env:
       RID: ${{ matrix.rid }}
       BUILD_TAG: ${{ github.ref_type == 'tag' && github.ref_name || 'v0.0.0' }}
@@ -115,6 +115,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
+          fetch-depth: 0
           persist-credentials: false
       - uses: actions/download-artifact@v4
         with:
