@@ -18,14 +18,16 @@ $root = Split-Path -Parent $PSScriptRoot
 $backend = Join-Path $root 'backend'
 
 if ($RuntimeIdentifier -in @('win-x64', 'win-arm64')) {
-    $vcArchitecture = if ($RuntimeIdentifier -eq 'win-x64') { 'x64' } else { 'arm64' }
+    $vcArchitecture = $RuntimeIdentifier.Substring(4)
+    $hostArchitecture = [Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString().ToLowerInvariant()
+    $vcComponent = if ($vcArchitecture -eq 'arm64') { 'ARM64' } else { 'x86.x64' }
     $vsWhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
-    $vsPath = & $vsWhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+    $vsPath = & $vsWhere -latest -products * -requires "Microsoft.VisualStudio.Component.VC.Tools.$vcComponent" -property installationPath
     if (-not $vsPath) {
         throw 'Visual Studio C++ Build Tools were not found.'
     }
     $devCmd = Join-Path $vsPath 'Common7\Tools\VsDevCmd.bat'
-    $environmentLines = & cmd.exe /d /s /c "call `"$devCmd`" -no_logo -arch=$vcArchitecture -host_arch=x64 && set"
+    $environmentLines = & cmd.exe /d /s /c "call `"$devCmd`" -no_logo -arch=$vcArchitecture -host_arch=$hostArchitecture && set"
     foreach ($line in $environmentLines) {
         $separator = $line.IndexOf('=')
         if ($separator -gt 0) {
@@ -47,7 +49,6 @@ function Publish-NativeBinary([string]$Project) {
         -r $RuntimeIdentifier `
         --self-contained true `
         -p:PublishAot=true `
-        -p:UseAotAnywhere=true `
         -p:Version=$version `
         -p:StripSymbols=true `
         -p:DebugType=none `

@@ -5,6 +5,9 @@ on:
   push:
     branches: [main]
   workflow_call:
+    inputs:
+      build_tag:
+        type: string
 
 permissions:
   contents: read
@@ -41,16 +44,18 @@ jobs:
           cache: npm
           cache-dependency-path: web/package-lock.json
       - name: Set release version
-        if: github.ref_type == 'tag'
-        run: bash ci/version.sh apply
+        if: inputs.build_tag
+        env:
+          BUILD_TAG: ${{ inputs.build_tag }}
+        run: GITHUB_REF_NAME="$BUILD_TAG" bash ci/version.sh apply
       - run: npm ci --prefix web
       - run: npm run build --prefix web
       - run: npm run lint:css --prefix web
       - name: Archive web apps
-        if: github.ref_type == 'tag'
+        if: inputs.build_tag
         run: tar -cf web.tar web/display/dist web/admin/dist
       - uses: actions/upload-artifact@v4
-        if: github.ref_type == 'tag'
+        if: inputs.build_tag
         with:
           name: web
           path: web.tar
