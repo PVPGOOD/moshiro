@@ -118,3 +118,45 @@ export interface AdaptiveDto {
   kinds: { kind: string; buckets: AdaptiveBucketDto[] }[]
   changes: AdaptiveChangeDto[]
 }
+
+export interface RouteHopDto {
+  ttl: number
+  rtt_ms: number[]
+  lost: number
+  line: string | null
+}
+
+export interface RouteDto {
+  reached: boolean
+  line: string | null
+  line_name: string | null
+  final_rtt_ms: number | null
+  elapsed_ms: number
+  hops: RouteHopDto[]
+}
+
+export interface TraceSummaryDto {
+  id: number
+  at: string
+  ip_version: string
+  direction: 'fwd' | 'rev'
+  source: 'peak' | 'baseline' | 'quality' | 'manual'
+  reached: boolean
+  route_key: string | null
+  line: string | null
+  line_name: string | null
+  final_rtt_ms: number | null
+}
+
+export interface TraceDto {
+  summary: TraceSummaryDto
+  hops: RouteHopDto[]
+}
+
+export interface TraceJobDto {
+  id: string
+  state: 'queued' | 'running' | 'done' | 'failed'
+  agent_id: string
+  route: RouteDto | null
+  error: string | null
+}

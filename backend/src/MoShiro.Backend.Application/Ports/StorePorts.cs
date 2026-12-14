@@ -120,6 +120,18 @@ public interface ITestStore
     ValueTask<int> FailStaleAsync(long olderThanMs, string errorCode, long nowMs, CancellationToken ct);
 }
 
+public interface ITraceStore
+{
+    ValueTask<long> AddAsync(TraceRow row, CancellationToken ct);
+
+    /// <summary>一条线路（监听方、拨号方，可选 IP 版本）在时间范围内的 trace，最新的在前；不带逐跳详情（<see cref="TraceRow.HopsJson"/> 为空）。</summary>
+    ValueTask<IReadOnlyList<TraceRow>> ListAsync(NodeId listener, NodeId dialer, string? ipVersion, long fromMs, long toMs, int limit, CancellationToken ct);
+
+    ValueTask<TraceRow?> GetAsync(long id, CancellationToken ct);
+
+    ValueTask<int> DeleteOlderThanAsync(long cutoffMs, CancellationToken ct);
+}
+
 public interface IEventStore
 {
     ValueTask AddAsync(NodeId? agentId, string kind, long atMs, string? detail, CancellationToken ct);

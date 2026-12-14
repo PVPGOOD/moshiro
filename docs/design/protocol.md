@@ -33,6 +33,7 @@ MoShiro 的两条控制链路都建立在 Fleet 之上：
 | `moshiro.dialer.disconnect` | B→A | 请求 | `dialer_id` → `accepted`（Agent 是否真的有这个会话）；Agent 关闭该 拨号方 的会话 |
 | `moshiro.test.cancel` | B→A | 请求 | `test_id` |
 | `moshiro.logs.fetch` | B→A | 请求 | `after_id`、`limit`（≤ 200）、`min_level` → `items[]`（`id`、`type`、`at_utc_ms`、`level`、`message`、`fields`）、`last_id`：按需拉取节点本地保留的日志（最近 2048 条），最旧的在前；`last_id` 比 `after_id` 小说明节点重启过。管理端打开日志页时拉，节点报告了错误时 Backend 自动拉一次警告以上的 |
+| `moshiro.trace.run` | B→A | 请求 | `target`（IP 或域名）、`max_hops`（≤ 32）、`probes`（每跳几个探测包，≤ 5）、`timeout_ms`、`method`（`auto`/`icmp`/`udp`）→ `target`、`resolved`、`reached`、`error`、`elapsed_ms`、`hops[]`（`ttl`、`ip`、`alts`、`rtt_ms[]`、`lost`）：让节点从它自己出发 trace 到目标。靠 Linux 的 `IP_RECVERR` 错误队列读 ICMP「超时」，不需要 `CAP_NET_RAW`；目标按节点本机的目标限制检查（默认只允许公网地址），同时最多两个，满了返回 `error=busy`。Backend 补上每一跳的 ASN 和线路 |
 | `moshiro.test.status` | A→B | 通知 | `test_id`、`status`（`running`、`phase_done`、`succeeded`、`failed`、`aborted`）、`phase?`、`error_code?` |
 | `moshiro.event` | A→B | 通知 | `kind`（`dialer_connected`（`detail` 是 `dialer_id`，`dialer` 里带版本、远端地址和连接时间）、`dialer_disconnected`、`endpoint_changed`、`session_rejected`、`clock_step`、`gap`、`cpu_saturated`（节点进程 CPU 饱和，可能影响测量，由 拨号方 或 Agent 上报））、`at_utc`、`detail` |
 | `moshiro.host` | A、P→B | 通知 | `HostSnapshot`：主机资源占用的汇总数字（CPU、内存、根分区、网卡累计流量与网速、运行时长；没有型号、主机名、IP），每 `host_interval_s` 秒一次；`host_stats` 为 false 时不发，见 [enrollment.md](../security/enrollment.md) |

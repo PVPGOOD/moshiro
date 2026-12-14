@@ -344,6 +344,12 @@ public sealed class AgentApp : IDisposable, IAsyncDisposable
                 });
         }
 
+        if (Allow(MoShiroMethods.Trace))
+        {
+            var tracer = new AgentTracer(address => _tasks.Guard.AddressAllowed(address), _time, _log);
+            router.On(MoShiroMethods.Trace, MoShiroJsonContext.Default.TraceRunParams, MoShiroJsonContext.Default.TraceRunResult, (_, request, ct) => tracer.RunAsync(request, ct));
+        }
+
         if (Allow(MoShiroMethods.LinkRetry))
         {
             router.OnNotify(MoShiroMethods.LinkRetry, MoShiroJsonContext.Default.LinkRetryParams, (_, request, _) =>

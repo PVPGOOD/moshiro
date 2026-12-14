@@ -140,6 +140,108 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/public/targets": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Single-Agent tasks with their status and recent series */
+        get: operations["targets_list"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/public/lines/{line_id}/adaptive": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Adaptive probe-rate states of one line over time (audit) */
+        get: operations["lines_adaptive"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/public/lines/{line_id}/traces": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Automatic traces of a line (both directions), newest first */
+        get: operations["traces_list"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/public/traces/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** One stored trace with its hops */
+        get: operations["traces_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/public/trace": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Start a trace from an agent to a target (rate limited) */
+        post: operations["trace_submit"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/public/trace/{job_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** State and result of a manual trace */
+        get: operations["trace_job"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/public/live": {
         parameters: {
             query?: never;
@@ -1303,6 +1405,54 @@ export interface components {
             show_build: boolean;
             backend: null | components["schemas"]["BuildDto"];
         };
+        AdaptiveBucketDto: {
+            /** Format: date-time */
+            start: unknown;
+            /** Format: double */
+            quiet_seconds: number | string;
+            /** Format: double */
+            watch_seconds: number | string;
+            /** Format: double */
+            active_seconds: number | string;
+            /** Format: double */
+            dead_seconds: number | string;
+            /** Format: double */
+            average_hz: null | number | string;
+            /** Format: int32 */
+            changes: number | string;
+            /** Format: double */
+            max_loss_pct: number | string;
+        };
+        AdaptiveChangeDto: {
+            /** Format: date-time */
+            at: unknown;
+            kind: string;
+            from: string;
+            to: string;
+            /** Format: double */
+            hz: number | string;
+            reason: string;
+            /** Format: double */
+            loss_pct: number | string;
+            /** Format: int32 */
+            sent: number | string;
+            /** Format: int32 */
+            lost: number | string;
+        };
+        AdaptiveDto: {
+            line_id: string;
+            /** Format: date-time */
+            from: unknown;
+            /** Format: date-time */
+            to: unknown;
+            step: string;
+            kinds: components["schemas"]["AdaptiveKindDto"][];
+            changes: components["schemas"]["AdaptiveChangeDto"][];
+        };
+        AdaptiveKindDto: {
+            kind: string;
+            buckets: components["schemas"]["AdaptiveBucketDto"][];
+        };
         AgentDto: {
             id: string;
             name: string;
@@ -1969,12 +2119,20 @@ export interface components {
             items: components["schemas"]["SettingDto"][];
             next_cursor: null | string;
         };
+        PageDtoOfTargetDto: {
+            items: components["schemas"]["TargetDto"][];
+            next_cursor: null | string;
+        };
         PageDtoOfTaskDto: {
             items: components["schemas"]["TaskDto"][];
             next_cursor: null | string;
         };
         PageDtoOfTestDto: {
             items: components["schemas"]["TestDto"][];
+            next_cursor: null | string;
+        };
+        PageDtoOfTraceSummaryDto: {
+            items: components["schemas"]["TraceSummaryDto"][];
             next_cursor: null | string;
         };
         PageDtoOfUserDto: {
@@ -2182,6 +2340,24 @@ export interface components {
             official: components["schemas"]["ReleaseKeyDto"];
             custom: null | components["schemas"]["ReleaseKeyDto"];
         };
+        RouteDto: {
+            reached: boolean;
+            line: null | string;
+            line_name: null | string;
+            /** Format: double */
+            final_rtt_ms: null | number | string;
+            /** Format: int64 */
+            elapsed_ms: number | string;
+            hops: components["schemas"]["RouteHopDto"][];
+        };
+        RouteHopDto: {
+            /** Format: int32 */
+            ttl: number | string;
+            rtt_ms: (number | string)[];
+            /** Format: int32 */
+            lost: number | string;
+            line: null | string;
+        };
         ScoreDto: {
             /** Format: double */
             score: null | number | string;
@@ -2264,6 +2440,27 @@ export interface components {
             /** Format: double */
             coverage: number | string;
         };
+        TargetDto: {
+            task_id: string;
+            agent_id: string;
+            agent_name: string;
+            kind: string;
+            target: string;
+            status: string;
+            reason: null | string;
+            /** Format: date-time */
+            last_sample: unknown;
+            /** Format: date-time */
+            from: unknown;
+            /** Format: date-time */
+            to: unknown;
+            step: string;
+            t: (number | string)[];
+            values: {
+                [key: string]: (null | number | string)[];
+            };
+            summary: components["schemas"]["SummaryDto"];
+        };
         TaskDto: {
             id: string;
             scope: string;
@@ -2331,6 +2528,36 @@ export interface components {
             requested_at: unknown;
             /** Format: date-time */
             finished_at: unknown;
+        };
+        TraceDto: {
+            summary: components["schemas"]["TraceSummaryDto"];
+            hops: components["schemas"]["RouteHopDto"][];
+        };
+        TraceJobDto: {
+            id: string;
+            state: string;
+            agent_id: string;
+            route: null | components["schemas"]["RouteDto"];
+            error: null | string;
+        };
+        TraceRequest: {
+            agent_id: null | string;
+            target: null | string;
+        };
+        TraceSummaryDto: {
+            /** Format: int64 */
+            id: number | string;
+            /** Format: date-time */
+            at: unknown;
+            ip_version: string;
+            direction: string;
+            source: string;
+            reached: boolean;
+            route_key: null | string;
+            line: null | string;
+            line_name: null | string;
+            /** Format: double */
+            final_rtt_ms: null | number | string;
         };
         TrustProposalDto: {
             statement: string;
@@ -2822,6 +3049,335 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["TestDto"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDto"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDto"];
+                };
+            };
+        };
+    };
+    targets_list: {
+        parameters: {
+            query?: {
+                range?: string;
+                from?: unknown;
+                to?: unknown;
+                step?: string;
+                agent_id?: string;
+                task_id?: string;
+                full?: boolean;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PageDtoOfTargetDto"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDto"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDto"];
+                };
+            };
+            /** @description Too Many Requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDto"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDto"];
+                };
+            };
+        };
+    };
+    lines_adaptive: {
+        parameters: {
+            query?: {
+                range?: string;
+                from?: unknown;
+                to?: unknown;
+                step?: string;
+            };
+            header?: never;
+            path: {
+                line_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdaptiveDto"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDto"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDto"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDto"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDto"];
+                };
+            };
+        };
+    };
+    traces_list: {
+        parameters: {
+            query?: {
+                range?: string;
+                limit?: number | string;
+                direction?: string;
+            };
+            header?: never;
+            path: {
+                line_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PageDtoOfTraceSummaryDto"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDto"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDto"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDto"];
+                };
+            };
+        };
+    };
+    traces_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TraceDto"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDto"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDto"];
+                };
+            };
+        };
+    };
+    trace_submit: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TraceRequest"];
+            };
+        };
+        responses: {
+            /** @description Accepted */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TraceJobDto"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDto"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDto"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDto"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDto"];
+                };
+            };
+            /** @description Too Many Requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDto"];
+                };
+            };
+        };
+    };
+    trace_job: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                job_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TraceJobDto"];
                 };
             };
             /** @description Forbidden */

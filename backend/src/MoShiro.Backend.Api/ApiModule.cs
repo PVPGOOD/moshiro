@@ -100,6 +100,7 @@ public static class ApiModule
         QueryEndpoints.Map(publicGroup);
         TargetEndpoints.Map(publicGroup);
         AdaptiveEndpoints.Map(publicGroup);
+        TraceEndpoints.Map(publicGroup);
         LiveEndpoints.Map(publicGroup);
         HostEndpoints.Map(publicGroup);
         NodeEndpoints.Map(publicGroup);

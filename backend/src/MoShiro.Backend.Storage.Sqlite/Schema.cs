@@ -3,18 +3,27 @@ using Microsoft.Data.Sqlite;
 namespace MoShiro.Backend.Storage.Sqlite;
 
 /// <summary>
-/// 表结构。版本记录在 <c>PRAGMA user_version</c>。版本 1 到 2 只改了 Kind 的名字（见 <see cref="RenameKinds"/>）；
+/// 表结构。版本记录在 <c>PRAGMA user_version</c>。版本 1 到 2 只改了 Kind 的名字（见 <see cref="RenameKinds"/>），2 到 3 新增了 trace 的表（<see cref="V3"/>）；
 /// 其他版本的数据库（包括更早的构建留下的）不会被迁移，启动时报错，删除 <c>moshiro.db</c> 和 <c>raw/</c> 之后重新开始。以后的结构变更按版本号追加内置 SQL。
 /// </summary>
 internal static class Schema
 {
-    public const int CurrentVersion = 2;
+    public const int CurrentVersion = 3;
 
     public static void Migrate(SqliteConnection connection)
     {
         int version = connection.Scalar<int>("PRAGMA user_version");
         if (version == CurrentVersion)
         {
+            return;
+        }
+
+        if (version == 2)
+        {
+            using SqliteTransaction upgrade = connection.BeginTransaction();
+            connection.Exec(V3);
+            connection.Exec("PRAGMA user_version = 3");
+            upgrade.Commit();
             return;
         }
 
@@ -28,7 +37,8 @@ internal static class Schema
                 connection.Exec($"UPDATE tests SET plan = REPLACE(plan, '\"{from}\"', '\"{to}\"')");
             }
 
-            connection.Exec("PRAGMA user_version = 2");
+            connection.Exec(V3);
+            connection.Exec("PRAGMA user_version = 3");
             upgrade.Commit();
             return;
         }
@@ -40,9 +50,36 @@ internal static class Schema
 
         using SqliteTransaction transaction = connection.BeginTransaction();
         connection.Exec(V1);
-        connection.Exec("PRAGMA user_version = 2");
+        connection.Exec(V3);
+        connection.Exec("PRAGMA user_version = 3");
         transaction.Commit();
     }
+
+    /// <summary>
+    /// 版本 3：路由追踪。一行是一条线路一个方向的一次 trace：列里是列表要显示的摘要（线路标签、线路标记、最后一跳的时延），逐跳详情（含 ASN）是 <c>hops</c> 里的 JSON。
+    /// 保留期短（默认 30 天），所以单独一张表，不放进事件里。
+    /// </summary>
+    private const string V3 = """
+        CREATE TABLE traces (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          at INTEGER NOT NULL,
+          listener_id TEXT NOT NULL,
+          dialer_id TEXT NOT NULL,
+          ip_version TEXT NOT NULL,
+          direction TEXT NOT NULL,
+          source TEXT NOT NULL,
+          target TEXT NOT NULL,
+          reached INTEGER NOT NULL,
+          label TEXT NOT NULL,
+          line TEXT,
+          final_rtt REAL,
+          error TEXT,
+          hops TEXT NOT NULL
+        );
+
+        CREATE INDEX idx_traces_line ON traces (listener_id, dialer_id, at);
+        CREATE INDEX idx_traces_at ON traces (at);
+        """;
 
     /// <summary>版本 2：Kind 改成「协议 + 做什么」的名字。任务和原始数据索引跟着改；已经落盘的原始块头里还是旧名字，按旧名字解不出指标，重算不到它们，已经算好的指标不受影响。</summary>
     private static readonly (string From, string To)[] RenameKinds =

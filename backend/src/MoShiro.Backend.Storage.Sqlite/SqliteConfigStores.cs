@@ -161,3 +161,47 @@ public sealed class SqliteEventStore : IEventStore
     public ValueTask<int> DeleteOlderThanAsync(long cutoffMs, CancellationToken ct) =>
         _db.WriteAsync(c => c.Exec("DELETE FROM events WHERE at < @cutoff", ("@cutoff", cutoffMs)), ct);
 }
+
+public sealed class SqliteTraceStore : ITraceStore
+{
+    private readonly SqliteDatabase _db;
+
+    public SqliteTraceStore(SqliteDatabase db)
+    {
+        _db = db;
+    }
+
+    public ValueTask<long> AddAsync(TraceRow row, CancellationToken ct) =>
+        _db.WriteAsync(
+            c =>
+            {
+                c.Exec(
+                    "INSERT INTO traces (at, listener_id, dialer_id, ip_version, direction, source, target, reached, label, line, final_rtt, error, hops) " +
+                    "VALUES (@at, @l, @d, @v, @dir, @src, @t, @r, @label, @line, @rtt, @err, @hops)",
+                    ("@at", row.AtMs), ("@l", row.Listener.Value), ("@d", row.Dialer.Value), ("@v", row.IpVersion), ("@dir", row.Direction), ("@src", row.Source), ("@t", row.Target),
+                    ("@r", row.Reached ? 1 : 0), ("@label", row.Label), ("@line", row.Line), ("@rtt", row.FinalRttMs), ("@err", row.Error), ("@hops", row.HopsJson));
+                return c.Scalar<long>("SELECT last_insert_rowid()");
+            },
+            ct);
+
+    public ValueTask<IReadOnlyList<TraceRow>> ListAsync(NodeId listener, NodeId dialer, string? ipVersion, long fromMs, long toMs, int limit, CancellationToken ct) =>
+        _db.ReadAsync<IReadOnlyList<TraceRow>>(
+            c => c.Query(
+                "SELECT id, at, listener_id, dialer_id, ip_version, direction, source, target, reached, label, line, final_rtt, error, '' FROM traces " +
+                "WHERE listener_id = @l AND dialer_id = @d AND at >= @from AND at < @to AND (@v IS NULL OR ip_version = @v) ORDER BY at DESC, id DESC LIMIT @limit",
+                Read, ("@l", listener.Value), ("@d", dialer.Value), ("@from", fromMs), ("@to", toMs), ("@v", ipVersion), ("@limit", limit)),
+            ct);
+
+    public ValueTask<TraceRow?> GetAsync(long id, CancellationToken ct) =>
+        _db.ReadAsync<TraceRow?>(
+            c => c.QueryOne(
+                "SELECT id, at, listener_id, dialer_id, ip_version, direction, source, target, reached, label, line, final_rtt, error, hops FROM traces WHERE id = @id", Read, ("@id", id)),
+            ct);
+
+    public ValueTask<int> DeleteOlderThanAsync(long cutoffMs, CancellationToken ct) =>
+        _db.WriteAsync(c => c.Exec("DELETE FROM traces WHERE at < @cutoff", ("@cutoff", cutoffMs)), ct);
+
+    private static TraceRow Read(SqliteDataReader r) => new(
+        r.GetInt64(0), r.GetInt64(1), new NodeId(r.GetString(2)), new NodeId(r.GetString(3)), r.GetString(4), r.GetString(5), r.GetString(6), r.GetString(7),
+        r.GetInt64(8) != 0, r.GetString(9), r.NullableString(10), r.IsDBNull(11) ? null : r.GetDouble(11), r.NullableString(12), r.GetString(13));
+}

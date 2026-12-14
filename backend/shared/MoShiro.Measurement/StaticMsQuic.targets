@@ -11,6 +11,8 @@
   <ItemGroup>
     <NativeLibrary Include="$(_MoShiroStaticMsQuicLibrary)" />
     <DirectPInvoke Include="__Internal" />
+    <!-- 静态 musl 可执行文件里没有 dlopen：trace 读错误队列用的 libc 的 recvmsg 要直接链接 -->
+    <DirectPInvoke Include="libc" />
     <DirectPInvoke Include="System.Security.Cryptography.Native.OpenSsl" />
   </ItemGroup>
 
