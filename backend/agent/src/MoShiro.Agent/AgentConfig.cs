@@ -116,4 +116,5 @@ public sealed class PolicySection
 [JsonSerializable(typeof(AgentConfig))]
 [JsonSerializable(typeof(DialCache))]
 [JsonSerializable(typeof(OpenWrtHealth))]
+[JsonSerializable(typeof(NativeHealth))]
 public sealed partial class AgentConfigContext : System.Text.Json.Serialization.JsonSerializerContext;

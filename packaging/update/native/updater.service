@@ -1,0 +1,14 @@
+[Unit]
+Description=MoShiro native updater (verifies signed releases, switches versions, rolls back)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=exec
+# Runs as root: it replaces /usr/lib/moshiro-native/current and restarts moshiro-agent. It only trusts the release key saved at install time.
+ExecStart=/usr/libexec/moshiro-native daemon
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target

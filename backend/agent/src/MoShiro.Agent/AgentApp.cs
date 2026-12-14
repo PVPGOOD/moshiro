@@ -37,7 +37,7 @@ public sealed class AgentApp : IDisposable, IAsyncDisposable
     private readonly AgentAdmission _admission;
     private readonly Outbox _outbox = new(64 << 20);
     private readonly RestartUpdater? _update;
-    private readonly OpenWrtUpdater? _nativeUpdate;
+    private readonly NativeUpdater? _nativeUpdate;
     private readonly DialerHost _dialer;
     private readonly BackendUplink _uplink;
     private readonly QuicDatagramTransport _datagrams;
@@ -57,7 +57,7 @@ public sealed class AgentApp : IDisposable, IAsyncDisposable
         _ownedRestart = restart is null ? new RestartController() : null;
         _restart = restart ?? _ownedRestart!;
         _update = RestartUpdater.FromEnvironment("agent", _restart.RequestNow, time, log);
-        _nativeUpdate = OpenWrtUpdater.FromEnvironment(time, log);
+        _nativeUpdate = NativeUpdater.FromEnvironment(time, log);
         _config = config;
         _listening = config.Listen.Enabled;
         _identity = identity;
