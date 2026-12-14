@@ -3,7 +3,7 @@ using System.Xml.Linq;
 namespace MoShiro.Backend.Tests;
 
 /// <summary>
-/// 依赖规则（docs/dev/project-layout.md 第 3 节）：由测试在构建期强制。
+/// 检查项目依赖规则，见 docs/dev/project-layout.md。
 /// 读取仓库里所有 .csproj 和源文件，违反规则就失败。
 /// </summary>
 public sealed class ArchitectureTests

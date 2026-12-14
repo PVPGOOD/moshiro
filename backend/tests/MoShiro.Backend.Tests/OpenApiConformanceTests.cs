@@ -4,7 +4,7 @@ using System.Text.RegularExpressions;
 namespace MoShiro.Backend.Tests;
 
 /// <summary>
-/// 对照 docs/api/api.md 第 7 节 检查运行时生成的 OpenAPI 文档：operationId、路径风格、错误响应格式、字段命名。
+/// 检查 docs/api/api.md 的契约规则：operationId、路径、错误响应与字段命名。
 /// 新增端点违反规范时，这里会直接失败（等价于文档里的 <c>eng/check-openapi</c>）。
 /// </summary>
 public sealed partial class OpenApiConformanceTests : IClassFixture<BackendFixture>

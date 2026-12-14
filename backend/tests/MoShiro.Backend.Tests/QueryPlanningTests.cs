@@ -6,7 +6,7 @@ using MoShiro.Protocol;
 
 namespace MoShiro.Backend.Tests;
 
-/// <summary>时间段、步长与数据源的规划：与 docs/design/query.md 里的表格逐行对应。</summary>
+/// <summary>验证时间段、分桶步长与数据源选择。</summary>
 public sealed class QueryPlanningTests
 {
     private const long Second = 1000;

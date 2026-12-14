@@ -2,7 +2,7 @@ namespace MoShiro.Backend.Application;
 
 /// <summary>
 /// 能力（capability）：一项具体的权限。端点声明自己需要哪一项，<see cref="Principal.Has"/> 是唯一的判断入口，
-/// 会话、API key 都走它。设计见 docs/security/access.md 第 3 节。
+/// 会话和 API 令牌共用这套能力声明。
 /// </summary>
 public static class Capability
 {
@@ -38,7 +38,7 @@ public static class Capability
     public const string EventsRead = "events.read";
     public const string OpsMetrics = "ops.metrics";
 
-    // 预留：外部 webhook 回调和数据拉取（docs/security/access.md 6.3），目录里先存在，实现放后面
+    // 预留给外部 webhook 回调和数据拉取。
     public const string DataExport = "data.export";
     public const string WebhooksRead = "webhooks.read";
     public const string WebhooksManage = "webhooks.manage";
