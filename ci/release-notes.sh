@@ -8,6 +8,10 @@ if [[ "$(git cat-file -t "$tag_ref" 2>/dev/null)" != tag ]]; then
   echo 'Use an annotated release tag: git tag -a vMAJOR.MINOR.PATCH -F RELEASE_NOTES.md' >&2
   exit 2
 fi
+if [[ "$(git rev-parse "$tag_ref^{commit}")" != "$(git rev-parse HEAD)" ]]; then
+  echo 'The release tag does not point to the checked-out commit' >&2
+  exit 2
+fi
 
 notes="$(git for-each-ref --format='%(contents)' "$tag_ref")"
 signature="$(git for-each-ref --format='%(contents:signature)' "$tag_ref")"
