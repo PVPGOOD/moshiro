@@ -12,8 +12,8 @@ ExecStart=/usr/lib/moshiro/moshiro-agent --config /etc/moshiro/agent.json
 Restart=always
 RestartSec=5
 
-# The agent is a pure collector: it reads its config and identity, never writes files, never starts processes.
-ReadOnlyPaths=/etc/moshiro
+# The node writes only its dial-target cache under /etc/moshiro (through its config store) and never starts processes.
+ReadWritePaths=/etc/moshiro
 NoNewPrivileges=yes
 ProtectSystem=strict
 ProtectHome=yes
