@@ -36,8 +36,9 @@ else
   done
   arch=amd64
   [[ "$rid" != linux-arm64 ]] || arch=arm64
-  bash ci/fetch-quic-test-runtime.sh .release/quic "$arch"
-  install -m 0644 .release/quic/runtime/*.so.* "$bundle/agent/"
+  quic=".release/quic/$arch"
+  bash ci/fetch-quic-test-runtime.sh "$quic" "$arch"
+  install -m 0644 "$quic"/runtime/*.so.* "$bundle/agent/"
   dotnet publish backend/src/MoShiro.Backend "${options[@]}" \
     -p:SqliteStaticLink=true -p:OpenApiGenerateDocuments=false -o "$bundle/backend"
   members+=(backend)

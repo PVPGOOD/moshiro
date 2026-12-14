@@ -5,6 +5,9 @@ on:
   push:
     branches: [main]
   workflow_call:
+    inputs:
+      backend_only:
+        type: boolean
 
 permissions:
   contents: read
@@ -29,29 +32,5 @@ jobs:
         run: bash ci/test-ci-scripts.sh
 
   web:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 24
-          cache: npm
-          cache-dependency-path: web/package-lock.json
-      - name: Set release version
-        if: github.ref_type == 'tag'
-        run: bash ci/version.sh apply
-      - run: npm ci --prefix web
-      - run: npm run build --prefix web
-      - run: npm run lint:css --prefix web
-      - name: Archive web apps
-        if: github.ref_type == 'tag'
-        run: tar -cf web.tar web/display/dist web/admin/dist
-      - uses: actions/upload-artifact@v4
-        if: github.ref_type == 'tag'
-        with:
-          name: web
-          path: web.tar
-          if-no-files-found: error
+    if: ${{ !inputs.backend_only }}
+    uses: ./.github/workflows/verify-web.yml

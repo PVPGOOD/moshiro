@@ -3,6 +3,7 @@ name: Release
 on:
   push:
     tags: ['v*.*.*']
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -16,24 +17,34 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - name: Validate the tag
+        if: github.event_name == 'push'
         run: |
-          bash ci/version.sh
+          bash ci/release-notes.sh >/dev/null
           git merge-base --is-ancestor HEAD origin/main
 
   verify:
     needs: tag
     uses: ./.github/workflows/verify.yml
+    with:
+      backend_only: true
+
+  web:
+    needs: tag
+    uses: ./.github/workflows/verify-web.yml
+    with:
+      build_tag: ${{ github.ref_type == 'tag' && github.ref_name || 'v0.0.0' }}
 
   linux:
-    needs: verify
+    needs: web
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     strategy:
       fail-fast: false
       matrix:
-        rid: [linux-x64, linux-arm64, linux-musl-arm64]
+        rid: [linux-x64, linux-arm64]
     env:
       RID: ${{ matrix.rid }}
+      BUILD_TAG: ${{ github.ref_type == 'tag' && github.ref_name || 'v0.0.0' }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -42,12 +53,10 @@ jobs:
         with:
           global-json-file: global.json
       - uses: actions/download-artifact@v4
-        if: matrix.rid != 'linux-musl-arm64'
         with:
           name: web
-      - if: matrix.rid != 'linux-musl-arm64'
-        run: tar -xf web.tar
-      - run: bash ci/build-release-linux.sh "$RID"
+      - run: tar -xf web.tar
+      - run: GITHUB_REF_NAME="$BUILD_TAG" bash ci/build-release-linux.sh "$RID"
       - uses: actions/upload-artifact@v4
         with:
           name: release-${{ matrix.rid }}
@@ -55,20 +64,22 @@ jobs:
           include-hidden-files: true
           if-no-files-found: error
 
-  desktop:
-    needs: verify
+  standalone:
+    needs: tag
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 35
     strategy:
       fail-fast: false
       matrix:
         include:
+          - { rid: linux-musl-arm64, runner: ubuntu-24.04 }
           - { rid: win-x64, runner: windows-2022 }
-          - { rid: win-arm64, runner: windows-2022 }
-          - { rid: osx-x64, runner: macos-15-intel }
-          - { rid: osx-arm64, runner: macos-15 }
+          - { rid: win-arm64, runner: windows-11-arm }
+          - { rid: osx-x64, runner: macos-26-intel }
+          - { rid: osx-arm64, runner: macos-26 }
     env:
       RID: ${{ matrix.rid }}
+      BUILD_TAG: ${{ github.ref_type == 'tag' && github.ref_name || 'v0.0.0' }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -77,8 +88,13 @@ jobs:
         with:
           global-json-file: global.json
       - name: Publish and package Agent
+        if: runner.os != 'Linux'
         shell: pwsh
-        run: ./ci/build-release-desktop.ps1 -RuntimeIdentifier $env:RID
+        run: |
+          $env:GITHUB_REF_NAME = $env:BUILD_TAG
+          ./ci/build-release-desktop.ps1 -RuntimeIdentifier $env:RID
+      - if: runner.os == 'Linux'
+        run: GITHUB_REF_NAME="$BUILD_TAG" bash ci/build-release-linux.sh "$RID"
       - uses: actions/upload-artifact@v4
         with:
           name: release-${{ matrix.rid }}
@@ -87,7 +103,8 @@ jobs:
           if-no-files-found: error
 
   publish:
-    needs: [linux, desktop]
+    needs: [verify, web, linux, standalone]
+    if: github.event_name == 'push' && github.ref_type == 'tag'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     concurrency:
@@ -98,6 +115,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
+          fetch-depth: 0
           persist-credentials: false
       - uses: actions/download-artifact@v4
         with:

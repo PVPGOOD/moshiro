@@ -27,6 +27,7 @@ if [[ -n "$latest" && "$(printf '%s\n' "$latest" "$tag" | sort -V | tail -n 1)" 
   echo "$tag is older than published release $latest" >&2
   exit 1
 fi
+bash ci/release-notes.sh > "$work/notes.md"
 
 [[ -n "${RELEASE_SIGNING_KEY:-}" ]] || { echo 'RELEASE_SIGNING_KEY is required' >&2; exit 2; }
 umask 077
@@ -35,7 +36,7 @@ openssl pkey -in "$work/key.pem" -pubout -outform DER -out "$work/signing-public
 openssl pkey -pubin -in packaging/update/release-key.pub.pem -outform DER -out "$work/release-public.der"
 cmp "$work/signing-public.der" "$work/release-public.der" || { echo 'Signing key does not match the bundled public key' >&2; exit 1; }
 
-for target in linux-x64 linux-arm64 linux-musl-arm64 windows-amd64 windows-arm64 macos-x64 macos-arm64; do
+for target in linux-x64 linux-arm64 windows-amd64 windows-arm64 macos-x64 macos-arm64; do
   extension=tar.gz
   case "$target" in windows-*) extension=zip ;; esac
   name="$target"
@@ -96,15 +97,21 @@ publish_images agent
 publish_images backend
 (
   cd "$assets"
-  for artifact in *.tar.gz *.zip; do sha256sum "$artifact" > "$artifact.sha256"; done
-  sha256sum *.tar.gz *.zip *.yaml *.sh *.json *.sig > SHA256SUMS
+  sha256sum *.tar.gz *.zip *.yaml *.sh *.json *manifest*.sig > SHA256SUMS
   openssl dgst -sha256 -sign "$work/key.pem" -out "$work/checksums.sig" SHA256SUMS
   base64 -w0 "$work/checksums.sig" > SHA256SUMS.sig
 )
 if ! jq -e --arg tag "$tag" 'any(.[]; .tagName == $tag)' <<< "$release" >/dev/null; then
-  gh release create "$tag" --repo "$repo" --verify-tag --title "$tag" --generate-notes --draft
+  gh release create "$tag" --repo "$repo" --verify-tag --title "$tag" --notes-file "$work/notes.md" --draft
 fi
-gh release upload "$tag" "$assets"/* --repo "$repo" --clobber
+uploads=()
+for asset in "$assets"/*; do
+  case "${asset##*/}" in
+    agent-linux-musl-arm64-*.tar.gz) uploads+=("$asset#OpenWrt ARM64 update package") ;;
+    *) uploads+=("$asset") ;;
+  esac
+done
+gh release upload "$tag" "${uploads[@]}" --repo "$repo" --clobber
 
 for component in agent backend; do
   image="$image_root/moshiro-$component"
@@ -117,4 +124,4 @@ for component in agent backend; do
 FROM scratch
 EOF
 done
-gh release edit "$tag" --repo "$repo" --draft=false --latest
+gh release edit "$tag" --repo "$repo" --notes-file "$work/notes.md" --draft=false --latest
