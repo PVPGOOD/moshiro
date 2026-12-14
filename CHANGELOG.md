@@ -2,7 +2,7 @@
 
 ## [Unreleased]
 
-## [0.4.3] - 2026-12-14
+## [0.4.4] - 2026-12-14
 
 ### 变更
 
@@ -25,6 +25,6 @@
 - 整理文档和解决方案结构。
 - 发布迁移到 GitHub Actions、GitHub Releases 和 GHCR，版本 tag 触发发布。
 
-[Unreleased]: https://github.com/PVPGOOD/moshiro/compare/v0.4.3...main
-[0.4.3]: https://github.com/PVPGOOD/moshiro/releases/tag/v0.4.3
+[Unreleased]: https://github.com/PVPGOOD/moshiro/compare/v0.4.4...main
+[0.4.4]: https://github.com/PVPGOOD/moshiro/releases/tag/v0.4.4
 [0.4.2]: https://github.com/PVPGOOD/moshiro/releases/tag/v0.4.2
