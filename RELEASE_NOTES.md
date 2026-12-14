@@ -1,3 +1,1 @@
-- Windows 和 macOS 改用对应架构的原生 runner，macOS 使用 26；Linux 和 OpenWrt 更新了构建工具链。
-- 发布时并行运行验证和打包，七个平台全部通过后才发布。
-- Release 增加按平台下载表，README 增加 Compose 快速开始。手动校验请改用签名的 `SHA256SUMS`。
+- 添加 Agent 时，只能选择自己账号已加入信任根的 Passkey。请登录管理端创建带属主的加入令牌。

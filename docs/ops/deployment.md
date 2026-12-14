@@ -14,6 +14,8 @@ MoShiro__PublicUrl=https://panel.example.com
 
 在管理端创建加入令牌，复制对应平台的安装命令。Linux 容器模板见 [Compose](../../packaging/compose/agent/compose.yaml) 和 [Quadlet](../../packaging/quadlet/moshiro-agent.container)，原生安装见 [Agent](../../backend/agent/README.md#注册与运行)。
 
+创建带属主的加入令牌时，请登录账号并选择自己已加入信任根的 Passkey。API token 没有关联账号，不能替账号选择属主。
+
 需要接受直接测量的节点应开放 `7443/tcp`（控制）、`7443/udp`（QUIC）和 `7444/tcp`（TCP 测量）。地址与端口以管理端和 `agent.json` 的配置为准。OpenWrt 原生包面向 ARM64。
 
 ## 发布

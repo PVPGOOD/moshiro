@@ -20,21 +20,22 @@ public sealed class OwnerPolicyTests
     [Fact]
     public void WithoutATrustRoot_AnOwnerCannotBeChosen_WhenOwnersAreRequired()
     {
-        Assert.False(OwnerPolicy.Resolve(required: true, null, null).IsSuccess);
-        Assert.False(OwnerPolicy.Resolve(required: true, null, ["a"]).IsSuccess);
-        Assert.Empty(OwnerPolicy.Resolve(required: false, null, null).Value); // 没有信任根的老部署：不固定属主
+        Assert.False(OwnerPolicy.Resolve(required: true, null, ["a"], null).IsSuccess);
+        Assert.False(OwnerPolicy.Resolve(required: true, null, ["a"], ["a"]).IsSuccess);
+        Assert.Empty(OwnerPolicy.Resolve(required: false, null, [], null).Value); // 没有信任根的老部署：不固定属主
     }
 
     [Fact]
-    public void ByDefaultEveryOperatorIsAnOwner_AndAnExplicitChoiceMustBeNonEmptyAndKnown()
+    public void AnOwnerMustBelongToTheCurrentAccountAndTheOperatorSet()
     {
         OperatorSet set = Set("a", "b");
 
-        Assert.Equal(["a", "b"], OwnerPolicy.Resolve(true, set, null).Value);
-        Assert.Equal(["b"], OwnerPolicy.Resolve(true, set, ["b", "b"]).Value);
-        Assert.False(OwnerPolicy.Resolve(true, set, []).IsSuccess); // 一把都不选：不行
-        Assert.False(OwnerPolicy.Resolve(true, set, ["a", "stranger"]).IsSuccess); // 不是操作员集合里的凭证
-        Assert.False(OwnerPolicy.Resolve(false, set, ["stranger"]).IsSuccess);
+        Assert.Equal(["b"], OwnerPolicy.Resolve(true, set, ["b", "unlisted"], null).Value);
+        Assert.Equal(["b"], OwnerPolicy.Resolve(true, set, ["b"], ["b", "b"]).Value);
+        Assert.False(OwnerPolicy.Resolve(true, set, ["b"], []).IsSuccess);
+        Assert.False(OwnerPolicy.Resolve(true, set, ["b"], ["a", "b"]).IsSuccess);
+        Assert.False(OwnerPolicy.Resolve(false, set, ["unlisted"], ["unlisted"]).IsSuccess);
+        Assert.False(OwnerPolicy.Resolve(true, set, [], null).IsSuccess);
     }
 }
 
@@ -57,9 +58,12 @@ public sealed class OwnerEndToEndTests : IDisposable, IClassFixture<BackendFixtu
     [Fact]
     public async Task ANodeCannotBeAddedWithoutAnOwner()
     {
+        using SoftwarePasskey other = (await _backend.CreateUserWithPasskeyAsync("other-owner")).Passkey;
         Operator op = await SharedOperator.GetAsync(_backend); // 共享的操作员：不要释放它
         HttpClient session = op.Session;
         string known = op.Passkey.Id;
+        JsonArray operators = JsonNode.Parse(await session.GetStringAsync("/api/admin/trust"))!["operators"]!.AsArray();
+        Assert.Contains(operators, key => key!.GetValue<string>() == other.Id);
 
         using HttpResponseMessage none = await session.PostAsync("/api/admin/join-tokens", BackendFixture.Json(new JsonObject { ["role"] = "agent", ["controllers"] = new JsonArray() }));
         Assert.Equal(HttpStatusCode.BadRequest, none.StatusCode);
@@ -68,7 +72,13 @@ public sealed class OwnerEndToEndTests : IDisposable, IClassFixture<BackendFixtu
         using HttpResponseMessage stranger = await session.PostAsync("/api/admin/join-tokens", BackendFixture.Json(new JsonObject { ["role"] = "agent", ["controllers"] = new JsonArray("not-an-operator") }));
         Assert.Equal(HttpStatusCode.BadRequest, stranger.StatusCode);
 
-        // 明确选了一把，或者不指定（默认是全部操作员）：可以，命令里带着创世指纹和属主
+        using HttpResponseMessage anotherAccountsKey = await session.PostAsync("/api/admin/join-tokens", BackendFixture.Json(new JsonObject { ["role"] = "agent", ["controllers"] = new JsonArray(known, other.Id) }));
+        Assert.Equal(HttpStatusCode.BadRequest, anotherAccountsKey.StatusCode);
+
+        using HttpResponseMessage accountlessToken = await _backend.Admin.PostAsync("/api/admin/join-tokens", BackendFixture.Json(new JsonObject { ["role"] = "agent" }));
+        Assert.Equal(HttpStatusCode.BadRequest, accountlessToken.StatusCode);
+
+        // 明确选择自己的凭证，或者使用默认值，都会把自己的凭证写入安装命令。
         using HttpResponseMessage chosen = await session.PostAsync("/api/admin/join-tokens", BackendFixture.Json(new JsonObject { ["role"] = "agent", ["controllers"] = new JsonArray(known) }));
         Assert.Equal(HttpStatusCode.Created, chosen.StatusCode);
         string linux = JsonNode.Parse(await chosen.Content.ReadAsStringAsync())!["install_commands"]!["linux"]!.GetValue<string>();
@@ -78,6 +88,8 @@ public sealed class OwnerEndToEndTests : IDisposable, IClassFixture<BackendFixtu
 
         using HttpResponseMessage defaults = await session.PostAsync("/api/admin/join-tokens", BackendFixture.Json(new JsonObject { ["role"] = "agent" }));
         Assert.Equal(HttpStatusCode.Created, defaults.StatusCode);
+        string env = JsonNode.Parse(await defaults.Content.ReadAsStringAsync())!["compose"]!["env"]!.GetValue<string>();
+        Assert.Contains($"MOSHIRO_CONTROLLERS={known}", env.Split('\n'));
     }
 
     [Fact]

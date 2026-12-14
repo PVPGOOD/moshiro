@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+## [0.4.5] - 2026-12-14
+
+### 修复
+
+- 添加 Agent 时只能选择当前账号已加入信任根的 Passkey。
+- 创建带属主的加入令牌需要账号会话，API token 不再能为其他账号指定属主。
+
 ## [0.4.4] - 2026-12-14
 
 ### 变更
@@ -25,6 +32,7 @@
 - 整理文档和解决方案结构。
 - 发布迁移到 GitHub Actions、GitHub Releases 和 GHCR，版本 tag 触发发布。
 
-[Unreleased]: https://github.com/PVPGOOD/moshiro/compare/v0.4.4...main
+[Unreleased]: https://github.com/PVPGOOD/moshiro/compare/v0.4.5...main
+[0.4.5]: https://github.com/PVPGOOD/moshiro/releases/tag/v0.4.5
 [0.4.4]: https://github.com/PVPGOOD/moshiro/releases/tag/v0.4.4
 [0.4.2]: https://github.com/PVPGOOD/moshiro/releases/tag/v0.4.2
