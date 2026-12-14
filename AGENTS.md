@@ -23,7 +23,7 @@ MoShiro is a self-hosted network path quality monitor. Agents on home broadband,
 - `Backend.Api` must not reference `Storage`. Error-code to HTTP mapping happens once, in the Api layer.
 - Server-sent parameters pass `ParamSpec` validation and then the node-local hard limits (`BudgetGuard`). Never bypass either.
 - Public API responses contain no IP, city or ASN.
-- Code style is enforced at build time (`.editorconfig`, `BannedSymbols.txt`, warnings as errors). Details in [`docs/dev/coding-style.md`](docs/dev/coding-style.md).
+- Code style is enforced at build time (`.editorconfig`, `BannedSymbols.txt`, warnings as errors). See [`docs/dev/project-layout.md`](docs/dev/project-layout.md).
 
 ## Where to change what
 
@@ -36,13 +36,13 @@ MoShiro is a self-hosted network path quality monitor. Agents on home broadband,
 | New REST endpoint | `Backend.Api/Public` or `Admin` (typed results, operationId, capability), contract DTO in `Api/Contracts`, then regenerate `backend/openapi/v1.json` and web types |
 | New capability | `Capability` constants in `Backend.Application/Auth/Capabilities.cs`; every `/api/admin` endpoint must declare one |
 | Schema change | Append a migration in `Storage.Sqlite/Schema.cs` and bump `CurrentVersion` |
-| Agent-to-Agent connection states, retry cadence, health reporting | `backend/agent/src/MoShiro.Agent/Dial` (`DialConnection` control layer, `TaskLink` QUIC channel, `LinkStatus`), `LinkHealth` in `MoShiro.Protocol/Rpc`, [`docs/design/architecture.md`](docs/design/architecture.md) §4.3 |
+| Agent-to-Agent connection states, retry cadence, health reporting | `backend/agent/src/MoShiro.Agent/Dial` (`DialConnection`, `TaskLink`, `LinkStatus`) and `LinkHealth` in `MoShiro.Protocol/Rpc` |
 | Install or update behaviour | `packaging/` (install scripts, Quadlet, compose, updater) and `docs/ops/deployment.md` |
 | Web UI | `web/display` (anonymous read-only), `web/admin`, shared code in `web/shared`. Colors only in `web/shared/theme/tokens.css` |
 
 ## Documentation
 
-Index: [`README.md`](README.md#文档). Prefer the code and `backend/openapi/v1.json` when they disagree with a document, and fix the document. Update docs in the same change as behaviour: `docs/design` (architecture, protocol, measurement, analysis, storage, query), `docs/security`, `docs/api`, `docs/ops`, `docs/dev`, and `docs/roadmap.md` for unimplemented work. Do not record dates or change history in docs.
+Index: [`README.md`](README.md#文档). Use the code and `backend/openapi/v1.json` as the source of truth. Update the relevant document when behaviour changes. Link to source files for implementation details and keep each topic in one place. Do not record dates or change history in docs.
 
 Writing style for docs, READMEs, comments and commit messages (the `stop-slop` skill lists the patterns in detail; it is written for English, the same rules apply to Chinese):
 

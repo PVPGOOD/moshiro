@@ -1,4 +1,23 @@
 <Solution>
+  <Folder Name="/Solution Items/">
+    <File Path="README.md" />
+    <File Path="AGENTS.md" />
+  </Folder>
+  <Folder Name="/backend/">
+    <File Path="backend/README.md" />
+  </Folder>
+  <Folder Name="/backend/agent/">
+    <File Path="backend/agent/README.md" />
+  </Folder>
+  <Folder Name="/backend/agent/src/">
+    <Project Path="backend/agent/src/MoShiro.Agent/MoShiro.Agent.csproj" />
+  </Folder>
+  <Folder Name="/backend/agent/tests/">
+    <Project Path="backend/agent/tests/MoShiro.Agent.Tests/MoShiro.Agent.Tests.csproj" />
+  </Folder>
+  <Folder Name="/backend/fleet/">
+    <File Path="backend/fleet/README.md" />
+  </Folder>
   <Folder Name="/backend/fleet/src/">
     <Project Path="backend/fleet/src/Fleet.Core/Fleet.Core.csproj" />
     <Project Path="backend/fleet/src/Fleet.Enrollment.Client/Fleet.Enrollment.Client.csproj" />
@@ -24,12 +43,6 @@
     <Project Path="backend/shared/tests/MoShiro.Measurement.Tests/MoShiro.Measurement.Tests.csproj" />
     <Project Path="backend/shared/tests/MoShiro.Protocol.Tests/MoShiro.Protocol.Tests.csproj" />
   </Folder>
-  <Folder Name="/backend/agent/src/">
-    <Project Path="backend/agent/src/MoShiro.Agent/MoShiro.Agent.csproj" />
-  </Folder>
-  <Folder Name="/backend/agent/tests/">
-    <Project Path="backend/agent/tests/MoShiro.Agent.Tests/MoShiro.Agent.Tests.csproj" />
-  </Folder>
   <Folder Name="/backend/src/">
     <Project Path="backend/src/MoShiro.Backend.Analysis/MoShiro.Backend.Analysis.csproj" />
     <Project Path="backend/src/MoShiro.Backend.Api/MoShiro.Backend.Api.csproj" />
@@ -45,5 +58,24 @@
   </Folder>
   <Folder Name="/ci/">
     <Project Path="ci/MoShiro.Tar/MoShiro.Tar.csproj" />
+  </Folder>
+  <Folder Name="/docs/api/">
+    <File Path="docs/api/api.md" />
+  </Folder>
+  <Folder Name="/docs/design/">
+    <File Path="docs/design/architecture.md" />
+    <File Path="docs/design/protocol.md" />
+  </Folder>
+  <Folder Name="/docs/dev/">
+    <File Path="docs/dev/project-layout.md" />
+  </Folder>
+  <Folder Name="/docs/ops/">
+    <File Path="docs/ops/deployment.md" />
+  </Folder>
+  <Folder Name="/docs/security/">
+    <File Path="docs/security/security.md" />
+  </Folder>
+  <Folder Name="/web/">
+    <File Path="web/README.md" />
   </Folder>
 </Solution>

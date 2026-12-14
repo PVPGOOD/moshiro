@@ -85,7 +85,7 @@ public sealed class SoftwarePasskey : IDisposable
     private static byte[] Text(string text) => [.. Head(3, Encoding.UTF8.GetByteCount(text)), .. Encoding.UTF8.GetBytes(text)];
 }
 
-/// <summary>passkey 登录：注册、登录、拒绝各种错误的断言、只能管理自己的 passkey。设计见 docs/security/access.md 第 4 节。</summary>
+/// <summary>验证 Passkey 注册、登录、异常断言和管理权限。</summary>
 public sealed class PasskeyTests : IClassFixture<BackendFixture>
 {
     private readonly BackendFixture _backend;
