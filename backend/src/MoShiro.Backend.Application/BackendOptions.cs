@@ -6,14 +6,14 @@ public sealed class BackendOptions
     /// <summary>数据目录：<c>moshiro.db</c> 与 <c>raw/</c>。</summary>
     public string DataDirectory { get; set; } = "data";
 
-    /// <summary>Backend 更新通道：auto 按镜像的构建 tag 识别 dev/release，Compose 可以显式覆盖。</summary>
-    public string UpdateChannel { get; set; } = "auto";
-
-    /// <summary>容器使用的 OCI repository namespace；Compose 默认 moshiro，开发镜像使用 moshiro-dev。</summary>
+    /// <summary>容器使用的 OCI repository namespace，默认为 moshiro。</summary>
     public string ImageNamespace { get; set; } = "";
 
     /// <summary>节点镜像所在的仓库地址（管理端「添加 Agent」生成的容器命令用它拼镜像名）。</summary>
-    public string NodeImageRegistry { get; set; } = "registry.oeo.one";
+    public string NodeImageRegistry { get; set; } = "ghcr.io/pvpgood";
+
+    /// <summary>签名发布资产的 URL 前缀；留空关闭远程查询。</summary>
+    public string ReleaseFeedUrl { get; set; } = "https://github.com/PVPGOOD/moshiro/releases/latest/download";
 
     /// <summary>
     /// 更新方式：<c>restart</c>（环境变量 <c>MOSHIRO_UPDATE=restart</c>，Quadlet 模板里写好了）表示管理员确认之后 Backend 有序退出，外面的服务管理器拉最新镜像再启动，和 Agent 一样；

@@ -1,5 +1,5 @@
 #!/bin/sh /etc/rc.common
-# procd service of a natively installed node. Installed as /etc/init.d/moshiro-agent by native-update.sh.
+# procd service of a natively installed node.
 START=95
 STOP=10
 USE_PROCD=1

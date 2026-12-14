@@ -56,9 +56,6 @@
     <Project Path="backend/tests/MoShiro.Backend.Tests/MoShiro.Backend.Tests.csproj" />
     <Project Path="backend/tests/MoShiro.TestSupport/MoShiro.TestSupport.csproj" />
   </Folder>
-  <Folder Name="/ci/">
-    <Project Path="ci/MoShiro.Tar/MoShiro.Tar.csproj" />
-  </Folder>
   <Folder Name="/docs/api/">
     <File Path="docs/api/api.md" />
   </Folder>

@@ -10,7 +10,7 @@
 # 说明见 docs/ops/deployment.md。
 services:
   agent:
-    image: ${MOSHIRO_IMAGE:-registry.oeo.one/moshiro/moshiro-agent}:${MOSHIRO_VERSION:-latest}
+    image: ${MOSHIRO_IMAGE:-ghcr.io/pvpgood/moshiro/moshiro-agent}:${MOSHIRO_VERSION:-latest}
     container_name: moshiro-agent
     restart: unless-stopped
     init: true

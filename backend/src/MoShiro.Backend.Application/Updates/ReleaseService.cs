@@ -21,23 +21,22 @@ public sealed partial class ReleaseService : IDisposable
     public const int MaxSignatureBytes = 512;
     public const string BackendComponent = "backend";
     public const string AgentComponent = "agent";
+    public const string Channel = "release";
     private static readonly string[] s_components = [AgentComponent, BackendComponent];
 
     private readonly ISettingsStore _settings;
     private readonly IAgentGateway _gateway;
-    private readonly BackendOptions _options;
     private readonly ReleaseKeyService _keys;
     private readonly ReleaseFeed _feed;
     private readonly ConcurrentDictionary<string, long> _feedChecked = new();
     private readonly ConcurrentDictionary<string, UpdateStatus> _status = new();
 
-    public ReleaseService(ISettingsStore settings, IAgentGateway gateway, BackendOptions options, ReleaseKeyService keys, ReleaseFeed feed)
+    public ReleaseService(ISettingsStore settings, IAgentGateway gateway, ReleaseKeyService keys, ReleaseFeed feed)
     {
         _keys = keys;
         _feed = feed;
         _settings = settings;
         _gateway = gateway;
-        _options = options;
     }
 
     internal SemaphoreSlim BackendGate { get; } = new(1, 1);
@@ -61,15 +60,14 @@ public sealed partial class ReleaseService : IDisposable
         try
         {
             bool backend = offer.Component == BackendComponent;
-            ReleaseOffer? current = backend ? await GetBackendAsync(offer.Channel, ct) : await GetAsync(offer.Component, ct);
+            ReleaseOffer? current = await GetAsync(offer.Component, ct);
             if (current is not null && offer.Seq <= current.Seq)
             {
                 return Result<ReleaseOffer>.Fail(MoShiroErrors.NameConflict, $"a release with seq {current.Seq} or newer is already registered");
             }
 
-            string componentKey = backend ? BackendComponent + "." + offer.Channel : offer.Component;
-            await _settings.SetAsync(Key(componentKey, "manifest"), offer.Manifest, ct);
-            await _settings.SetAsync(Key(componentKey, "signature"), offer.Signature, ct);
+            await _settings.SetAsync(Key(offer.Component, "manifest"), offer.Manifest, ct);
+            await _settings.SetAsync(Key(offer.Component, "signature"), offer.Signature, ct);
             if (!backend)
             {
                 foreach (NodeId node in OnlineOf(offer.Component))
@@ -92,8 +90,7 @@ public sealed partial class ReleaseService : IDisposable
     /// </summary>
     public async ValueTask<ReleaseOffer?> GetOrFetchAsync(string component, CancellationToken ct)
     {
-        string channel = BackendUpdates.ChannelOf(_options);
-        ReleaseOffer? stored = component == BackendComponent ? await GetBackendAsync(channel, ct) : await GetAsync(component, ct);
+        ReleaseOffer? stored = await GetAsync(component, ct);
         long now = Environment.TickCount64;
         long wait = stored is null ? 30_000 : 240_000; // 没有就 30 秒试一次，已经有了就隔 4 分钟看一眼有没有更新的（后台每 5 分钟问一次）
         if (_feedChecked.TryGetValue(component, out long last) && now - last < wait)
@@ -102,7 +99,8 @@ public sealed partial class ReleaseService : IDisposable
         }
 
         _feedChecked[component] = now;
-        if (await _feed.FetchAsync(component, channel, ct) is { } fetched && await _keys.VerifyAsync(fetched.Manifest, fetched.Signature, ct))
+        if (await _feed.FetchAsync(component, ct) is { } fetched
+            && TryParse(fetched.Manifest, fetched.Signature, out ReleaseOffer? candidate, out _) && candidate.Component == component)
         {
             Result<ReleaseOffer> published = await PublishAsync(fetched.Manifest, fetched.Signature, ct);
             if (published.IsSuccess)
@@ -117,14 +115,14 @@ public sealed partial class ReleaseService : IDisposable
     /// <summary>不再信任某把密钥之后（删除自有发布密钥）：已登记的清单里，现在验不过的丢掉，免得继续分发。</summary>
     public async ValueTask PurgeUnverifiedAsync(CancellationToken ct)
     {
-        foreach (string key in new[] { AgentComponent, BackendComponent + ".dev", BackendComponent + ".release" })
+        foreach (string component in s_components)
         {
-            string? manifest = await _settings.GetAsync(Key(key, "manifest"), ct);
-            string? signature = await _settings.GetAsync(Key(key, "signature"), ct);
+            string? manifest = await _settings.GetAsync(Key(component, "manifest"), ct);
+            string? signature = await _settings.GetAsync(Key(component, "signature"), ct);
             if (!string.IsNullOrEmpty(manifest) && !string.IsNullOrEmpty(signature) && !await _keys.VerifyAsync(manifest, signature, ct))
             {
-                await _settings.SetAsync(Key(key, "manifest"), string.Empty, ct);
-                await _settings.SetAsync(Key(key, "signature"), string.Empty, ct);
+                await _settings.SetAsync(Key(component, "manifest"), string.Empty, ct);
+                await _settings.SetAsync(Key(component, "signature"), string.Empty, ct);
             }
         }
     }
@@ -141,7 +139,7 @@ public sealed partial class ReleaseService : IDisposable
         var list = new List<ReleaseOffer>();
         foreach (string component in s_components)
         {
-            ReleaseOffer? offer = component == BackendComponent ? await GetBackendAsync(BackendUpdates.ChannelOf(_options), ct) : await GetAsync(component, ct);
+            ReleaseOffer? offer = await GetAsync(component, ct);
             if (offer is not null)
             {
                 list.Add(offer);
@@ -149,15 +147,6 @@ public sealed partial class ReleaseService : IDisposable
         }
 
         return list;
-    }
-
-    public async ValueTask<ReleaseOffer?> GetBackendAsync(string channel, CancellationToken ct)
-    {
-        string key = BackendComponent + "." + channel;
-        string? manifest = await _settings.GetAsync(Key(key, "manifest"), ct);
-        string? signature = await _settings.GetAsync(Key(key, "signature"), ct);
-        return manifest is not null && signature is not null && TryParse(manifest, signature, out ReleaseOffer? offer, out _)
-            && offer.Component == BackendComponent && offer.Channel == channel ? offer : null;
     }
 
     /// <summary>节点刚连上：把它这个组件最新的清单补发一份（节点离线时发布的也不会错过）。</summary>
@@ -191,7 +180,8 @@ public sealed partial class ReleaseService : IDisposable
     internal static string? ComponentOf(NodeId node) =>
         node.Value.StartsWith(AgentIds.Prefix, StringComparison.Ordinal) ? AgentComponent : null;
 
-    private static string Key(string component, string part) => $"release.{component}.{part}";
+    private static string Key(string component, string part) =>
+        component == BackendComponent ? $"release.backend.{Channel}.{part}" : $"release.{component}.{part}";
 
     private static bool TryParse(string manifest, string signature, [NotNullWhen(true)] out ReleaseOffer? offer, [NotNullWhen(false)] out string? problem)
     {
@@ -210,21 +200,16 @@ public sealed partial class ReleaseService : IDisposable
             string component = Text(root, "component");
             string digest = Text(root, "digest");
             string channel = Text(root, "channel");
-            if (channel.Length == 0)
-            {
-                channel = "release"; // 老节点的清单没有 channel，保留原来的兼容性
-            }
-
             if (root.ValueKind != JsonValueKind.Object || Array.IndexOf(s_components, component) < 0
-                || channel is not ("dev" or "release")
+                || channel is not ("" or Channel)
                 || !root.TryGetProperty("seq", out JsonElement seq) || !seq.TryGetInt64(out long seqValue) || seqValue <= 0
                 || !Digest().IsMatch(digest) || Text(root, "image").Length is 0 or > 200)
             {
-                problem = "manifest needs a known component, a positive seq, an image and a sha256 digest";
+                problem = "manifest needs a known component, a stable release, a positive seq, an image and a sha256 digest";
                 return false;
             }
 
-            offer = new ReleaseOffer(component, seqValue, Text(root, "tag"), Text(root, "version"), digest, manifest, signature, channel);
+            offer = new ReleaseOffer(component, seqValue, Text(root, "tag"), Text(root, "version"), digest, manifest, signature, Channel);
             return true;
         }
         catch (JsonException)

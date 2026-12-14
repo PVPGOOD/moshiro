@@ -28,8 +28,8 @@ for k in a b c; do
   openssl ecparam -name prime256v1 -genkey -noout -out "$T/$k.pem" 2>/dev/null
   openssl ec -in "$T/$k.pem" -pubout -out "$T/$k.pub" 2>/dev/null
 done
-REPO=registry.example/moshiro-dev/moshiro-agent
-REF_KEY="$(printf '%s' "$REPO-manifest:dev" | tr '/:@' '___')"
+REPO=ghcr.io/pvpgood/moshiro/moshiro-agent
+REF_KEY="$(printf '%s' "$REPO-manifest:release" | tr '/:@' '___')"
 cat > "$T/conf/agent.conf" <<EOF
 DATA_DIR=$T/data
 IMAGE_REPO=$REPO
@@ -42,11 +42,11 @@ ENGINE=podman
 EOF
 DIGEST="sha256:$(printf 'a%.0s' $(seq 64))"
 
-# publish <签名私钥> <seq> [next 公钥]：写出仓库里的清单标签，和 CI 的 release-manifest.sh + publish-manifest.sh 产出同样的格式
+# publish <签名私钥> <seq> [next 公钥]：写出仓库里签名清单的标签。
 publish() {
   local next=""
   if [ -n "${3:-}" ]; then next=",\"next_key\":\"$(openssl pkey -pubin -in "$3" -outform DER | base64 -w0)\""; fi
-  printf '{"schema":1,"component":"agent","channel":"dev","image":"%s","digest":"%s","tag":"dev-%s","version":"0.2.0","commit":"x","built_at":"t","seq":%s%s}' "$REPO" "$DIGEST" "$2" "$2" "$next" > "$T/m.json"
+  printf '{"schema":1,"component":"agent","channel":"release","image":"%s","digest":"%s","tag":"v0.2.%s","version":"0.2.0","commit":"x","built_at":"t","seq":%s%s}' "$REPO" "$DIGEST" "$2" "$2" "$next" > "$T/m.json"
   openssl dgst -sha256 -sign "$1" -out "$T/s.bin" "$T/m.json"
   printf '%s|%s' "$(base64 -w0 "$T/m.json")" "$(base64 -w0 "$T/s.bin")" > "$T/feed/$REF_KEY"
 }
@@ -81,7 +81,7 @@ rm -f "$T/feed/$REF_KEY"
 expect "registry unavailable and empty mailbox" "up_to_date|" "$(check)"
 
 # 信箱回退：仓库不可用，面板放进信箱的清单照样能用（用新钥签）
-printf '{"schema":1,"component":"agent","channel":"dev","image":"%s","digest":"%s","tag":"dev-30","version":"0.2.0","commit":"x","built_at":"t","seq":30}' "$REPO" "$DIGEST" > "$T/data/update/offer.manifest"
+printf '{"schema":1,"component":"agent","channel":"release","image":"%s","digest":"%s","tag":"v0.2.0","version":"0.2.0","commit":"x","built_at":"t","seq":30}' "$REPO" "$DIGEST" > "$T/data/update/offer.manifest"
 openssl dgst -sha256 -sign "$T/b.pem" -out "$T/s.bin" "$T/data/update/offer.manifest"
 base64 -w0 "$T/s.bin" > "$T/data/update/offer.sig"
 expect "mailbox still works without the registry" "available|" "$(check)"
@@ -98,18 +98,18 @@ cp "$T/b.pub" "$T/pkg/update/release-key.pub.pem"
 sed -n '/^pull_quiet() {/,/^if \[ -z "\$IMAGE" \]; then/p' "$ROOT/packaging/container/deploy-node.sh" | sed '$d' > "$T/resolve.sh"
 resolve() { # 签名私钥 组件 镜像仓库
   rm -f "$T/feed"/*
-  printf '{"schema":1,"component":"%s","channel":"dev","image":"%s","digest":"%s","tag":"dev-1","version":"0.2.0","commit":"x","built_at":"t","seq":1}' "$2" "$3" "$DIGEST" > "$T/m.json"
+  printf '{"schema":1,"component":"%s","channel":"release","image":"%s","digest":"%s","tag":"v0.2.0","version":"0.2.0","commit":"x","built_at":"t","seq":1}' "$2" "$3" "$DIGEST" > "$T/m.json"
   openssl dgst -sha256 -sign "$1" -out "$T/s.bin" "$T/m.json"
-  printf '%s|%s' "$(base64 -w0 "$T/m.json")" "$(base64 -w0 "$T/s.bin")" > "$T/feed/$(printf '%s' "$REPO-manifest:dev" | tr '/:@' '___')"
+  printf '%s|%s' "$(base64 -w0 "$T/m.json")" "$(base64 -w0 "$T/s.bin")" > "$T/feed/$REF_KEY"
   : > "$T/feed/$(printf '%s' "$REPO@$DIGEST" | tr '/:@' '___')"
-  ( ENGINE=podman AUTHFILE="" REPO="$REPO" CHANNEL="" ROLE=agent PACKAGING="$T/pkg" IMAGE=""
+  ( ENGINE=podman AUTHFILE="" REPO="$REPO" ROLE=agent PACKAGING="$T/pkg" IMAGE=""
     . "$T/resolve.sh"
     resolve_verified >/dev/null 2>&1 && printf '%s' "$IMAGE" || printf 'REFUSED' )
 }
 expect "first install: signed manifest pins the digest" "$REPO@$DIGEST" "$(resolve "$T/b.pem" agent "$REPO")"
 expect "first install: wrong signing key is refused" "REFUSED" "$(resolve "$T/c.pem" agent "$REPO")"
 expect "first install: manifest for another component is refused" "REFUSED" "$(resolve "$T/b.pem" backend "$REPO")"
-expect "first install: manifest naming another repository is refused" "REFUSED" "$(resolve "$T/b.pem" agent "registry.evil/moshiro-dev/moshiro-agent")"
+expect "first install: manifest naming another repository is refused" "REFUSED" "$(resolve "$T/b.pem" agent "registry.example/moshiro/moshiro-agent")"
 
 # --- 第一次部署：正在跑的镜像就是清单里的这个 digest → 记成已安装（不当作有更新）
 sed -i '/^FEED=off/d' "$T/conf/agent.conf"

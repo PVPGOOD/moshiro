@@ -23,7 +23,7 @@ public sealed class UpdateTests : IClassFixture<BackendFixture>
 
     // 面板验发布签名（节点宿主机上的更新器之后还会再验）：测试后端换成了测试密钥，清单用同一把签
     private static string Manifest(string component, long seq, string digest = Digest) =>
-        $$"""{"schema":1,"component":"{{component}}","channel":"dev","image":"registry.example/moshiro-dev/moshiro-{{component}}","digest":"{{digest}}","tag":"dev-{{seq}}","version":"0.1.1","commit":"abc","built_at":"2026-10-06T00:00:00Z","seq":{{seq}}}""";
+        $$"""{"schema":1,"component":"{{component}}","channel":"release","image":"ghcr.io/pvpgood/moshiro/moshiro-{{component}}","digest":"{{digest}}","tag":"v0.1.{{seq}}","version":"0.1.{{seq}}","commit":"abc","seq":{{seq}}}""";
 
     private async Task<HttpResponseMessage> PublishAsync(string manifest, string? signature = null)
     {

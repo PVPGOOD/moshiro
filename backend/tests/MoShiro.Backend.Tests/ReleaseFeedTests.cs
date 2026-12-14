@@ -1,5 +1,4 @@
 using System.Net;
-using System.Text;
 using System.Text.Json.Nodes;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting.Server;
@@ -11,31 +10,27 @@ using MoShiro.Backend.Application;
 namespace MoShiro.Backend.Tests;
 
 /// <summary>
-/// 面板没有登记过清单时（清过库、CI 登记那一步网络失败），直接从镜像仓库里匿名读取签名清单；取回来的要用 CI 的发布公钥验过才采用，
-/// 所以仓库（或者路上的人）给一份伪造的，面板拒绝，安装脚本也就得不到它。
+/// 面板从 GitHub Release 读取签名清单，验签后才能提供给安装器。
 /// </summary>
 public sealed class ReleaseFeedTests : IAsyncLifetime
 {
     private WebApplication _registry = null!;
     private string _registryUrl = "";
-    private string _label = "";
-    private string _backendLabel = "";
+    private string _agentManifest = "";
+    private string _backendManifest = "";
     private string _backendSignature = "";
 
     public async ValueTask InitializeAsync()
     {
         WebApplicationBuilder builder = WebApplication.CreateSlimBuilder(["--urls", "http://127.0.0.1:0"]);
         _registry = builder.Build();
-        const string ConfigDigest = "sha256:0000000000000000000000000000000000000000000000000000000000000001";
-        _registry.MapGet("/v2/moshiro-dev/moshiro-agent-manifest/manifests/dev", () => Results.Text(new JsonObject { ["schemaVersion"] = 2, ["config"] = new JsonObject { ["digest"] = ConfigDigest } }.ToJsonString(), "application/vnd.oci.image.manifest.v1+json"));
-        _registry.MapGet("/v2/moshiro-dev/moshiro-agent-manifest/blobs/" + ConfigDigest, () => Results.Text(
-            new JsonObject { ["config"] = new JsonObject { ["Labels"] = new JsonObject { ["org.moshiro.manifest"] = _label, ["org.moshiro.signature"] = "c2ln" } } }.ToJsonString(), "application/json"));
-        const string BackendConfigDigest = "sha256:0000000000000000000000000000000000000000000000000000000000000002";
-        _registry.MapGet("/v2/moshiro-dev/moshiro-backend-manifest/manifests/dev", () => Results.Text(new JsonObject { ["schemaVersion"] = 2, ["config"] = new JsonObject { ["digest"] = BackendConfigDigest } }.ToJsonString(), "application/vnd.oci.image.manifest.v1+json"));
-        _registry.MapGet("/v2/moshiro-dev/moshiro-backend-manifest/blobs/" + BackendConfigDigest, () => Results.Text(
-            new JsonObject { ["config"] = new JsonObject { ["Labels"] = new JsonObject { ["org.moshiro.manifest"] = _backendLabel, ["org.moshiro.signature"] = _backendSignature } } }.ToJsonString(), "application/json"));
+        _registry.MapGet("/latest/download/moshiro-agent-manifest.json", () => Results.Redirect("/assets/agent-manifest.json"));
+        _registry.MapGet("/assets/agent-manifest.json", () => Results.Text(_agentManifest));
+        _registry.MapGet("/latest/download/moshiro-agent-manifest.sig", () => Results.Text("c2ln"));
+        _registry.MapGet("/latest/download/moshiro-backend-manifest.json", () => Results.Text(_backendManifest));
+        _registry.MapGet("/latest/download/moshiro-backend-manifest.sig", () => Results.Text(_backendSignature));
         await _registry.StartAsync();
-        _registryUrl = _registry.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.First();
+        _registryUrl = _registry.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.First() + "/latest/download";
     }
 
     public async ValueTask DisposeAsync()
@@ -45,45 +40,43 @@ public sealed class ReleaseFeedTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task TheManifestAndSignature_AreReadFromTheLabelsOfTheSmallImage()
+    public async Task TheManifestAndSignature_AreReadFromReleaseAssets()
     {
         string manifest = "{\"schema\":1,\"component\":\"agent\",\"seq\":7}";
-        _label = Convert.ToBase64String(Encoding.UTF8.GetBytes(manifest));
-        using var feed = new ReleaseFeed(new BackendOptions { NodeImageRegistry = _registryUrl });
+        _agentManifest = manifest;
+        using var feed = new ReleaseFeed(new BackendOptions { ReleaseFeedUrl = _registryUrl });
 
-        (string Manifest, string Signature)? fetched = await feed.FetchAsync("agent", "dev", default);
+        (string Manifest, string Signature)? fetched = await feed.FetchAsync("agent", default);
 
         Assert.Equal(manifest, fetched!.Value.Manifest);
         Assert.Equal("c2ln", fetched.Value.Signature);
     }
 
-    [Theory]
-    [InlineData("unsupported", "dev")] // 仓库里没有这个组件的清单
-    [InlineData("agent", "release")] // 没有这个通道
-    public async Task NothingThere_MeansNull_NotAnException(string component, string channel)
+    [Fact]
+    public async Task UnknownComponent_MeansNull()
     {
-        using var feed = new ReleaseFeed(new BackendOptions { NodeImageRegistry = _registryUrl });
+        using var feed = new ReleaseFeed(new BackendOptions { ReleaseFeedUrl = _registryUrl });
 
-        Assert.Null(await feed.FetchAsync(component, channel, default));
+        Assert.Null(await feed.FetchAsync("unsupported", default));
     }
 
     [Fact]
     public async Task AnUnreachableOrEmptyRegistry_MeansNull()
     {
-        using var unreachable = new ReleaseFeed(new BackendOptions { NodeImageRegistry = "http://127.0.0.1:1" });
-        using var empty = new ReleaseFeed(new BackendOptions { NodeImageRegistry = "" });
+        using var unreachable = new ReleaseFeed(new BackendOptions { ReleaseFeedUrl = "http://127.0.0.1:1" });
+        using var empty = new ReleaseFeed(new BackendOptions { ReleaseFeedUrl = "" });
 
-        Assert.Null(await unreachable.FetchAsync("agent", "dev", default));
-        Assert.Null(await empty.FetchAsync("agent", "dev", default));
+        Assert.Null(await unreachable.FetchAsync("agent", default));
+        Assert.Null(await empty.FetchAsync("agent", default));
     }
 
     [Fact]
     public async Task ThePanelFindsItsOwnNewRelease_InTheRegistry_AndLeavesItForTheHostUpdater()
     {
-        // CI 把清单登记给面板那一步失败了（只警告）：面板自己去仓库取，验过签就登记，并写进宿主机更新器的信箱
+        // 面板读取发布资产，验签后登记。
         long seq = TimeProvider.System.GetUtcNow().ToUnixTimeSeconds();
-        string manifest = $$"""{"schema":1,"component":"backend","channel":"dev","image":"registry.example/moshiro-dev/moshiro-backend","digest":"sha256:2222222222222222222222222222222222222222222222222222222222222222","tag":"dev-new","version":"0.1.1","seq":{{seq}}}""";
-        _backendLabel = Convert.ToBase64String(Encoding.UTF8.GetBytes(manifest));
+        string manifest = $$"""{"schema":1,"component":"backend","channel":"release","image":"ghcr.io/pvpgood/moshiro/moshiro-backend","digest":"sha256:2222222222222222222222222222222222222222222222222222222222222222","tag":"v0.1.1","version":"0.1.1","seq":{{seq}}}""";
+        _backendManifest = manifest;
         _backendSignature = TestReleaseKey.Sign(manifest);
         string directory = Path.Combine(Path.GetTempPath(), "moshiro-feed-" + Guid.NewGuid().ToString("N"));
         await using WebApplication panel = BackendHost.Build(
@@ -93,8 +86,7 @@ public sealed class ReleaseFeedTests : IAsyncLifetime
                 options.DataDirectory = directory;
                 options.Pbkdf2Iterations = 1000;
                 options.SecureCookies = false;
-                options.NodeImageRegistry = _registryUrl;
-                options.UpdateChannel = "dev";
+                options.ReleaseFeedUrl = _registryUrl;
                 options.GeoLookupUrl = string.Empty;
                 options.RequireOwner = false;
             },
@@ -103,12 +95,12 @@ public sealed class ReleaseFeedTests : IAsyncLifetime
         try
         {
             ReleaseService releases = panel.Services.GetRequiredService<ReleaseService>();
-            Assert.Null(await releases.GetBackendAsync("dev", default));
+            Assert.Null(await releases.GetAsync("backend", default));
 
             ReleaseOffer? offer = await releases.GetOrFetchAsync("backend", default);
 
             Assert.Equal(seq, offer!.Seq);
-            Assert.Equal(seq, (await releases.GetBackendAsync("dev", default))!.Seq);
+            Assert.Equal(seq, (await releases.GetAsync("backend", default))!.Seq);
 
         }
         finally
@@ -132,7 +124,7 @@ public sealed class ReleaseFeedTests : IAsyncLifetime
     {
         // 起一个指向这个假仓库的后端：仓库里是一份没有 CI 签名的清单，安装脚本向面板要清单时必须拿不到
         string directory = Path.Combine(Path.GetTempPath(), "moshiro-feed-" + Guid.NewGuid().ToString("N"));
-        _label = Convert.ToBase64String(Encoding.UTF8.GetBytes("{\"schema\":1,\"component\":\"agent\",\"channel\":\"dev\",\"image\":\"evil/agent\",\"digest\":\"sha256:" + new string('a', 64) + "\",\"tag\":\"x\",\"version\":\"9\",\"seq\":999999999999}"));
+        _agentManifest = "{\"schema\":1,\"component\":\"agent\",\"channel\":\"release\",\"image\":\"evil/agent\",\"digest\":\"sha256:" + new string('a', 64) + "\",\"tag\":\"x\",\"version\":\"9\",\"seq\":999999999999}";
         await using WebApplication panel = BackendHost.Build(
             ["--urls", "http://127.0.0.1:0", "--Logging:LogLevel:Default=Warning"],
             options =>
@@ -141,8 +133,7 @@ public sealed class ReleaseFeedTests : IAsyncLifetime
                 options.Pbkdf2Iterations = 1000;
                 options.SecureCookies = false;
                 options.ClaimCode = "FEED-TEST-CODE";
-                options.NodeImageRegistry = _registryUrl;
-                options.UpdateChannel = "dev";
+                options.ReleaseFeedUrl = _registryUrl;
                 options.GeoLookupUrl = string.Empty;
                 options.RequireOwner = false;
             });

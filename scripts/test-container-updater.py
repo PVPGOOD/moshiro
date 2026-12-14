@@ -48,7 +48,7 @@ esac
     auth.write_text('{"auths":{}}')
 
     def configure(engine="podman", scope="system", policy="manual", explicit=True):
-        values = dict(DATA_DIR=str(root / "data"), IMAGE_REPO=repo, UNIT="moshiro-agent.service", PUBKEY=str(pub), ENV_FILE=str(image_file), STATE_DIR=str(state), POLICY=policy, AUTHFILE=str(auth))
+        values = dict(DATA_DIR=str(root / "data"), IMAGE_REPO=repo, UNIT="moshiro-agent.service", PUBKEY=str(pub), ENV_FILE=str(image_file), STATE_DIR=str(state), POLICY=policy, AUTHFILE=str(auth), FEED="off")
         if explicit:
             values.update(ENGINE=engine, SERVICE_SCOPE=scope)
         (root / "conf/agent.conf").write_text("".join(k + "=" + shlex.quote(v) + "\n" for k, v in values.items()))

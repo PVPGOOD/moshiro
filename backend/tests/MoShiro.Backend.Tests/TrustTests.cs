@@ -77,7 +77,6 @@ public sealed class TrustTests : IClassFixture<BackendFixture>
         Assert.Contains($"MOSHIRO_CODE='{code}'", openwrt, StringComparison.Ordinal);
         Assert.Contains($"MOSHIRO_GENESIS='{op.Genesis}'", openwrt, StringComparison.Ordinal);
         Assert.Contains(op.Passkey.Id, openwrt, StringComparison.Ordinal);
-        Assert.Contains("MOSHIRO_CHANNEL='release'", openwrt, StringComparison.Ordinal);
         Assert.EndsWith("sh \"$f\" install", openwrt, StringComparison.Ordinal);
     }
 

@@ -18,7 +18,7 @@
 #   第一次打开面板按页面引导认领：没有默认管理员，认领码在日志里（podman logs moshiro-backend）。
 # rootful：本文件放进 /etc/containers/systemd/，env 文件放 /etc/moshiro/backend.env，把下面的 EnvironmentFile 改成这个路径、
 #   WantedBy 改成 multi-user.target，用 systemctl（不加 --user）。
-# 开发通道：把 Image 的 moshiro 换成 moshiro-dev，并在 env 文件里加 MoShiro__UpdateChannel=dev。固定版本：把 :latest 换成 :<版本号>（固定之后更新不会换版本）。
+# 固定版本：把 :latest 换成 :<版本号>。
 # 说明见 docs/ops/deployment.md。
 [Unit]
 Description=MoShiro Backend
@@ -26,7 +26,7 @@ After=network-online.target
 Wants=network-online.target
 
 [Container]
-Image=registry.oeo.one/moshiro/moshiro-backend:latest
+Image=ghcr.io/pvpgood/moshiro/moshiro-backend:latest
 ContainerName=moshiro-backend
 Pull=always
 PublishPort=127.0.0.1:8080:8080

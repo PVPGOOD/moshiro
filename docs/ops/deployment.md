@@ -2,7 +2,7 @@
 
 ## Backend
 
-使用 [`compose.yaml`](../../packaging/compose/backend/compose.yaml)，将其保存为 `compose.yaml`，同目录创建 `.env`：
+从 [GitHub Releases](https://github.com/PVPGOOD/moshiro/releases/latest) 下载 `moshiro-compose-backend.yaml`，保存为 `compose.yaml`，同目录创建 `.env`：
 
 ```dotenv
 MoShiro__PublicUrl=https://panel.example.com
@@ -18,6 +18,9 @@ MoShiro__PublicUrl=https://panel.example.com
 
 ## 发布
 
-CI 配置以 [`.woodpecker/`](../../.woodpecker/) 为准。正式版使用 `vMAJOR.MINOR.PATCH` tag，开发与正式镜像分别发布到 `moshiro-dev/` 和 `moshiro/`。
+PR 和 `main` 的推送只运行[验证](../../.github/workflows/verify.yml)。给 `main` 上的提交推送 `vMAJOR.MINOR.PATCH` tag 后，[发布流程](../../.github/workflows/release.yml)使用 tag 中的版本号构建产物。
 
-镜像签名清单由 [`ci/release-manifest.sh`](../../ci/release-manifest.sh) 生成。发布公钥位于 [`packaging/update/release-key.pub.pem`](../../packaging/update/release-key.pub.pem)，私钥留在 CI 或发布者本地。
+- GitHub Releases 提供 Linux amd64/arm64、OpenWrt ARM64、Windows x64/arm64 和 macOS Intel/Apple Silicon 的 Agent 安装包、Compose 模板、校验和及签名清单。
+- GHCR 提供 amd64/arm64 的 `ghcr.io/pvpgood/moshiro/moshiro-backend` 和 `ghcr.io/pvpgood/moshiro/moshiro-agent`，例如 `:0.4.2` 和 `:latest`。容器宿主机更新器从 GHCR 读取签名清单；Backend 和 OpenWrt 从 GitHub Releases 读取签名清单。
+
+在仓库的 Actions secrets 中配置 `RELEASE_SIGNING_KEY`，其公钥须与 [`release-key.pub.pem`](../../packaging/update/release-key.pub.pem) 一致。首次发布创建 GHCR 包后，将两个镜像及其 `-manifest` 包设为公开。

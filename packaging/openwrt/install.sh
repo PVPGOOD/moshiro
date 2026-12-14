@@ -11,8 +11,8 @@ STATE=${MOSHIRO_NATIVE_STATE:-/etc/moshiro-native-state}
 STATUS=${MOSHIRO_NATIVE_STATUS:-/var/run/moshiro-update}
 RUNTIME=${MOSHIRO_NATIVE_RUNTIME:-/var/run/moshiro-agent}
 ACTION=${1:-install}
-FEED=https://git.oeo.one/api/packages/justme/generic/moshiro-openwrt
-CHANNEL=${MOSHIRO_CHANNEL:-release}
+FEED=https://github.com/PVPGOOD/moshiro/releases
+CHANNEL=release
 POLICY=auto
 INTERVAL=30
 HEALTH_TIMEOUT=90
@@ -30,9 +30,9 @@ ctl() {
 }
 field() { jsonfilter -i "$WORK/manifest.json" -e "@.$1"; }
 download() {
-    # curl never follows redirects; all downloads stay under the locally pinned feed.
-    curl --fail --silent --show-error --connect-timeout 10 --max-time 120 \
-        --proto '=https' --max-filesize "$2" "$1" -o "$3"
+    # GitHub redirects release assets to HTTPS object storage.
+    curl --fail --silent --show-error --location --max-redirs 5 --connect-timeout 10 --max-time 120 \
+        --proto '=https' --proto-redir '=https' --max-filesize "$2" "$1" -o "$3"
     [ "$(wc -c < "$3")" -le "$2" ] || die "download exceeds size limit"
 }
 cleanup() {
@@ -82,7 +82,7 @@ load_config() {
     [ -f "$CONF" ] && [ ! -L "$CONF" ] || die "missing local updater configuration"
     # Root-owned configuration is intentionally shell data, never sourced from the feed.
     . "$CONF"
-    case "$CHANNEL" in release|dev) ;; *) die "invalid channel" ;; esac
+    [ "$CHANNEL" = release ] || die "only stable releases are supported"
     case "$POLICY" in auto|manual) ;; *) die "invalid policy" ;; esac
     case "$RID" in linux-musl-arm64) ;; *) die "unsupported architecture" ;; esac
     case "$FEED" in https://*) ;; *) die "feed must use HTTPS" ;; esac
@@ -117,8 +117,8 @@ acquire() {
 }
 
 verify() {
-    download "$FEED/$CHANNEL/manifest-$RID.json" 8192 "$WORK/manifest.json" || return 1
-    download "$FEED/$CHANNEL/manifest-$RID.sig" 1024 "$WORK/manifest.sig" || return 1
+    download "$FEED/latest/download/manifest-$RID.json" 8192 "$WORK/manifest.json" || return 1
+    download "$FEED/latest/download/manifest-$RID.sig" 1024 "$WORK/manifest.sig" || return 1
     base64 -d "$WORK/manifest.sig" > "$WORK/signature" 2>/dev/null || return 1
     openssl dgst -sha256 -verify "$STATE/release-key.pem" -signature "$WORK/signature" "$WORK/manifest.json" >/dev/null 2>&1 || return 1
     [ "$(field schema)" = 1 ] && [ "$(field component)" = agent ] \
@@ -129,7 +129,7 @@ verify() {
     case "$SEQ:$SIZE" in *[!0-9:]*) return 1 ;; esac
     [ -n "$SEQ" ] && [ "${#SEQ}" -le 15 ] && [ -n "$SIZE" ] && [ "${#SIZE}" -le 9 ] && [ "$SIZE" -gt 0 ] && [ "$SIZE" -le "$MAX_BYTES" ] || return 1
     case "$VERSION" in ''|*[!A-Za-z0-9.+_-]*) return 1 ;; esac
-    [ "${#VERSION}" -le 100 ] && printf '%s' "$VERSION" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9.-]+)?(\+[A-Za-z0-9.-]+)?$' || return 1
+    [ "${#VERSION}" -le 100 ] && printf '%s' "$VERSION" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$' || return 1
     [ "$PACKAGE" = "agent-$RID-$HASH.tar.gz" ] || return 1
 }
 
@@ -159,7 +159,7 @@ stage() {
     overlay_kb=$(df -Pk "$ROOT" | awk 'END {print $4}')
     [ "$free_kb" -gt $((SIZE / 1024 + 4096)) ] || die "not enough /tmp space"
     [ "$overlay_kb" -gt $((SIZE * 6 / 1024 + 8192)) ] || die "not enough installation space (allow archive expansion and rollback)"
-    download "$FEED/$VERSION/$PACKAGE" "$SIZE" "$WORK/package.tar.gz" || return 1
+    download "$FEED/download/v$VERSION/$PACKAGE" "$SIZE" "$WORK/package.tar.gz" || return 1
     [ "$(wc -c < "$WORK/package.tar.gz")" -eq "$SIZE" ] || return 1
     echo "$HASH  $WORK/package.tar.gz" | sha256sum -c - >/dev/null || return 1
     # Only a flat set of regular files is accepted, never symlinks, hardlinks or paths.
@@ -275,7 +275,6 @@ install() {
         [ "$RID" = "$detected_rid" ] || die "saved updater configuration belongs to a different architecture"
     fi
     RID=$detected_rid
-    case "$CHANNEL" in release|dev) ;; *) die "MOSHIRO_CHANNEL must be release or dev" ;; esac
     if [ "$restoring" = false ]; then
         : "${MOSHIRO_SERVER:?panel URL required}" "${MOSHIRO_CODE:?join token required}" "${MOSHIRO_GENESIS:?trust root required}" "${MOSHIRO_CONTROLLERS:?owner required}"
         case "$MOSHIRO_SERVER" in https://*) ;; *) die "panel must use HTTPS" ;; esac
@@ -288,8 +287,8 @@ install() {
     if [ ! -f "$STATE/release-key.pem" ]; then
         cat > "$STATE/release-key.pem" <<'KEY'
 -----BEGIN PUBLIC KEY-----
-MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEfw7EkNcl0FZqOETK+Vt55RMZ9K0q
-YOrtO3Vso/QNdSMmepQlx1Q3v+KkN7ro3AY3I6DT2Q2txJu5pS7qzutSQA==
+MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE08tbKompA7Z5/n2kjuWBMZSxf2g2
+sEa1FjsDhjRHlzULkDzo0YSWkVhjz6bdo7qmfzoAWhPGRuHYy8jYJUuKHw==
 -----END PUBLIC KEY-----
 KEY
     fi
