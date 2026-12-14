@@ -20,6 +20,8 @@ MoShiro__PublicUrl=https://panel.example.com
 
 PR 和 `main` 的推送只运行[验证](../../.github/workflows/verify.yml)。给 `main` 上的提交推送 `vMAJOR.MINOR.PATCH` tag 后，[发布流程](../../.github/workflows/release.yml)使用 tag 中的版本号构建产物。Windows 和 macOS 使用对应架构的原生 runner；Linux 和 OpenWrt 使用 AotAnywhere。
 
+发布流程并行运行测试和构建。Linux Backend 构建需要前端产物；签名与上传等所有验证和构建通过后才开始。
+
 在 Actions 手动运行 `Release` 可验证完整构建矩阵，产物留在该次运行的 Artifacts。
 
 - GitHub Releases 提供 Linux amd64/arm64、OpenWrt ARM64、Windows x64/arm64 和 macOS Intel/Apple Silicon 的 Agent 安装包、Compose 模板、校验和及签名清单。

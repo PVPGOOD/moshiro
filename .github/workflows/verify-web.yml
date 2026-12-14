@@ -1,0 +1,41 @@
+name: Verify web
+
+on:
+  workflow_call:
+    inputs:
+      build_tag:
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  web:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - name: Set release version
+        if: inputs.build_tag
+        env:
+          BUILD_TAG: ${{ inputs.build_tag }}
+        run: GITHUB_REF_NAME="$BUILD_TAG" bash ci/version.sh apply
+      - run: npm ci --prefix web
+      - run: npm run build --prefix web
+      - run: npm run lint:css --prefix web
+      - name: Archive web apps
+        if: inputs.build_tag
+        run: tar -cf web.tar web/display/dist web/admin/dist
+      - uses: actions/upload-artifact@v4
+        if: inputs.build_tag
+        with:
+          name: web
+          path: web.tar
+          if-no-files-found: error
