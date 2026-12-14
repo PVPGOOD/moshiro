@@ -32,7 +32,7 @@ public sealed class TrustTests : IClassFixture<BackendFixture>
 
     private static JsonObject Sign(SoftwarePasskey passkey, string statement) => SharedOperator.Sign(passkey, statement);
 
-    /// <summary>创建一个加入码（普通 API key 就行，不需要 passkey），返回响应里的码和三条安装命令。</summary>
+    /// <summary>以操作员会话创建加入码，返回加入码和安装命令。</summary>
     private async Task<(string Code, JsonNode Commands, HttpStatusCode Status)> CreateCodeAsync(string role = "agent", string[]? controllers = null)
     {
         var body = new JsonObject { ["role"] = role, ["note"] = "trust test" };
@@ -41,7 +41,8 @@ public sealed class TrustTests : IClassFixture<BackendFixture>
             body["controllers"] = new JsonArray([.. controllers.Select(c => (JsonNode?)c)]);
         }
 
-        using HttpResponseMessage response = await _backend.Admin.PostAsync("/api/admin/join-tokens", BackendFixture.Json(body));
+        Operator op = await OperatorAsync();
+        using HttpResponseMessage response = await op.Session.PostAsync("/api/admin/join-tokens", BackendFixture.Json(body));
         JsonNode result = JsonNode.Parse(await response.Content.ReadAsStringAsync())!;
         return response.StatusCode == HttpStatusCode.Created ? (result["plaintext"]!.GetValue<string>(), result["install_commands"]!, response.StatusCode) : ("", result, response.StatusCode);
     }
@@ -65,7 +66,7 @@ public sealed class TrustTests : IClassFixture<BackendFixture>
         Assert.Contains($"echo \"{sha}  $f\" | sha256sum -c -", linux, StringComparison.Ordinal); // 先核对哈希，一致才执行
         Assert.Contains($"MOSHIRO_CODE='{code}'", linux, StringComparison.Ordinal);
         Assert.Contains($"MOSHIRO_GENESIS='{op.Genesis}'", linux, StringComparison.Ordinal);
-        Assert.Contains(op.Passkey.Id, linux, StringComparison.Ordinal); // 默认属主：操作员集合里的全部 passkey
+        Assert.Contains(op.Passkey.Id, linux, StringComparison.Ordinal); // 默认属主：本账户已加入操作员集合的 passkey
         Assert.DoesNotContain("SEED", linux + commands["macos"] + commands["windows"], StringComparison.Ordinal); // 没有任何私钥在命令里
         Assert.Contains("shasum -a 256 -c -", commands["macos"]!.GetValue<string>(), StringComparison.Ordinal);
         string windowsSha = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(await _backend.Anonymous.GetStringAsync("/install.ps1"))));
