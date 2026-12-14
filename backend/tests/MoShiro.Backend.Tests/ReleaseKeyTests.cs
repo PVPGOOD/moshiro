@@ -23,7 +23,7 @@ public sealed class ReleaseKeyTests : IClassFixture<BackendFixture>
     }
 
     private static string Manifest(long seq) =>
-        $$"""{"schema":1,"component":"backend","channel":"dev","image":"registry.example/moshiro-dev/moshiro-backend","digest":"sha256:1111111111111111111111111111111111111111111111111111111111111111","tag":"own-{{seq}}","version":"0.1.1","seq":{{seq}}}""";
+        $$"""{"schema":1,"component":"backend","channel":"release","image":"ghcr.io/pvpgood/moshiro/moshiro-backend","digest":"sha256:1111111111111111111111111111111111111111111111111111111111111111","tag":"v0.1.1","version":"0.1.1","seq":{{seq}}}""";
 
     private static string Sign(ECDsa key, string manifest) =>
         Convert.ToBase64String(key.SignData(Encoding.UTF8.GetBytes(manifest), HashAlgorithmName.SHA256, DSASignatureFormat.Rfc3279DerSequence));
@@ -93,7 +93,7 @@ public sealed class ReleaseKeyTests : IClassFixture<BackendFixture>
 
         Assert.Equal(HttpStatusCode.Created, (await OfferAsync(Manifest(first), Sign(own, Manifest(first)))).StatusCode);
         ReleaseService releases = _backend.Services.GetRequiredService<ReleaseService>();
-        Assert.Equal(first, (await releases.GetBackendAsync("dev", default))!.Seq);
+        Assert.Equal(first, (await releases.GetAsync("backend", default))!.Seq);
 
         // 别人的密钥照样不行
         using var stranger = ECDsa.Create(ECCurve.NamedCurves.nistP256);
@@ -104,7 +104,7 @@ public sealed class ReleaseKeyTests : IClassFixture<BackendFixture>
         Assert.Equal(HttpStatusCode.OK, cleared.StatusCode);
         Assert.Null(JsonNode.Parse(await cleared.Content.ReadAsStringAsync())!["custom"]);
         Assert.Equal(HttpStatusCode.Forbidden, (await OfferAsync(Manifest(second), Sign(own, Manifest(second)))).StatusCode);
-        Assert.Null(await releases.GetBackendAsync("dev", default));
+        Assert.Null(await releases.GetAsync("backend", default));
     }
 
     [Fact]

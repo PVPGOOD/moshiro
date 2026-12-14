@@ -50,44 +50,12 @@ public sealed partial class BackendUpdates
         _time = time;
     }
 
-    public static string ChannelOf(BackendOptions options)
-    {
-        if (options.UpdateChannel is "dev" or "release")
-        {
-            return options.UpdateChannel;
-        }
-
-        if (options.UpdateChannel != "auto")
-        {
-            throw new InvalidOperationException("UpdateChannel must be auto, dev or release");
-        }
-
-        string imageNamespace = options.ImageNamespace.Trim('/');
-        if (imageNamespace == "moshiro-dev" || imageNamespace.EndsWith("/moshiro-dev", StringComparison.Ordinal))
-        {
-            return "dev";
-        }
-
-        if (imageNamespace == "moshiro" || imageNamespace.EndsWith("/moshiro", StringComparison.Ordinal))
-        {
-            return "release";
-        }
-
-        return IsDevTag(BuildInfo.Tag) ? "dev" : "release";
-    }
-
-    /// <summary>开发构建的 tag：新格式 v0.4.1-dev.12-abc1234（含 -dev.），以及旧的 dev-&lt;sha&gt;、main-&lt;sha&gt;。</summary>
-    public static bool IsDevTag(string? tag) =>
-        tag is not null
-        && (tag.Contains("-dev.", StringComparison.Ordinal) || tag.StartsWith("dev-", StringComparison.Ordinal) || tag.StartsWith("main-", StringComparison.Ordinal));
-
     /// <summary>环境变量 <c>MOSHIRO_UPDATE=restart</c> 才启用。</summary>
     public bool Enabled => string.Equals(_options.UpdateMode, "restart", StringComparison.Ordinal);
 
     public async ValueTask<BackendUpdateView> GetAsync(CancellationToken ct)
     {
-        string channel = ChannelOf(_options);
-        ReleaseOffer? offer = await _releases.GetBackendAsync(channel, ct);
+        ReleaseOffer? offer = await _releases.GetAsync(ReleaseService.BackendComponent, ct);
         bool installed = offer is not null && IsInstalled(offer);
         long applying;
         lock (_gate)
@@ -99,7 +67,7 @@ public sealed partial class BackendUpdates
             : installed || offer is null ? "up_to_date"
             : applying == offer.Seq ? "applying"
             : "available";
-        return new BackendUpdateView(channel, Enabled, state, BuildInfo.Tag, null, installed ? null : offer, null);
+        return new BackendUpdateView(ReleaseService.Channel, Enabled, state, BuildInfo.Tag, null, installed ? null : offer, null);
     }
 
     public async ValueTask<Result<bool>> ConfirmAsync(long seq, CancellationToken ct)

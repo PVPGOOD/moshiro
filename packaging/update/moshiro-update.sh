@@ -35,7 +35,6 @@ ENGINE="${ENGINE:-podman}"
 SERVICE_SCOPE="${SERVICE_SCOPE:-system}"
 DATA_VOLUME="${DATA_VOLUME:-}"
 STATUS_VOLUME="${STATUS_VOLUME:-moshiro-$COMPONENT-status}"
-CHANNEL="${CHANNEL:-}"
 HEALTH_URL="${HEALTH_URL:-}"
 case "$ENGINE" in podman|docker) ;; *) echo "unsupported engine: $ENGINE" >&2; exit 2 ;; esac
 case "$SERVICE_SCOPE" in system|user) ;; *) echo "unsupported service scope: $SERVICE_SCOPE" >&2; exit 2 ;; esac
@@ -82,22 +81,10 @@ trap 'rm -rf "$WORK"' EXIT
 OFFER_MANIFEST="$WORK/offer.manifest"
 OFFER_SIG="$WORK/offer.sig"
 
-# 直接从镜像仓库取清单（不依赖面板，也不依赖 Release）：CI 把签名清单放在 <IMAGE_REPO>-manifest:<通道> 这个没有文件层的小镜像的标签里。
-# 通道取配置里的 CHANNEL；没有的话按仓库路径推断（moshiro-dev → dev，moshiro → release）。MANIFEST_REF 可以直接指定；FEED=off 关掉。
-# 取到的只是「候选」：之后照常用本机公钥验签，仓库被改了也只会验签失败。
-feed_ref() {
-  if [ -n "${MANIFEST_REF:-}" ]; then printf '%s' "$MANIFEST_REF"; return 0; fi
-  channel="$CHANNEL"
-  if [ -z "$channel" ]; then
-    case "$IMAGE_REPO" in */moshiro-dev/*) channel=dev ;; */moshiro/*) channel=release ;; esac
-  fi
-  [ -n "$channel" ] || return 1
-  printf '%s-manifest:%s' "$IMAGE_REPO" "$channel"
-}
-
+# 从仓库读取候选清单，之后用本机公钥验签。
 fetch_feed() {
   [ "${FEED:-auto}" != off ] || return 1
-  ref="$(feed_ref)" || return 1
+  ref="${MANIFEST_REF:-$IMAGE_REPO-manifest:release}"
   pull_image "$ref" >/dev/null 2>&1 || return 1
   labels="$("$ENGINE" image inspect --format '{{index .Config.Labels "org.moshiro.manifest"}}|{{index .Config.Labels "org.moshiro.signature"}}' "$ref" 2>/dev/null)" || return 1
   manifest_b64="${labels%%|*}"; signature="${labels#*|}"
@@ -204,9 +191,7 @@ verify_offer() {
   fi
   [ "$(field component)" = "$COMPONENT" ] || { ERR="manifest is for another component"; return 1; }
   [ "$(field image)" = "$IMAGE_REPO" ] || { ERR="manifest names another repository"; return 1; }
-  if [ -n "$CHANNEL" ]; then
-    [ "$(field channel)" = "$CHANNEL" ] || { ERR="manifest is for another channel"; return 1; }
-  fi
+  case "$(field channel)" in ''|release) ;; *) ERR="manifest is not a stable release"; return 1 ;; esac
   M_DIGEST="$(field digest)"
   case "$M_DIGEST" in sha256:*) ;; *) ERR="bad digest"; return 1 ;; esac
   [ "${#M_DIGEST}" -eq 71 ] && [ -z "$(printf '%s' "${M_DIGEST#sha256:}" | tr -d '0-9a-f')" ] || { ERR="bad digest"; return 1; }

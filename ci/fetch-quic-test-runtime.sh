@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
 # Prepare the glibc MsQuic sidecars for Agent packages and in-process tests.
-# Debian packages are extracted locally (no root install); downloads live in
-# the persistent backend test cache so fast and slow workflows reuse them.
+# Debian packages are extracted locally without a root install.
 set -euo pipefail
 
 cache="${1:?usage: fetch-quic-test-runtime.sh <cache-directory>}"
+mkdir -p "$cache"
+cache="$(cd "$cache" && pwd)"
 runtime="$cache/runtime"
 downloads="$cache/downloads"
 mkdir -p "$runtime" "$downloads"

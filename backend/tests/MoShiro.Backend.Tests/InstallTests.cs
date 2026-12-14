@@ -203,7 +203,7 @@ public sealed class InstallTests : IClassFixture<BackendFixture>
     [Fact]
     public async Task TheScript_GetsTheSignedManifestOfItsRole_ByteForByte()
     {
-        string manifest = """{"schema":1,"component":"agent","channel":"dev","image":"registry.example/moshiro-dev/moshiro-agent","digest":"sha256:0000000000000000000000000000000000000000000000000000000000000000","tag":"dev-1","version":"0.1.1","commit":"abc","built_at":"2026-10-06T00:00:00Z","seq":1}""";
+        string manifest = """{"schema":1,"component":"agent","channel":"release","image":"ghcr.io/pvpgood/moshiro/moshiro-agent","digest":"sha256:0000000000000000000000000000000000000000000000000000000000000000","tag":"v0.1.1","version":"0.1.1","commit":"abc","seq":1}""";
         using HttpResponseMessage published = await _backend.Anonymous.PostAsync("/api/release/offer", BackendFixture.Json(new JsonObject { ["manifest"] = manifest, ["signature"] = TestReleaseKey.Sign(manifest) }));
         Assert.True(published.StatusCode is HttpStatusCode.Created or HttpStatusCode.Conflict, await published.Content.ReadAsStringAsync());
 

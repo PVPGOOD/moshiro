@@ -8,7 +8,7 @@ using MoShiro.Protocol;
 namespace MoShiro.Agent;
 
 /// <summary>
-/// Bridge to the host updater of a natively installed node (<c>packaging/update/native-update.sh</c>, any systemd or procd Linux):
+/// Bridge to the host updater of a natively installed node (<c>packaging/openwrt/install.sh</c>):
 /// writes only fixed wake-up flags and a health beacon in tmpfs.
 /// Never downloads, installs, verifies releases, or executes commands. The root-owned host
 /// updater independently fetches and verifies its locally configured release feed.

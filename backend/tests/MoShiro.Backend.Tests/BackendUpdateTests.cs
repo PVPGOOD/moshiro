@@ -15,56 +15,31 @@ public sealed class BackendUpdateTests : IAsyncLifetime
     {
         await _backend.InitializeAsync();
         BackendOptions options = _backend.Services.GetRequiredService<BackendOptions>();
-        options.UpdateChannel = "dev";
         options.UpdateMode = "restart";
     }
 
     public ValueTask DisposeAsync() => _backend.DisposeAsync();
 
-    [Theory]
-    [InlineData("moshiro-dev", "dev")]
-    [InlineData("registry.example/team/moshiro-dev", "dev")]
-    [InlineData("moshiro", "release")]
-    [InlineData("registry.example/team/moshiro", "release")]
-    public void AutoChannel_FollowsTheConfiguredImageRepository(string imageNamespace, string expected)
+    private async Task<HttpResponseMessage> PublishAsync(long seq, string channel = "release")
     {
-        Assert.Equal(expected, BackendUpdates.ChannelOf(new BackendOptions { UpdateChannel = "auto", ImageNamespace = imageNamespace }));
-    }
-
-    [Theory]
-    [InlineData("v0.4.1-dev.12-044ce0c", true)]
-    [InlineData("dev-725fe17a7de8", true)]
-    [InlineData("main-725fe17a7d", true)]
-    [InlineData("v0.4.0", false)]
-    [InlineData("v0.4.1-rc.1", false)]
-    [InlineData(null, false)]
-    public void IsDevTag_RecognisesDevelopmentBuilds(string? tag, bool expected)
-    {
-        Assert.Equal(expected, BackendUpdates.IsDevTag(tag));
-    }
-
-    private async Task<HttpResponseMessage> PublishAsync(long seq, string channel = "dev")
-    {
-        string manifest = $$"""{"component":"backend","channel":"{{channel}}","image":"registry.example/moshiro-{{channel}}/moshiro-backend","digest":"{{Digest}}","tag":"{{channel}}-{{seq}}","version":"0.1.1","seq":{{seq}}}""";
+        string manifest = $$"""{"component":"backend","channel":"{{channel}}","image":"ghcr.io/pvpgood/moshiro/moshiro-backend","digest":"{{Digest}}","tag":"v0.1.{{seq}}","version":"0.1.{{seq}}","seq":{{seq}}}""";
         return await _backend.Anonymous.PostAsync("/api/release/offer", BackendFixture.Json(new JsonObject { ["manifest"] = manifest, ["signature"] = TestReleaseKey.Sign(manifest) }));
     }
 
     private Task<JsonNode> ViewAsync() => _backend.GetJsonAsync(_backend.Admin, "/api/admin/backend/update");
 
     [Fact]
-    public async Task Webhook_PreservesChannels_AndNeverConfirmsAnUpdateByItself()
+    public async Task Webhook_RejectsDevelopmentOffers_AndNeverConfirmsAnUpdateByItself()
     {
-        using HttpResponseMessage dev = await PublishAsync(1);
-        using HttpResponseMessage release = await PublishAsync(1, "release");
-        Assert.Equal(HttpStatusCode.Created, dev.StatusCode);
+        using HttpResponseMessage dev = await PublishAsync(1, "dev");
+        using HttpResponseMessage release = await PublishAsync(1);
+        Assert.Equal(HttpStatusCode.BadRequest, dev.StatusCode);
         Assert.Equal(HttpStatusCode.Created, release.StatusCode);
         JsonNode view = await ViewAsync();
-        Assert.Equal("dev", view["channel"]!.GetValue<string>());
-        Assert.Equal("dev-1", view["available"]!["tag"]!.GetValue<string>());
+        Assert.Equal("release", view["channel"]!.GetValue<string>());
+        Assert.Equal("v0.1.1", view["available"]!["tag"]!.GetValue<string>());
         Assert.Equal("available", view["state"]!.GetValue<string>());
         Assert.Equal(0, _backend.Restarts.Count); // 发布只提示，不会自己重启
-        ReleaseOffer? stable = await _backend.Services.GetRequiredService<ReleaseService>().GetBackendAsync("release", default);
-        Assert.Equal("release-1", stable!.Tag);
         using HttpResponseMessage replay = await PublishAsync(1);
         Assert.Equal(HttpStatusCode.Conflict, replay.StatusCode);
     }
@@ -146,7 +121,7 @@ public sealed class BackendUpdateTests : IAsyncLifetime
         using HttpResponseMessage release = await PublishAsync(20);
         Assert.Equal(HttpStatusCode.Created, release.StatusCode);
         SseEvent updated = await live.WaitForAsync(e => e.Name == "backend_update" && e.Data?["available"]?["seq"]?.GetValue<long>() == 20);
-        Assert.Equal("dev", updated.Data!["channel"]!.GetValue<string>());
+        Assert.Equal("release", updated.Data!["channel"]!.GetValue<string>());
         Assert.Equal(0, _backend.Restarts.Count);
     }
 }

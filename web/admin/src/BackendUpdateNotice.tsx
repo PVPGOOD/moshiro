@@ -44,7 +44,7 @@ export function BackendUpdateNotice() {
   return (
     <div className="notice" style={{ marginBottom: 16 }}>
       <div className="row wrap">
-        <span>{message} <span className="mono">{update.available?.tag}</span> <span className="muted">（{update.channel}）</span></span>
+        <span>{message} <span className="mono">{update.available?.tag}</span></span>
         {canUpdate && !waiting ? <button type="button" className="btn small primary right" disabled={busy} onClick={() => setConfirming(update)}>更新并重启</button> : null}
       </div>
       {update.error ? <p className="muted">{update.error}</p> : null}

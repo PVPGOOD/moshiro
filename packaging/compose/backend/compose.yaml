@@ -13,7 +13,7 @@
 # 说明见 docs/ops/deployment.md。
 services:
   backend:
-    image: ${MOSHIRO_IMAGE:-registry.oeo.one/moshiro/moshiro-backend}:${MOSHIRO_VERSION:-latest}
+    image: ${MOSHIRO_IMAGE:-ghcr.io/pvpgood/moshiro/moshiro-backend}:${MOSHIRO_VERSION:-latest}
     container_name: moshiro-backend
     restart: unless-stopped
     init: true

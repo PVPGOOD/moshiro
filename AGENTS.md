@@ -56,7 +56,7 @@ Writing style for docs, READMEs, comments and commit messages (the `stop-slop` s
 
 - Inspect `git status` before editing. Preserve existing uncommitted changes; do not reset, clean, stash, or commit unrelated files.
 - `main` is the only working branch. Commit to it directly; use a pull request when review is required.
-- Never commit credentials, API keys, registry passwords, or generated runtime data. CI credentials are Woodpecker secrets (`zot_secret`, `gitea_token`, `release_signing_key`).
+- Never commit credentials, API keys, registry passwords, or generated runtime data. The release workflow reads `RELEASE_SIGNING_KEY` from GitHub Actions secrets.
 - The release signing private key must not enter the repository or the panel. Only the public key under `packaging/update/` is versioned.
 
 ## Build and test
@@ -77,13 +77,8 @@ First run of the Backend prints a claim code in its log; the admin UI asks for i
 
 ## CI and releases
 
-Triggers, tags and image paths are defined in `.woodpecker/*.yml` and [`docs/ops/deployment.md`](docs/ops/deployment.md). Verify them there before changing or describing them. The rules below are the stable contract.
+See [deployment](docs/ops/deployment.md) and [GitHub Actions workflows](.github/workflows).
 
-- Every push to `main` runs the fast Backend tests and the web build. Both must pass before images are published.
-- A commit message containing `[CI]` builds and pushes development images. `[CI SKIP]` skips the pipeline; `[SKIP TESTS]` skips only the Backend tests. Slow end-to-end tests run only for pushes without `[CI]` and for pull requests.
-- A tag `vMAJOR.MINOR.PATCH` runs the full cross-platform release pipeline. No version-bump commit is needed.
-- Versions are produced by `ci/version.sh`. The `<Version>` in `backend/Directory.Build.props` and the `version` in `web` `package.json` files are placeholders (`0.0.0-dev`) and must not be edited.
-- Linux Agent builds use `ci/build-linux-agent.sh` for glibc on amd64/arm64 and musl on arm64 in both dev and tag workflows. OCI and OpenWrt installers reuse these native outputs; Windows runners build only Windows/macOS.
-- Build stores keep NuGet cache mounts, retain image layers for 7 days, and clean temporary outputs under store locks (shared for native builds, exclusive for cleanup). Do not use `buildah prune` on these stores: it removes restore caches too.
-- Development images use the `moshiro-dev/` repository path and release images use `moshiro/`. A development build must never overwrite a release tag such as `latest`.
-- Release manifests are registered at `/api/release/offer`, which requires no token because the panel verifies the signature.
+- Pull requests and pushes to `main` run verification. A `vMAJOR.MINOR.PATCH` tag on a commit reachable from `main` runs verification and publishes the cross-platform release.
+- Release builds take their version from the tag. Keep the `0.0.0-dev` placeholders in `backend/Directory.Build.props` and the web `package.json` files.
+- GitHub Releases hosts installers and signed manifests. GHCR hosts multi-architecture images and signed OCI manifests for container updaters.
