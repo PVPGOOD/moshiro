@@ -28,6 +28,9 @@ public interface IAgentGateway
     /// <summary>向节点拉取日志（编号大于 <c>AfterId</c> 的、不低于 <c>MinLevel</c> 的，最旧的在前）。节点离线时失败。</summary>
     ValueTask<Result<LogsFetchResult>> FetchLogsAsync(NodeId node, LogsFetchParams request, CancellationToken ct);
 
+    /// <summary>让节点从它自己出发 trace 到一个地址。节点离线（<c>agent_offline</c>）或这一版不支持（<c>unsupported</c>）时失败；节点本机拒绝、忙、超时这类写在结果的 <c>Error</c> 里。</summary>
+    ValueTask<Result<TraceRunResult>> TraceAsync(NodeId node, TraceRunParams request, CancellationToken ct);
+
     /// <summary>让监听方断开某个拨号方的会话。返回监听方是否真的有这个会话。</summary>
     ValueTask<Result<bool>> DisconnectDialerAsync(NodeId listener, NodeId dialer, CancellationToken ct);
 

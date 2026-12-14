@@ -11,6 +11,8 @@ public sealed partial class RetentionService : BackgroundService
     private readonly IRawStore _raw;
     private readonly IMetricStore _metrics;
     private readonly IEventStore _events;
+    private readonly ITraceStore _traces;
+    private readonly BackendOptions _options;
     private readonly IAuthStore _auth;
     private readonly AuditService _audit;
     private readonly IHostStore _hosts;
@@ -19,11 +21,13 @@ public sealed partial class RetentionService : BackgroundService
     private readonly TimeProvider _time;
     private readonly ILogger<RetentionService> _logger;
 
-    public RetentionService(IRawStore raw, IMetricStore metrics, IEventStore events, IHostStore hosts, IAuthStore auth, AuditService audit, SettingsService settings, LoginRateLimiter limiter, TimeProvider time, ILogger<RetentionService> logger)
+    public RetentionService(IRawStore raw, IMetricStore metrics, IEventStore events, ITraceStore traces, BackendOptions options, IHostStore hosts, IAuthStore auth, AuditService audit, SettingsService settings, LoginRateLimiter limiter, TimeProvider time, ILogger<RetentionService> logger)
     {
         _raw = raw;
         _metrics = metrics;
         _events = events;
+        _traces = traces;
+        _options = options;
         _hosts = hosts;
         _auth = auth;
         _audit = audit;
@@ -69,6 +73,7 @@ public sealed partial class RetentionService : BackgroundService
         await _metrics.DeleteOlderThanAsync(MetricLevel.M1, nowMs - (await _settings.GetIntAsync(SettingsService.Metric1mDays, ct) * Steps.Day), ct);
         await _metrics.DeleteOlderThanAsync(MetricLevel.M5, nowMs - (await _settings.GetIntAsync(SettingsService.Metric5mDays, ct) * Steps.Day), ct);
         await _events.DeleteOlderThanAsync(nowMs - (await _settings.GetIntAsync(SettingsService.EventDays, ct) * Steps.Day), ct);
+        await _traces.DeleteOlderThanAsync(nowMs - (_options.TraceRetentionDays * Steps.Day), ct);
         await _hosts.DeleteOlderThanAsync(nowMs - (await _settings.GetIntAsync(SettingsService.HostDays, ct) * Steps.Day), ct);
         await _auth.DeleteExpiredSessionsAsync(nowMs, ct);
         await _audit.PruneAsync(nowMs, ct);

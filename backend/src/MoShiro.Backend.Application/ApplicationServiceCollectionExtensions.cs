@@ -34,6 +34,11 @@ public static class ApplicationServiceCollectionExtensions
         services.AddSingleton<LineService>();
         services.AddSingleton<TargetService>();
         services.AddSingleton<AdaptiveAuditService>();
+        services.AddSingleton<AsnLookup>();
+        services.AddSingleton<TraceService>();
+        services.AddSingleton<TraceJobs>();
+        services.AddSingleton<TraceTriggers>();
+        services.AddHostedService<TraceScheduler>();
         services.AddSingleton<TestService>();
         services.AddSingleton<IngestService>();
         services.AddSingleton<WindowComputer>();

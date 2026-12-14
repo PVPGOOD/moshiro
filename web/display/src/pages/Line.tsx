@@ -11,6 +11,7 @@ import { useQuery } from '@shared/hooks'
 import { Chip, Dot, LoadingBar, Segmented, Spinner, Stat } from '@shared/ui'
 import { PageError, ScoreChips } from '../lib'
 import { AdaptiveAudit } from '../AdaptiveAudit'
+import { LineTraces } from '../LineTraces'
 import { Minimap } from '../Minimap'
 import { readSpec, usePeriod, usePeriodSeries, writeSpec } from '../periods'
 import { dayBounds, dayKey, RangePicker, WINDOWS, type WindowValue } from '../ranges'
@@ -359,6 +360,8 @@ export function Line() {
           </section>
 
           <AdaptiveAudit lineId={id} />
+
+          <LineTraces lineId={id} />
 
           {test.data && result ? (
             <div className="card">

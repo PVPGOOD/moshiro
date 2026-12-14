@@ -59,6 +59,15 @@ public sealed class FleetGateway : IAgentGateway
             : Result<LogsFetchResult>.Fail(error.Code == FleetErrors.NodeOffline ? MoShiroErrors.AgentOffline : error.Code, error.Message);
     }
 
+    public async ValueTask<Result<TraceRunResult>> TraceAsync(NodeId node, TraceRunParams request, CancellationToken ct)
+    {
+        Result<TraceRunResult> result = await Connections.RequestAsync(
+            node, MoShiroMethods.Trace, request, MoShiroJsonContext.Default.TraceRunParams, MoShiroJsonContext.Default.TraceRunResult, ct);
+        return result.TryGet(out TraceRunResult? trace, out FleetError? error)
+            ? Result<TraceRunResult>.Ok(trace)
+            : Result<TraceRunResult>.Fail(error.Code == FleetErrors.NodeOffline ? MoShiroErrors.AgentOffline : error.Code, error.Message);
+    }
+
     public async ValueTask<Result<bool>> DisconnectDialerAsync(NodeId listener, NodeId dialer, CancellationToken ct)
     {
         Result<TestRunResult> result = await Connections.RequestAsync(

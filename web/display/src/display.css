@@ -2758,3 +2758,88 @@ input {
   background: var(--app-ink-muted);
   opacity: 1;
 }
+
+/* ── 路由追踪 ── */
+.trace-card,
+.trace-result,
+.trace-form {
+  margin-top: 16px;
+  padding: 16px 20px;
+}
+
+.trace-form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 12px;
+}
+
+.trace-form label {
+  display: grid;
+  gap: 4px;
+}
+
+.trace-form .grow {
+  flex: 1 1 260px;
+}
+
+.trace-note {
+  margin: 8px 0 0;
+  font-size: 12px;
+}
+
+.trace-latest {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 32px;
+  margin: 8px 0 12px;
+}
+
+.trace-now {
+  display: grid;
+  gap: 2px;
+  min-width: 260px;
+}
+
+.trace-label {
+  font-size: 13px;
+}
+
+.trace-summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  margin-bottom: 8px;
+}
+
+.trace-row {
+  cursor: pointer;
+}
+
+.trace-row:hover,
+.trace-row.open {
+  background: color-mix(in srgb, var(--app-ink) 6%, transparent);
+}
+
+.trace-detail > td {
+  padding-top: 0;
+}
+
+.hop-table {
+  font-size: 13px;
+}
+
+.hop-alts,
+.hop-org {
+  font-size: 11px;
+}
+
+.hop-jump {
+  background: color-mix(in srgb, var(--app-warn) 14%, transparent);
+}
+
+.hop-jump-mark {
+  color: var(--app-warn);
+  font-weight: 700;
+}

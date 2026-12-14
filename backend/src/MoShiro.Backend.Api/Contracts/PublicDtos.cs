@@ -250,3 +250,22 @@ public sealed record AdaptiveKindDto(string Kind, IReadOnlyList<AdaptiveBucketDt
 public sealed record AdaptiveChangeDto(DateTimeOffset At, string Kind, string From, string To, double Hz, string Reason, double LossPct, int Sent, int Lost);
 
 public sealed record AdaptiveDto(string LineId, DateTimeOffset From, DateTimeOffset To, string Step, IReadOnlyList<AdaptiveKindDto> Kinds, IReadOnlyList<AdaptiveChangeDto> Changes);
+
+/// <summary>trace 的一跳：跳数、时延、丢包和线路分类。</summary>
+public sealed record RouteHopDto(
+    int Ttl, IReadOnlyList<double> RttMs, int Lost, string? Line);
+
+/// <summary>一次 trace：<c>line</c> 是代表性的线路分类，<c>final_rtt_ms</c> 是最后一个有应答的跳的时延。</summary>
+public sealed record RouteDto(
+    bool Reached, string? Line, string? LineName, double? FinalRttMs, long ElapsedMs, IReadOnlyList<RouteHopDto> Hops);
+
+/// <summary>线路自动 trace 记录的摘要（列表）。<c>direction</c>：<c>fwd</c> 拨号方到监听方，<c>rev</c> 回程；<c>source</c>：<c>peak</c>、<c>baseline</c>、<c>quality</c>。</summary>
+public sealed record TraceSummaryDto(
+    long Id, DateTimeOffset At, string IpVersion, string Direction, string Source, bool Reached, string? RouteKey, string? Line, string? LineName, double? FinalRttMs);
+
+public sealed record TraceDto(TraceSummaryDto Summary, IReadOnlyList<RouteHopDto> Hops);
+
+/// <summary>手动 trace 的任务：<c>state</c> 是 queued、running、done、failed；done 时 <c>route</c> 有结果，failed 时 <c>error</c> 是原因。</summary>
+public sealed record TraceJobDto(string Id, string State, string AgentId, RouteDto? Route, string? Error);
+
+public sealed record TraceRequest(string? AgentId, string? Target);

@@ -27,6 +27,32 @@ public sealed class BackendOptions
     /// </summary>
     public bool AutoUpdate { get; set; }
 
+    /// <summary>
+    /// 路由追踪（trace）：高峰时段定时、质量变差时、以及访客手动输入目标。默认开；节点没升级到支持的版本时静默跳过。
+    /// </summary>
+    public bool TraceEnabled { get; set; } = true;
+
+    /// <summary>高峰时段的本地时区相对 UTC 的小时偏移（国内是 8）。用固定偏移而不是时区名：精简的容器镜像里没有时区数据库。</summary>
+    public int TraceUtcOffsetHours { get; set; } = 8;
+
+    /// <summary>高峰时段（本地时间，<c>HH:mm-HH:mm</c>，多个用分号分开）：早高峰和晚高峰。</summary>
+    public string TracePeakWindows { get; set; } = "08:00-10:00;19:00-23:00";
+
+    /// <summary>高峰时段里每条线路多久 trace 一次（分钟）。</summary>
+    public int TracePeakIntervalMinutes { get; set; } = 15;
+
+    /// <summary>平时（高峰以外）每条线路多久 trace 一次作对照（分钟）；0 关闭。</summary>
+    public int TraceBaselineIntervalMinutes { get; set; } = 60;
+
+    /// <summary>质量变差（自适应进入活跃、RTT 高于基线）时自动 trace；同一条线路两次之间至少隔这么多分钟。</summary>
+    public int TraceDegradationCooldownMinutes { get; set; } = 10;
+
+    /// <summary>trace 记录保留多少天。</summary>
+    public int TraceRetentionDays { get; set; } = 30;
+
+    /// <summary>访客手动 trace：每个访客地址每分钟几次（0 关闭访客手动 trace）。</summary>
+    public int TracePublicPerMinute { get; set; } = 1;
+
     /// <summary>新版本登记之后等多久再自动更新（分钟）：连着推几次的时候只更新到最后一版，也给 CI 里同时发布的 Agent 版本留出时间。</summary>
     public int AutoUpdateDelayMinutes { get; set; } = 10;
 

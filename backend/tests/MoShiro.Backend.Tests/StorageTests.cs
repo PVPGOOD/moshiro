@@ -366,7 +366,7 @@ public sealed class StorageTests : IDisposable
     }
 
     [Fact]
-    public void Schema_UpgradesVersion1_ByRenamingTheKinds()
+    public void Schema_UpgradesFromVersion1_RenamingTheKindsAndAddingTheTraceTable()
     {
         string dir = Path.Combine(Path.GetTempPath(), "moshiro-schema-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(dir);
@@ -382,6 +382,7 @@ public sealed class StorageTests : IDisposable
             {
                 connection.Open();
                 connection.Exec("INSERT INTO tasks (id, scope, kind, schedule, updated_at) VALUES ('tsk_a', 'line', 'udp_echo', 'continuous', 1), ('tsk_b', 'line', 'connect', 'continuous', 1)");
+                connection.Exec("DROP TABLE traces"); // 版本 1 的库还没有 trace 表
                 connection.Exec("PRAGMA user_version = 1");
             }
 
@@ -393,7 +394,8 @@ public sealed class StorageTests : IDisposable
             SqliteConnection.ClearAllPools();
             using var check = new SqliteConnection($"Data Source={path}");
             check.Open();
-            Assert.Equal(2, check.Scalar<int>("PRAGMA user_version"));
+            Assert.Equal(3, check.Scalar<int>("PRAGMA user_version"));
+            Assert.Equal(0, check.Scalar<int>("SELECT COUNT(*) FROM traces")); // 版本 3 新增的 trace 表
             Assert.Equal("quic_ping,tcp_connect", string.Join(',', new[] { "tsk_a", "tsk_b" }.Select(id => check.Scalar<string>($"SELECT kind FROM tasks WHERE id = '{id}'"))));
         }
         finally

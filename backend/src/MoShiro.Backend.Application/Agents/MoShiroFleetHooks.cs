@@ -65,9 +65,11 @@ public sealed class MoShiroNodeEventSink : INodeEventSink
     private readonly NodeOwnerService _owners;
     private readonly LinkRuntime _linkRuntime;
     private readonly NodeRuntimeLogService _nodeLogs;
+    private readonly IServiceProvider _services;
 
-    public MoShiroNodeEventSink(IAgentStore agents, AgentRuntime runtime, IEventStore events, LiveHub live, AgentService service, NodeInfoService nodes, ReleaseService releases, ScheduleService schedule, NodeOwnerService owners, LinkRuntime linkRuntime, NodeRuntimeLogService nodeLogs)
+    public MoShiroNodeEventSink(IAgentStore agents, AgentRuntime runtime, IEventStore events, LiveHub live, AgentService service, NodeInfoService nodes, ReleaseService releases, ScheduleService schedule, NodeOwnerService owners, LinkRuntime linkRuntime, NodeRuntimeLogService nodeLogs, IServiceProvider services)
     {
+        _services = services;
         _nodeLogs = nodeLogs;
         _owners = owners;
         _linkRuntime = linkRuntime;
@@ -121,6 +123,8 @@ public sealed class MoShiroNodeEventSink : INodeEventSink
             change.AtMs = at;
             NodeId owner = change.Listener is { Length: > 0 } listener ? new NodeId(listener) : reporter;
             await _events.AddAsync(owner, AdaptiveAudit.EventKind, at, System.Text.Json.JsonSerializer.Serialize(change, MoShiroJsonContext.Default.RateChange), ct);
+            // 质量变差时顺便 trace 这条线路（用的时候才取服务：trace 要用到网关，网关又要用事件接收器）
+            Microsoft.Extensions.DependencyInjection.ServiceProviderServiceExtensions.GetService<TraceTriggers>(_services)?.OnRateChange(reporter.Value, change);
         }
     }
 

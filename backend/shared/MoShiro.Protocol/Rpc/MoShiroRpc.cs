@@ -18,6 +18,7 @@ public static class MoShiroMethods
     public const string UpdateApply = "moshiro.update.apply";
     public const string Schedule = "moshiro.schedule";
     public const string LogsFetch = "moshiro.logs.fetch";
+    public const string Trace = "moshiro.trace.run";
 
     // 拨号方 ↔ 监听方（点对点会话）
     public const string Clock = "moshiro.clock";
@@ -440,6 +441,71 @@ public sealed class LogsFetchParams
 
     [JsonPropertyName("min_level")]
     public string? MinLevel { get; set; }
+}
+
+/// <summary>Backend → 节点：从这个节点出发 trace 到 <c>target</c>（IP 或域名；域名由节点解析，解析出的地址要过节点本机的目标限制）。</summary>
+public sealed class TraceRunParams
+{
+    [JsonPropertyName("target")]
+    public string Target { get; set; } = "";
+
+    [JsonPropertyName("max_hops")]
+    public int MaxHops { get; set; } = 30;
+
+    /// <summary>每一跳发几个探测包。</summary>
+    [JsonPropertyName("probes")]
+    public int Probes { get; set; } = 3;
+
+    [JsonPropertyName("timeout_ms")]
+    public int TimeoutMs { get; set; } = 1500;
+
+    /// <summary>探测包的种类：auto（先 ICMP，到不了再 UDP）、icmp、udp。</summary>
+    [JsonPropertyName("method")]
+    public string Method { get; set; } = "auto";
+}
+
+public sealed class TraceHopDto
+{
+    [JsonPropertyName("ttl")]
+    public int Ttl { get; set; }
+
+    /// <summary>这一跳应答的地址；没有应答是 null。</summary>
+    [JsonPropertyName("ip")]
+    public string? Ip { get; set; }
+
+    /// <summary>别的探测包看到的其他地址（负载均衡）。</summary>
+    [JsonPropertyName("alts")]
+    public List<string> Alternatives { get; set; } = [];
+
+    /// <summary>收到的各个应答的往返时延（毫秒）。</summary>
+    [JsonPropertyName("rtt_ms")]
+    public List<double> RttMs { get; set; } = [];
+
+    [JsonPropertyName("lost")]
+    public int Lost { get; set; }
+}
+
+public sealed class TraceRunResult
+{
+    [JsonPropertyName("target")]
+    public string Target { get; set; } = "";
+
+    /// <summary>实际探测的地址（目标是域名时解析出来的那个）。</summary>
+    [JsonPropertyName("resolved")]
+    public string? Resolved { get; set; }
+
+    [JsonPropertyName("reached")]
+    public bool Reached { get; set; }
+
+    /// <summary>没能 trace 的原因（不支持的平台、目标被本机限制、解析失败、超时……）；成功是 null。</summary>
+    [JsonPropertyName("error")]
+    public string? Error { get; set; }
+
+    [JsonPropertyName("elapsed_ms")]
+    public long ElapsedMs { get; set; }
+
+    [JsonPropertyName("hops")]
+    public List<TraceHopDto> Hops { get; set; } = [];
 }
 
 public sealed class LogEntryDto
@@ -877,6 +943,8 @@ public static class FragmentKeys
 [JsonSerializable(typeof(DialTargets))]
 [JsonSerializable(typeof(UpdateOfferParams))]
 [JsonSerializable(typeof(ScheduleParams))]
+[JsonSerializable(typeof(TraceRunParams))]
+[JsonSerializable(typeof(TraceRunResult))]
 [JsonSerializable(typeof(LogsFetchParams))]
 [JsonSerializable(typeof(LogsFetchResult))]
 [JsonSerializable(typeof(LogSummaryDto))]

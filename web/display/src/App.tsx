@@ -6,6 +6,7 @@ import { SourceButton, ThemeToggle } from '@shared/ui'
 import { Compare } from './pages/Compare'
 import { Line } from './pages/Line'
 import { Target } from './pages/Target'
+import { Trace } from './pages/Trace'
 import { Host } from './pages/Host'
 import { Overview } from './pages/Overview'
 import { useBackgroundTint } from './backgroundTint'
@@ -45,6 +46,9 @@ export function App() {
             <NavLink to={`/compare${familyQuery}`} className={({ isActive }) => (isActive ? 'active' : '')}>
               对比
             </NavLink>
+            <NavLink to="/trace" className={({ isActive }) => (isActive ? 'active' : '')}>
+              路由追踪
+            </NavLink>
           </nav>
           <SourceButton variant="status" />
           <ThemeToggle />
@@ -56,6 +60,7 @@ export function App() {
         <Route path="/host/:id" element={<Host />} />
         <Route path="/target/:agent/:task" element={<Target />} />
         <Route path="/compare" element={<Compare />} />
+        <Route path="/trace" element={<Trace />} />
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>
       <AppearancePanel />

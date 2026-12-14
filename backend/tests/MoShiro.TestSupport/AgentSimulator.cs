@@ -22,6 +22,11 @@ public sealed class AgentSimulator : IAsyncDisposable
 
     public System.Collections.Concurrent.ConcurrentQueue<LogsFetchParams> LogFetches { get; } = new();
 
+    /// <summary>收到的 trace 请求，以及怎么回答（缺省：一个私网跳，再是目标自己）。</summary>
+    public System.Collections.Concurrent.ConcurrentQueue<TraceRunParams> Traces { get; } = new();
+
+    public Func<TraceRunParams, TraceRunResult>? TraceHandler { get; set; }
+
     private readonly NodeIdentity _identity;
     private readonly NodeIdentity _tlsKey;
     private readonly ClientWebSocket _socket = new();
@@ -465,6 +470,22 @@ public sealed class AgentSimulator : IAsyncDisposable
                 var page = new LogsFetchResult { LastId = Logs.IsEmpty ? 0 : Logs.Max(l => l.Id) };
                 page.Items.AddRange(Logs.Where(l => l.Id > fetch.AfterId).OrderBy(l => l.Id).Take(Math.Max(1, fetch.Limit)));
                 await SendAsync(RpcMessage.Success(message.Id!.Value, page, MoShiroJsonContext.Default.LogsFetchResult));
+                break;
+            case MoShiroMethods.Trace:
+                TraceRunParams trace = message.Params!.Value.Deserialize(MoShiroJsonContext.Default.TraceRunParams)!;
+                Traces.Enqueue(trace);
+                TraceRunResult answer = TraceHandler?.Invoke(trace) ?? new TraceRunResult
+                {
+                    Target = trace.Target,
+                    Resolved = trace.Target,
+                    Reached = true,
+                    Hops =
+                    [
+                        new TraceHopDto { Ttl = 1, Ip = "10.0.0.1", RttMs = [0.5, 0.6] },
+                        new TraceHopDto { Ttl = 2, Ip = trace.Target, RttMs = [10.2, 10.4, 10.1] },
+                    ],
+                };
+                await SendAsync(RpcMessage.Success(message.Id!.Value, answer, MoShiroJsonContext.Default.TraceRunResult));
                 break;
             case MoShiroMethods.TestCancel:
                 TestCancelParams cancel = message.Params!.Value.Deserialize(MoShiroJsonContext.Default.TestCancelParams)!;
