@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"strings"
 	"testing"
 
 	_ "modernc.org/sqlite"
@@ -212,5 +213,36 @@ func TestMutualTasksAndProtocolComparison(t *testing.T) {
 	}
 	if cmp.Groups[1].Protocol != ProtocolH3 || cmp.Groups[1].RTTP99MS >= cmp.Groups[0].RTTP99MS {
 		t.Fatalf("expected H3 lower p99 than H1, got %+v vs %+v", cmp.Groups[1], cmp.Groups[0])
+	}
+}
+
+func TestRenderInstallScriptsDownloadByPlatform(t *testing.T) {
+	sh := RenderShellScript("http://127.0.0.1:8090/", "mst_testtoken")
+	for _, want := range []string{
+		`BACKEND="http://127.0.0.1:8090"`,
+		`TOKEN="mst_testtoken"`,
+		DefaultDownloadBase,
+		`moshiro-${OS}-${ARCH}.tar.gz`,
+		`SHA256SUMS`,
+		`-enroll-token "${TOKEN}"`,
+	} {
+		if !strings.Contains(sh, want) {
+			t.Fatalf("shell script missing %q", want)
+		}
+	}
+
+	ps := RenderPowerShellScript("http://127.0.0.1:8090/", "mst_testtoken")
+	for _, want := range []string{
+		`$Backend = 'http://127.0.0.1:8090'`,
+		`$Token = 'mst_testtoken'`,
+		DefaultDownloadBase,
+		`moshiro-windows-$Arch.zip`,
+		`SHA256SUMS`,
+		`Get-FileHash`,
+		`-enroll-token $Token`,
+	} {
+		if !strings.Contains(ps, want) {
+			t.Fatalf("powershell script missing %q", want)
+		}
 	}
 }

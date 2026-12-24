@@ -1,6 +1,7 @@
 package console
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"strconv"
@@ -9,6 +10,19 @@ import (
 	"moshiro/backend/internal/agent"
 	"moshiro/backend/internal/httpx"
 )
+
+type requestOriginKey struct{}
+
+func withRequestOrigin(ctx context.Context, origin string) context.Context {
+	return context.WithValue(ctx, requestOriginKey{}, strings.TrimSpace(origin))
+}
+
+func (c *Console) originFromContext(ctx context.Context) string {
+	if v, ok := ctx.Value(requestOriginKey{}).(string); ok && v != "" {
+		return v
+	}
+	return c.notify.AdminOrigin()
+}
 
 func (c *Console) requestOrigin(r *http.Request) string {
 	if origin := strings.TrimSpace(c.notify.AdminOrigin()); origin != "" {

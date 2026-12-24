@@ -17,6 +17,8 @@ func BuildInstallCommands(origin, token string) InstallCommands {
 	}
 }
 
+const DefaultDownloadBase = "https://github.com/PVPGOOD/moshiro/releases/latest/download"
+
 func RenderShellScript(origin, token string) string {
 	base := strings.TrimRight(strings.TrimSpace(origin), "/")
 	return fmt.Sprintf(`#!/bin/sh
@@ -26,6 +28,8 @@ BACKEND="%s"
 TOKEN="%s"
 INSTALL_DIR="${MOSHIRO_AGENT_DIR:-/usr/local/bin}"
 CONFIG_DIR="${MOSHIRO_CONFIG_DIR:-/etc/moshiro}"
+DOWNLOAD_BASE="${MOSHIRO_DOWNLOAD_BASE:-%s}"
+DOWNLOAD_BASE="${DOWNLOAD_BASE%%/}"
 
 echo "Moshiro Agent installer"
 OS="$(uname -s | tr '[:upper:]' '[:lower:]')"
@@ -37,7 +41,37 @@ case "$ARCH" in
 esac
 
 echo "Detected platform: ${OS}/${ARCH}"
-mkdir -p "$CONFIG_DIR"
+mkdir -p "$INSTALL_DIR" "$CONFIG_DIR"
+
+if [ ! -x "${INSTALL_DIR}/moshiro-agent" ] && [ "$OS" = "linux" ]; then
+  ARCHIVE="moshiro-${OS}-${ARCH}.tar.gz"
+  TMPDIR="$(mktemp -d)"
+  trap 'rm -rf "$TMPDIR"' EXIT
+  echo "Downloading ${ARCHIVE}..."
+  curl -fsSL "${DOWNLOAD_BASE}/${ARCHIVE}" -o "${TMPDIR}/${ARCHIVE}"
+  curl -fsSL "${DOWNLOAD_BASE}/SHA256SUMS" -o "${TMPDIR}/SHA256SUMS"
+  EXPECTED="$(awk -v name="$ARCHIVE" '$2 == name || $2 == "*" name {print $1; exit}' "${TMPDIR}/SHA256SUMS")"
+  if [ -z "$EXPECTED" ]; then
+    echo "Checksum entry not found for ${ARCHIVE}" >&2
+    exit 1
+  fi
+  if command -v sha256sum >/dev/null 2>&1; then
+    ACTUAL="$(sha256sum "${TMPDIR}/${ARCHIVE}" | awk '{print $1}')"
+  elif command -v shasum >/dev/null 2>&1; then
+    ACTUAL="$(shasum -a 256 "${TMPDIR}/${ARCHIVE}" | awk '{print $1}')"
+  else
+    echo "sha256sum or shasum is required for checksum verification" >&2
+    exit 1
+  fi
+  if [ "$EXPECTED" != "$ACTUAL" ]; then
+    echo "Checksum mismatch for ${ARCHIVE}" >&2
+    exit 1
+  fi
+  tar -xzf "${TMPDIR}/${ARCHIVE}" -C "$TMPDIR" moshiro-agent || tar -xzf "${TMPDIR}/${ARCHIVE}" -C "$TMPDIR" ./moshiro-agent
+  mv -f "${TMPDIR}/moshiro-agent" "${INSTALL_DIR}/moshiro-agent"
+  chmod 0755 "${INSTALL_DIR}/moshiro-agent"
+  echo "Installed ${INSTALL_DIR}/moshiro-agent"
+fi
 
 if [ -x "${INSTALL_DIR}/moshiro-agent" ]; then
   "${INSTALL_DIR}/moshiro-agent" -backend "${BACKEND}" -enroll-token "${TOKEN}" -config "${CONFIG_DIR}/agent.json"
@@ -50,7 +84,7 @@ else
   echo "Node enrolled. Config saved to ${CONFIG_DIR}/agent.json"
 fi
 echo "Start with: ${INSTALL_DIR}/moshiro-agent -config \"${CONFIG_DIR}/agent.json\""
-`, base, token)
+`, base, token, DefaultDownloadBase)
 }
 
 func RenderPowerShellScript(origin, token string) string {
@@ -58,8 +92,10 @@ func RenderPowerShellScript(origin, token string) string {
 	return fmt.Sprintf(`$ErrorActionPreference = 'Stop'
 $Backend = '%s'
 $Token = '%s'
-$ConfigDir = Join-Path $env:ProgramData 'Moshiro'
-New-Item -ItemType Directory -Force -Path $ConfigDir | Out-Null
+$InstallDir = if ($env:MOSHIRO_AGENT_DIR) { $env:MOSHIRO_AGENT_DIR } else { Join-Path $env:ProgramData 'Moshiro' }
+$ConfigDir = if ($env:MOSHIRO_CONFIG_DIR) { $env:MOSHIRO_CONFIG_DIR } else { $InstallDir }
+$DownloadBase = if ($env:MOSHIRO_DOWNLOAD_BASE) { $env:MOSHIRO_DOWNLOAD_BASE.TrimEnd('/') } else { '%s' }
+New-Item -ItemType Directory -Force -Path $InstallDir, $ConfigDir | Out-Null
 
 $Arch = if ([Environment]::Is64BitOperatingSystem) {
   if ($env:PROCESSOR_ARCHITECTURE -eq 'ARM64') { 'arm64' } else { 'amd64' }
@@ -67,10 +103,44 @@ $Arch = if ([Environment]::Is64BitOperatingSystem) {
   throw 'Unsupported architecture'
 }
 
-$Body = @{ token = $Token; os = 'windows'; arch = $Arch } | ConvertTo-Json
-$Resp = Invoke-RestMethod -Method Post -Uri "$Backend/api/v1/agent/enroll" -ContentType 'application/json' -Body $Body
+$AgentExe = Join-Path $InstallDir 'moshiro-agent.exe'
+if (-not (Test-Path $AgentExe)) {
+  $Archive = "moshiro-windows-$Arch.zip"
+  $TmpDir = Join-Path ([System.IO.Path]::GetTempPath()) ("moshiro-install-" + [System.Guid]::NewGuid().ToString('N'))
+  New-Item -ItemType Directory -Force -Path $TmpDir | Out-Null
+  try {
+    $ZipPath = Join-Path $TmpDir $Archive
+    $SumsPath = Join-Path $TmpDir 'SHA256SUMS'
+    Write-Host "Downloading $Archive..."
+    Invoke-WebRequest -Uri "$DownloadBase/$Archive" -OutFile $ZipPath -UseBasicParsing
+    Invoke-WebRequest -Uri "$DownloadBase/SHA256SUMS" -OutFile $SumsPath -UseBasicParsing
+    $ExpectedLine = Get-Content $SumsPath | Where-Object { $_ -match ("\s+\*?" + [regex]::Escape($Archive) + "$") } | Select-Object -First 1
+    if (-not $ExpectedLine) {
+      throw "Checksum entry not found for $Archive"
+    }
+    $Expected = ($ExpectedLine -split '\s+')[0].ToLowerInvariant()
+    $Actual = (Get-FileHash -Path $ZipPath -Algorithm SHA256).Hash.ToLowerInvariant()
+    if ($Expected -ne $Actual) {
+      throw "Checksum mismatch for $Archive"
+    }
+    $ExtractDir = Join-Path $TmpDir 'extract'
+    Expand-Archive -Path $ZipPath -DestinationPath $ExtractDir -Force
+    $ExtractedExe = Join-Path $ExtractDir 'moshiro-agent.exe'
+    if (-not (Test-Path $ExtractedExe)) {
+      throw "moshiro-agent.exe not found in $Archive"
+    }
+    Copy-Item -Path $ExtractedExe -Destination $AgentExe -Force
+    Write-Host "Installed $AgentExe"
+  } finally {
+    Remove-Item -Path $TmpDir -Recurse -Force -ErrorAction SilentlyContinue
+  }
+}
+
 $ConfigPath = Join-Path $ConfigDir 'agent.json'
-$Resp | ConvertTo-Json -Depth 5 | Set-Content -Path $ConfigPath -Encoding UTF8
-Write-Host "Node enrolled. Config saved to $ConfigPath"
-`, base, token)
+& $AgentExe -backend $Backend -enroll-token $Token -config $ConfigPath
+if ($LASTEXITCODE -ne 0) {
+  throw "Agent enrollment failed with exit code $LASTEXITCODE"
+}
+Write-Host "Start with: & '$AgentExe' -config '$ConfigPath'"
+`, base, token, DefaultDownloadBase)
 }
