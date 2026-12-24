@@ -26,43 +26,44 @@ CREATE TABLE IF NOT EXISTS audit_events (
 );`
 
 var auditActionLabels = map[string]string{
-	"system_initialized":        "系统初始化",
-	"registered":                "注册成功",
-	"register_failed":           "注册失败",
-	"login":                     "登录成功",
-	"login_failed":              "登录失败",
-	"member_created":            "新增用户",
-	"member_deleted":            "删除用户",
-	"password_changed":          "修改密码",
-	"profile_updated":           "更新资料",
-	"update_applied":            "执行更新",
-	"sensitive_request_blocked": "敏感请求拦截",
-	"update_rolled_back":        "回滚版本",
-	"agent_updates_paused":      "暂停 Agent 更新",
-	"agent_updates_resumed":     "恢复 Agent 更新",
-	"notify_updated":            "更新通知配置",
-	"api_key_created":           "创建 API Key",
-	"api_key_updated":           "更新 API Key",
-	"api_key_revoked":           "吊销 API Key",
-	"mcp_config_updated":        "更新 MCP 开关",
-	"mcp_tool_called":           "MCP 调用",
-	"agent_created":             "创建节点",
-	"agent_enrolled":            "节点认领成功",
-	"agent_updated":             "更新节点配置",
-	"agent_token_rotated":       "重签节点令牌",
-	"agent_deleted":             "删除节点",
-	"agent_update_triggered":    "触发节点更新",
-	"agent_display_updated":     "更新访客展示配置",
-	"agent_task_created":        "创建互测任务",
-	"agent_task_updated":        "更新互测任务",
-	"agent_task_run":            "触发互测任务",
-	"agent_task_deleted":        "删除互测任务",
-	"agent_diag_run":            "执行即时诊断",
-	"agent_diag_task_created":   "创建单测任务",
-	"agent_diag_task_updated":   "更新单测任务",
-	"agent_diag_task_run":       "触发单测任务",
-	"agent_diag_task_deleted":   "删除单测任务",
-	"role_changed":              "变更角色",
+	"system_initialized":         "系统初始化",
+	"registered":                 "注册成功",
+	"register_failed":            "注册失败",
+	"login":                      "登录成功",
+	"login_failed":               "登录失败",
+	"member_created":             "新增用户",
+	"member_deleted":             "删除用户",
+	"password_changed":           "修改密码",
+	"profile_updated":            "更新资料",
+	"update_applied":             "执行更新",
+	"sensitive_request_blocked":  "敏感请求拦截",
+	"update_rolled_back":         "回滚版本",
+	"agent_updates_paused":       "暂停 Agent 更新",
+	"agent_updates_resumed":      "恢复 Agent 更新",
+	"notify_updated":             "更新通知配置",
+	"api_key_created":            "创建 API Key",
+	"api_key_updated":            "更新 API Key",
+	"api_key_revoked":            "吊销 API Key",
+	"mcp_config_updated":         "更新 MCP 开关",
+	"mcp_tool_called":            "MCP 调用",
+	"agent_created":              "创建节点",
+	"agent_enrolled":             "节点认领成功",
+	"agent_updated":              "更新节点配置",
+	"agent_token_rotated":        "重签节点令牌",
+	"agent_deleted":              "删除节点",
+	"agent_update_triggered":     "触发节点更新",
+	"agent_update_all_triggered": "批量触发节点更新",
+	"agent_display_updated":      "更新访客展示配置",
+	"agent_task_created":         "创建互测任务",
+	"agent_task_updated":         "更新互测任务",
+	"agent_task_run":             "触发互测任务",
+	"agent_task_deleted":         "删除互测任务",
+	"agent_diag_run":             "执行即时诊断",
+	"agent_diag_task_created":    "创建单测任务",
+	"agent_diag_task_updated":    "更新单测任务",
+	"agent_diag_task_run":        "触发单测任务",
+	"agent_diag_task_deleted":    "删除单测任务",
+	"role_changed":               "变更角色",
 }
 
 func actionTone(action string) string {
@@ -361,6 +362,53 @@ func migrateStore(db *sql.DB) error {
 			}
 		}
 		if _, err := tx.Exec(agent.DiagSchema + `PRAGMA user_version = 10;`); err != nil {
+			return err
+		}
+	}
+	if version < 11 {
+		existing := make(map[string]bool)
+		rows, err := tx.Query(`PRAGMA table_info(agent_nodes)`)
+		if err != nil {
+			return err
+		}
+		for rows.Next() {
+			var cid int
+			var name, ctype string
+			var notnull, pk int
+			var dflt sql.NullString
+			if err := rows.Scan(&cid, &name, &ctype, &notnull, &dflt, &pk); err != nil {
+				rows.Close()
+				return err
+			}
+			existing[name] = true
+		}
+		rows.Close()
+		newCols := map[string]string{
+			"probe_host_v4":             "TEXT NOT NULL DEFAULT ''",
+			"probe_host_v6":             "TEXT NOT NULL DEFAULT ''",
+			"config_version":            "INTEGER NOT NULL DEFAULT 1",
+			"config_applied_version":    "INTEGER NOT NULL DEFAULT 0",
+			"config_synced_at":          "TEXT NOT NULL DEFAULT ''",
+			"config_sync_error":         "TEXT NOT NULL DEFAULT ''",
+			"update_check_interval_min": "INTEGER NOT NULL DEFAULT 360",
+			"update_channel":            "TEXT NOT NULL DEFAULT 'stable'",
+			"update_pinned_version":     "TEXT NOT NULL DEFAULT ''",
+			"update_download_base":      "TEXT NOT NULL DEFAULT ''",
+			"tcp_ready":                 "INTEGER NOT NULL DEFAULT 0",
+			"quic_ready":                "INTEGER NOT NULL DEFAULT 0",
+			"quic_alpn":                 "TEXT NOT NULL DEFAULT ''",
+			"quic_error":                "TEXT NOT NULL DEFAULT ''",
+			"public_ipv4":               "TEXT NOT NULL DEFAULT ''",
+			"public_ipv6":               "TEXT NOT NULL DEFAULT ''",
+		}
+		for col, def := range newCols {
+			if !existing[col] {
+				if _, err := tx.Exec(`ALTER TABLE agent_nodes ADD COLUMN ` + col + ` ` + def); err != nil {
+					return err
+				}
+			}
+		}
+		if _, err := tx.Exec(`PRAGMA user_version = 11;`); err != nil {
 			return err
 		}
 	}

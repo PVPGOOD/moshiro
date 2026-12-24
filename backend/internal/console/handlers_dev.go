@@ -481,6 +481,23 @@ func (c *Console) buildMCPServer() *mcp.Server {
 
 		// 节点与测量
 		mcp.Tool{
+			Name:        "agents_overview",
+			Description: "获取管理端节点运行概览（公网 IPv4/IPv6、当前运行 Tag、在线/工作态、QUIC 就绪与 24h 探测摘要、配置同步版本状态）",
+			Scope:       apikey.ScopeAgentsRead,
+			Group:       "agents",
+			GroupLabel:  "节点与测量",
+			InputSchema: objSchema(map[string]any{}),
+			Call: func(ctx context.Context, _ apikey.Key, _ map[string]any) (any, error) {
+				latestTag := buildinfo.Get().Version
+				if c.updater != nil {
+					if st := c.updater.Status(); st.TargetVersion != "" {
+						latestTag = st.TargetVersion
+					}
+				}
+				return c.agents.GetAdminOverview(ctx, latestTag)
+			},
+		},
+		mcp.Tool{
 			Name:        "agents_list",
 			Description: "列出所有 Agent 节点的状态、工作态、版本、运行环境与配置",
 			Scope:       apikey.ScopeAgentsRead,
@@ -530,16 +547,22 @@ func (c *Console) buildMCPServer() *mcp.Server {
 			Group:       "agents",
 			GroupLabel:  "节点与测量",
 			InputSchema: objSchema(map[string]any{
-				"id":               map[string]any{"type": "number", "description": "节点 ID"},
-				"region":           map[string]any{"type": "string", "description": "区域标签"},
-				"probe_host":       map[string]any{"type": "string", "description": "探测地址"},
-				"probe_port":       map[string]any{"type": "number", "description": "探测端口"},
-				"heartbeat_sec":    map[string]any{"type": "number", "description": "心跳间隔秒"},
-				"max_bandwidth_mb": map[string]any{"type": "number", "description": "带宽上限 MB/s"},
-				"max_concurrency":  map[string]any{"type": "number", "description": "并发上限"},
-				"auto_update":      map[string]any{"type": "boolean", "description": "是否开启静默自动更新"},
-				"paused":           map[string]any{"type": "boolean", "description": "是否暂停采样"},
-				"disabled":         map[string]any{"type": "boolean", "description": "是否禁用节点"},
+				"id":                        map[string]any{"type": "number", "description": "节点 ID"},
+				"region":                    map[string]any{"type": "string", "description": "区域标签"},
+				"probe_host":                map[string]any{"type": "string", "description": "默认探测地址"},
+				"probe_host_v4":             map[string]any{"type": "string", "description": "可选：IPv4 探测地址"},
+				"probe_host_v6":             map[string]any{"type": "string", "description": "可选：IPv6 探测地址"},
+				"probe_port":                map[string]any{"type": "number", "description": "探测端口"},
+				"heartbeat_sec":             map[string]any{"type": "number", "description": "心跳间隔秒"},
+				"max_bandwidth_mb":          map[string]any{"type": "number", "description": "带宽上限 MB/s"},
+				"max_concurrency":           map[string]any{"type": "number", "description": "并发上限"},
+				"auto_update":               map[string]any{"type": "boolean", "description": "是否开启静默自动更新"},
+				"update_check_interval_min": map[string]any{"type": "number", "description": "更新检查周期（分钟，15-10080）"},
+				"update_channel":            map[string]any{"type": "string", "description": "更新通道：stable / pinned"},
+				"update_pinned_version":     map[string]any{"type": "string", "description": "锁定版本号（如 v0.6.1）"},
+				"update_download_base":      map[string]any{"type": "string", "description": "可选：自定义更新 API 地址"},
+				"paused":                    map[string]any{"type": "boolean", "description": "是否暂停采样"},
+				"disabled":                  map[string]any{"type": "boolean", "description": "是否禁用节点"},
 			}),
 			Call: func(ctx context.Context, key apikey.Key, args map[string]any) (any, error) {
 				id := int64(intArg(args, "id", 0))
@@ -552,6 +575,12 @@ func (c *Console) buildMCPServer() *mcp.Server {
 				}
 				if v, ok := args["probe_host"].(string); ok {
 					in.ProbeHost = &v
+				}
+				if v, ok := args["probe_host_v4"].(string); ok {
+					in.ProbeHostV4 = &v
+				}
+				if v, ok := args["probe_host_v6"].(string); ok {
+					in.ProbeHostV6 = &v
 				}
 				if v, ok := args["probe_port"].(float64); ok {
 					p := int(v)
@@ -571,6 +600,19 @@ func (c *Console) buildMCPServer() *mcp.Server {
 				}
 				if v, ok := args["auto_update"].(bool); ok {
 					in.AutoUpdate = &v
+				}
+				if v, ok := args["update_check_interval_min"].(float64); ok {
+					p := int(v)
+					in.UpdateCheckIntervalMin = &p
+				}
+				if v, ok := args["update_channel"].(string); ok {
+					in.UpdateChannel = &v
+				}
+				if v, ok := args["update_pinned_version"].(string); ok {
+					in.UpdatePinnedVersion = &v
+				}
+				if v, ok := args["update_download_base"].(string); ok {
+					in.UpdateDownloadBase = &v
 				}
 				if v, ok := args["paused"].(bool); ok {
 					in.Paused = &v
@@ -819,7 +861,7 @@ func (c *Console) buildMCPServer() *mcp.Server {
 		},
 		mcp.Tool{
 			Name:        "agents_trace",
-			Description: "结构化逐跳路由追踪：由指定节点向外部 IP/域名或另一节点发起追踪，返回每跳 IP、rDNS、ASN、国家、归属与 RTT",
+			Description: "结构化逐跳路由追踪：由指定节点向外部 IP/域名或另一节点发起追踪，支持 ICMP/UDP/TCP 与双节点去程/回程双向对比，返回每跳 IP、rDNS、ASN、线路/运营商归属、国家、ECMP 分支与 RTT",
 			Scope:       apikey.ScopeAgentsWrite,
 			Group:       "agents",
 			GroupLabel:  "节点与测量",
@@ -827,21 +869,36 @@ func (c *Console) buildMCPServer() *mcp.Server {
 				"agent_id":        map[string]any{"type": "number", "description": "源节点 ID"},
 				"target":          map[string]any{"type": "string", "description": "目标 IP 或域名（与 target_agent_id 二选一）"},
 				"target_agent_id": map[string]any{"type": "number", "description": "可选：目标节点 ID"},
+				"bidirectional":   map[string]any{"type": "boolean", "description": "可选：指定 target_agent_id 时是否并发执行去程(A->B)+回程(B->A)双向追踪"},
+				"protocol":        map[string]any{"type": "string", "description": "可选：auto / icmp / udp / tcp"},
+				"port":            map[string]any{"type": "number", "description": "可选：TCP 追踪目标端口（默认 443）"},
 				"ip_family":       map[string]any{"type": "string", "description": "可选：auto / ipv4 / ipv6"},
 				"max_hops":        map[string]any{"type": "number", "description": "可选：最大跳数，默认 24"},
 				"queries":         map[string]any{"type": "number", "description": "可选：每跳探测次数，默认 3"},
 			}),
 			Call: func(ctx context.Context, k apikey.Key, args map[string]any) (any, error) {
 				agentID := int64(intArg(args, "agent_id", 0))
-				res, err := c.agentHub.RunDiag(ctx, agentID, agent.DiagRunRequest{
+				targetAgentID := int64(intArg(args, "target_agent_id", 0))
+				req := agent.DiagRunRequest{
 					AgentID:       agentID,
-					TargetAgentID: int64(intArg(args, "target_agent_id", 0)),
+					TargetAgentID: targetAgentID,
 					Kind:          agent.DiagTrace,
 					Target:        strArg(args, "target", ""),
+					Protocol:      strArg(args, "protocol", "auto"),
+					Port:          intArg(args, "port", 0),
 					IPFamily:      strArg(args, "ip_family", ""),
 					MaxHops:       intArg(args, "max_hops", 24),
 					Queries:       intArg(args, "queries", 3),
-				})
+				}
+				if boolArg(args, "bidirectional") && targetAgentID > 0 {
+					bi, err := c.agentHub.RunBidirectionalDiag(ctx, req)
+					if err != nil {
+						return nil, err
+					}
+					_ = c.audit.Record(ctx, nil, auditEvent{Action: "agent_diag_run", Actor: "mcp:" + k.Name, Target: "trace:bidirectional", Detail: strconv.FormatInt(agentID, 10) + "<->" + strconv.FormatInt(targetAgentID, 10)})
+					return bi, nil
+				}
+				res, err := c.agentHub.RunDiag(ctx, agentID, req)
 				if err != nil {
 					return nil, err
 				}
@@ -851,7 +908,7 @@ func (c *Console) buildMCPServer() *mcp.Server {
 		},
 		mcp.Tool{
 			Name:        "agents_ping",
-			Description: "由指定节点向外部目标或对端节点执行多包 Ping（自动 ICMP/TCP 回退），返回丢包率、Min/Avg/P50/P95/P99/Max/Jitter 与 TTL",
+			Description: "由指定节点向外部目标或对端节点执行多包 Ping（支持 ICMP/TCP 与双节点双向对比），返回丢包率、Min/Avg/P50/P95/P99/Max/Jitter 与 TTL",
 			Scope:       apikey.ScopeAgentsWrite,
 			Group:       "agents",
 			GroupLabel:  "节点与测量",
@@ -859,21 +916,34 @@ func (c *Console) buildMCPServer() *mcp.Server {
 				"agent_id":        map[string]any{"type": "number", "description": "源节点 ID"},
 				"target":          map[string]any{"type": "string", "description": "目标 IP/域名（与 target_agent_id 二选一）"},
 				"target_agent_id": map[string]any{"type": "number", "description": "可选：目标节点 ID"},
+				"bidirectional":   map[string]any{"type": "boolean", "description": "可选：指定 target_agent_id 时是否执行双向互 Ping"},
 				"protocol":        map[string]any{"type": "string", "description": "可选：auto / icmp / tcp"},
+				"port":            map[string]any{"type": "number", "description": "可选：TCP Ping 目标端口"},
 				"ip_family":       map[string]any{"type": "string", "description": "可选：auto / ipv4 / ipv6"},
 				"count":           map[string]any{"type": "number", "description": "可选：发包数，默认 8"},
 			}),
 			Call: func(ctx context.Context, k apikey.Key, args map[string]any) (any, error) {
 				agentID := int64(intArg(args, "agent_id", 0))
-				res, err := c.agentHub.RunDiag(ctx, agentID, agent.DiagRunRequest{
+				targetAgentID := int64(intArg(args, "target_agent_id", 0))
+				req := agent.DiagRunRequest{
 					AgentID:       agentID,
-					TargetAgentID: int64(intArg(args, "target_agent_id", 0)),
+					TargetAgentID: targetAgentID,
 					Kind:          agent.DiagPing,
 					Target:        strArg(args, "target", ""),
 					Protocol:      strArg(args, "protocol", "auto"),
+					Port:          intArg(args, "port", 0),
 					IPFamily:      strArg(args, "ip_family", ""),
 					Count:         intArg(args, "count", 8),
-				})
+				}
+				if boolArg(args, "bidirectional") && targetAgentID > 0 {
+					bi, err := c.agentHub.RunBidirectionalDiag(ctx, req)
+					if err != nil {
+						return nil, err
+					}
+					_ = c.audit.Record(ctx, nil, auditEvent{Action: "agent_diag_run", Actor: "mcp:" + k.Name, Target: "ping:bidirectional", Detail: strconv.FormatInt(agentID, 10) + "<->" + strconv.FormatInt(targetAgentID, 10)})
+					return bi, nil
+				}
+				res, err := c.agentHub.RunDiag(ctx, agentID, req)
 				if err != nil {
 					return nil, err
 				}

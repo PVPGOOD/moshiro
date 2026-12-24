@@ -26,21 +26,33 @@ type Envelope struct {
 }
 
 type HeartbeatPayload struct {
-	WorkState  string     `json:"work_state"`
-	ProbeReady bool       `json:"probe_ready"`
-	LastError  string     `json:"last_error,omitempty"`
-	Telemetry  *Telemetry `json:"telemetry,omitempty"`
+	WorkState            string     `json:"work_state"`
+	ProbeReady           bool       `json:"probe_ready"`
+	TCPReady             bool       `json:"tcp_ready"`
+	QUICReady            bool       `json:"quic_ready"`
+	QUICALPN             string     `json:"quic_alpn,omitempty"`
+	QUICError            string     `json:"quic_error,omitempty"`
+	PublicIPv4           string     `json:"public_ipv4,omitempty"`
+	PublicIPv6           string     `json:"public_ipv6,omitempty"`
+	ConfigAppliedVersion int        `json:"config_applied_version,omitempty"`
+	LastError            string     `json:"last_error,omitempty"`
+	Telemetry            *Telemetry `json:"telemetry,omitempty"`
 }
 
 type ConfigSyncPayload struct {
-	ProbePort      int      `json:"probe_port"`
-	Protocols      []string `json:"protocols"`
-	HeartbeatSec   int      `json:"heartbeat_sec"`
-	MaxBandwidthMB int      `json:"max_bandwidth_mb"`
-	MaxConcurrency int      `json:"max_concurrency"`
-	AutoUpdate     bool     `json:"auto_update"`
-	UpdatePaused   bool     `json:"update_paused"`
-	Paused         bool     `json:"paused"`
+	ConfigVersion          int      `json:"config_version"`
+	ProbePort              int      `json:"probe_port"`
+	Protocols              []string `json:"protocols"`
+	HeartbeatSec           int      `json:"heartbeat_sec"`
+	MaxBandwidthMB         int      `json:"max_bandwidth_mb"`
+	MaxConcurrency         int      `json:"max_concurrency"`
+	AutoUpdate             bool     `json:"auto_update"`
+	UpdateCheckIntervalMin int      `json:"update_check_interval_min"`
+	UpdateChannel          string   `json:"update_channel"`
+	UpdatePinnedVersion    string   `json:"update_pinned_version,omitempty"`
+	UpdateDownloadBase     string   `json:"update_download_base,omitempty"`
+	UpdatePaused           bool     `json:"update_paused"`
+	Paused                 bool     `json:"paused"`
 }
 
 type UpdateTriggerPayload struct {
@@ -65,18 +77,21 @@ type ProbeReadyPayload struct {
 }
 
 type ProbeStartPayload struct {
-	AttemptID     string   `json:"attempt_id"`
-	TaskID        int64    `json:"task_id"`
-	SourceAgentID int64    `json:"source_agent_id"`
-	TargetAgentID int64    `json:"target_agent_id"`
-	Direction     string   `json:"direction"`
-	TargetHost    string   `json:"target_host"`
-	TargetPort    int      `json:"target_port"`
-	Protocols     []string `json:"protocols"`
-	IPFamily      string   `json:"ip_family,omitempty"`
-	TaskToken     string   `json:"task_token"`
-	DurationSec   int      `json:"duration_sec"`
-	MaxBytesMB    int      `json:"max_bytes_mb"`
+	AttemptID      string   `json:"attempt_id"`
+	TaskID         int64    `json:"task_id"`
+	SourceAgentID  int64    `json:"source_agent_id"`
+	TargetAgentID  int64    `json:"target_agent_id"`
+	Direction      string   `json:"direction"`
+	TargetHost     string   `json:"target_host"`
+	TargetHostV4   string   `json:"target_host_v4,omitempty"`
+	TargetHostV6   string   `json:"target_host_v6,omitempty"`
+	TargetPort     int      `json:"target_port"`
+	Protocols      []string `json:"protocols"`
+	IPFamily       string   `json:"ip_family,omitempty"`
+	TaskToken      string   `json:"task_token"`
+	DurationSec    int      `json:"duration_sec"`
+	MaxBytesMB     int      `json:"max_bytes_mb"`
+	MaxBandwidthMB int      `json:"max_bandwidth_mb,omitempty"`
 }
 
 type agentConn struct {
@@ -152,14 +167,19 @@ func remoteHostIP(r *http.Request) string {
 
 func (h *Hub) configPayload(n Node) ConfigSyncPayload {
 	return ConfigSyncPayload{
-		ProbePort:      n.ProbePort,
-		Protocols:      n.Protocols,
-		HeartbeatSec:   n.HeartbeatSec,
-		MaxBandwidthMB: n.MaxBandwidthMB,
-		MaxConcurrency: n.MaxConcurrency,
-		AutoUpdate:     n.AutoUpdate,
-		UpdatePaused:   h.isUpdatePaused(),
-		Paused:         n.Paused,
+		ConfigVersion:          n.ConfigVersion,
+		ProbePort:              n.ProbePort,
+		Protocols:              n.Protocols,
+		HeartbeatSec:           n.HeartbeatSec,
+		MaxBandwidthMB:         n.MaxBandwidthMB,
+		MaxConcurrency:         n.MaxConcurrency,
+		AutoUpdate:             n.AutoUpdate,
+		UpdateCheckIntervalMin: n.UpdateCheckIntervalMin,
+		UpdateChannel:          n.UpdateChannel,
+		UpdatePinnedVersion:    n.UpdatePinnedVersion,
+		UpdateDownloadBase:     n.UpdateDownloadBase,
+		UpdatePaused:           h.isUpdatePaused(),
+		Paused:                 n.Paused,
 	}
 }
 
@@ -213,6 +233,34 @@ func (h *Hub) TriggerUpdate(ctx context.Context, nodeID int64, force bool, targe
 		Force:         force,
 		TargetVersion: strings.TrimSpace(targetVersion),
 	})
+}
+
+type BulkUpdateResult struct {
+	Dispatched []string `json:"dispatched"`
+	Skipped    []string `json:"skipped,omitempty"`
+}
+
+func (h *Hub) TriggerUpdateAll(ctx context.Context, force bool, targetVersion string) (BulkUpdateResult, error) {
+	view, err := h.svc.ListNodes(ctx)
+	if err != nil {
+		return BulkUpdateResult{}, err
+	}
+	res := BulkUpdateResult{Dispatched: []string{}}
+	for _, n := range view.Items {
+		if n.Disabled {
+			continue
+		}
+		target := strings.TrimSpace(targetVersion)
+		if target == "" && n.UpdateChannel == UpdateChannelPinned && n.UpdatePinnedVersion != "" {
+			target = n.UpdatePinnedVersion
+		}
+		if err := h.TriggerUpdate(ctx, n.ID, force, target); err != nil {
+			res.Skipped = append(res.Skipped, n.Name)
+			continue
+		}
+		res.Dispatched = append(res.Dispatched, n.Name)
+	}
+	return res, nil
 }
 
 func (h *Hub) StartScheduler(ctx context.Context) {
@@ -418,7 +466,33 @@ func (h *Hub) dispatchLeg(ctx context.Context, task Task, sender, receiver Node,
 	if targetPort <= 0 {
 		targetPort = receiver.ProbePort
 	}
+	targetHostV4 := strings.TrimSpace(receiver.ProbeHostV4)
+	if targetHostV4 == "" {
+		targetHostV4 = strings.TrimSpace(receiver.PublicIPv4)
+	}
+	targetHostV6 := strings.TrimSpace(receiver.ProbeHostV6)
+	if targetHostV6 == "" {
+		targetHostV6 = strings.TrimSpace(receiver.PublicIPv6)
+	}
 	targetHost := strings.TrimSpace(receiver.ProbeHost)
+	if targetHost == "" {
+		switch task.IPFamily {
+		case IPFamilyV6:
+			if targetHostV6 != "" {
+				targetHost = targetHostV6
+			}
+		case IPFamilyV4:
+			if targetHostV4 != "" {
+				targetHost = targetHostV4
+			}
+		default:
+			if targetHostV4 != "" {
+				targetHost = targetHostV4
+			} else if targetHostV6 != "" {
+				targetHost = targetHostV6
+			}
+		}
+	}
 	if targetHost == "" {
 		targetHost = recvConn.remoteIP
 	}
@@ -426,19 +500,27 @@ func (h *Hub) dispatchLeg(ctx context.Context, task Task, sender, receiver Node,
 		return "", errors.New("receiver probe_host unavailable")
 	}
 
+	maxBW := sender.MaxBandwidthMB
+	if receiver.MaxBandwidthMB > 0 && (maxBW == 0 || receiver.MaxBandwidthMB < maxBW) {
+		maxBW = receiver.MaxBandwidthMB
+	}
+
 	if err := senderConn.writeEnvelope(ctx, "probe.start", ProbeStartPayload{
-		AttemptID:     attemptID,
-		TaskID:        task.ID,
-		SourceAgentID: sender.ID,
-		TargetAgentID: receiver.ID,
-		Direction:     direction,
-		TargetHost:    targetHost,
-		TargetPort:    targetPort,
-		Protocols:     protocols,
-		IPFamily:      task.IPFamily,
-		TaskToken:     taskToken,
-		DurationSec:   task.DurationSec,
-		MaxBytesMB:    task.MaxBytesMB,
+		AttemptID:      attemptID,
+		TaskID:         task.ID,
+		SourceAgentID:  sender.ID,
+		TargetAgentID:  receiver.ID,
+		Direction:      direction,
+		TargetHost:     targetHost,
+		TargetHostV4:   targetHostV4,
+		TargetHostV6:   targetHostV6,
+		TargetPort:     targetPort,
+		Protocols:      protocols,
+		IPFamily:       task.IPFamily,
+		TaskToken:      taskToken,
+		DurationSec:    task.DurationSec,
+		MaxBytesMB:     task.MaxBytesMB,
+		MaxBandwidthMB: maxBW,
 	}); err != nil {
 		return "", fmt.Errorf("start send: %w", err)
 	}
@@ -476,10 +558,7 @@ func (h *Hub) RunDiag(ctx context.Context, nodeID int64, req DiagRunRequest) (Di
 		h.mu.RLock()
 		peerConn := h.conns[peer.ID]
 		h.mu.RUnlock()
-		host := strings.TrimSpace(peer.ProbeHost)
-		if host == "" && peerConn != nil {
-			host = peerConn.remoteIP
-		}
+		host := resolvePeerTargetHost(peer, peerConn, req.IPFamily)
 		if host == "" {
 			return DiagResult{}, errors.New("target agent probe_host unavailable")
 		}
@@ -526,6 +605,90 @@ func (h *Hub) RunDiag(ctx context.Context, nodeID int64, req DiagRunRequest) (Di
 	case <-ctx.Done():
 		return DiagResult{}, ctx.Err()
 	}
+}
+
+// BidirectionalDiagResult pairs forward (A->B) and reverse (B->A) diagnostic outputs.
+type BidirectionalDiagResult struct {
+	Kind         string      `json:"kind"`
+	IPFamily     string      `json:"ip_family,omitempty"`
+	Forward      *DiagResult `json:"forward,omitempty"`
+	Reverse      *DiagResult `json:"reverse,omitempty"`
+	ForwardError string      `json:"forward_error,omitempty"`
+	ReverseError string      `json:"reverse_error,omitempty"`
+}
+
+func resolvePeerTargetHost(peer Node, peerConn *agentConn, ipFamily string) string {
+	fam := strings.ToLower(strings.TrimSpace(ipFamily))
+	v4 := strings.TrimSpace(peer.ProbeHostV4)
+	if v4 == "" {
+		v4 = strings.TrimSpace(peer.PublicIPv4)
+	}
+	v6 := strings.TrimSpace(peer.ProbeHostV6)
+	if v6 == "" {
+		v6 = strings.TrimSpace(peer.PublicIPv6)
+	}
+	switch fam {
+	case IPFamilyV6:
+		if v6 != "" {
+			return v6
+		}
+	case IPFamilyV4:
+		if v4 != "" {
+			return v4
+		}
+	}
+	if h := strings.TrimSpace(peer.ProbeHost); h != "" {
+		return h
+	}
+	if v4 != "" {
+		return v4
+	}
+	if v6 != "" {
+		return v6
+	}
+	if peerConn != nil {
+		return peerConn.remoteIP
+	}
+	return ""
+}
+
+// RunBidirectionalDiag runs a peer diagnostic concurrently in both A->B and B->A directions.
+func (h *Hub) RunBidirectionalDiag(ctx context.Context, req DiagRunRequest) (BidirectionalDiagResult, error) {
+	if req.AgentID <= 0 || req.TargetAgentID <= 0 || req.AgentID == req.TargetAgentID {
+		return BidirectionalDiagResult{}, ErrBadInput
+	}
+	out := BidirectionalDiagResult{
+		Kind:     req.Kind,
+		IPFamily: req.IPFamily,
+	}
+	var wg sync.WaitGroup
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		r, err := h.RunDiag(ctx, req.AgentID, req)
+		if err != nil {
+			out.ForwardError = err.Error()
+			return
+		}
+		out.Forward = &r
+	}()
+	go func() {
+		defer wg.Done()
+		rev := req
+		rev.AgentID = req.TargetAgentID
+		rev.TargetAgentID = req.AgentID
+		r, err := h.RunDiag(ctx, rev.AgentID, rev)
+		if err != nil {
+			out.ReverseError = err.Error()
+			return
+		}
+		out.Reverse = &r
+	}()
+	wg.Wait()
+	if out.Forward == nil && out.Reverse == nil {
+		return out, fmt.Errorf("forward: %s; reverse: %s", out.ForwardError, out.ReverseError)
+	}
+	return out, nil
 }
 
 // RunDiagTask executes a scheduled single-node or peer diagnostic task immediately.
@@ -579,7 +742,9 @@ func (h *Hub) HandleConnect(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "unauthorized", http.StatusUnauthorized)
 		return
 	}
-	conn, err := websocket.Accept(w, r, nil)
+	conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{
+		CompressionMode: websocket.CompressionContextTakeover,
+	})
 	if err != nil {
 		return
 	}
@@ -624,7 +789,12 @@ func (h *Hub) HandleConnect(w http.ResponseWriter, r *http.Request) {
 		case "agent.heartbeat":
 			var p HeartbeatPayload
 			if json.Unmarshal(env.Payload, &p) == nil {
-				_ = h.svc.RecordHeartbeat(r.Context(), node.ID, p.WorkState, p.ProbeReady, p.LastError, p.Telemetry)
+				_ = h.svc.RecordHeartbeatPayload(r.Context(), node.ID, p)
+			}
+		case "config.ack":
+			var p ConfigAckPayload
+			if json.Unmarshal(env.Payload, &p) == nil {
+				_ = h.svc.RecordConfigAck(r.Context(), node.ID, p)
 			}
 		case "update.status":
 			var p UpdateStatusPayload

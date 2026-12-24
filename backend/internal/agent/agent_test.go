@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"strings"
 	"testing"
@@ -20,7 +21,7 @@ func openTestDB(t *testing.T) *sql.DB {
 	if _, err := db.Exec(`PRAGMA foreign_keys = ON;`); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.Exec(Schema + ResultsSchema); err != nil {
+	if _, err := db.Exec(Schema + ResultsSchema + DiagSchema); err != nil {
 		t.Fatal(err)
 	}
 	return db
@@ -244,5 +245,108 @@ func TestRenderInstallScriptsDownloadByPlatform(t *testing.T) {
 		if !strings.Contains(ps, want) {
 			t.Fatalf("powershell script missing %q", want)
 		}
+	}
+}
+
+func TestConfigSyncAckAndAdminOverview(t *testing.T) {
+	svc := New(openTestDB(t))
+	ctx := context.Background()
+
+	created, err := svc.CreateNode(ctx, "https://ops.example.com", CreateNodeInput{
+		Name:                   "edge-dual-1",
+		Region:                 "jp",
+		ProbePort:              19400,
+		Protocols:              []string{ProtocolH1, ProtocolH2, ProtocolH3, ProtocolTCP, ProtocolQUIC},
+		UpdateCheckIntervalMin: 120,
+		UpdateChannel:          UpdateChannelPinned,
+		UpdatePinnedVersion:    "v0.6.1",
+	})
+	if err != nil {
+		t.Fatalf("CreateNode: %v", err)
+	}
+	if created.Node.ConfigSyncState != ConfigSyncUnclaimed || created.Node.ConfigVersion != 1 {
+		t.Fatalf("expected unclaimed config v1, got state=%s v=%d", created.Node.ConfigSyncState, created.Node.ConfigVersion)
+	}
+
+	enrolled, err := svc.Enroll(ctx, "https://ops.example.com", EnrollInput{
+		Token:   created.Install.Token,
+		OS:      "linux",
+		Arch:    "amd64",
+		Version: "v0.6.0",
+		Commit:  "abc1234",
+	})
+	if err != nil {
+		t.Fatalf("Enroll: %v", err)
+	}
+	if enrolled.UpdateCheckIntervalMin != 120 || enrolled.UpdateChannel != UpdateChannelPinned || enrolled.UpdatePinnedVersion != "v0.6.1" {
+		t.Fatalf("unexpected enrolled update config: %+v", enrolled)
+	}
+
+	// Update node bumps config_version -> pending sync until ack arrives.
+	v4 := "203.0.113.10"
+	v6 := "2001:db8::10"
+	upd, err := svc.UpdateNode(ctx, enrolled.NodeID, UpdateNodeInput{
+		ProbeHostV4: &v4,
+		ProbeHostV6: &v6,
+	})
+	if err != nil {
+		t.Fatalf("UpdateNode: %v", err)
+	}
+	if upd.ConfigVersion != 2 || upd.ConfigSyncState != ConfigSyncPending {
+		t.Fatalf("expected pending sync at v2, got state=%s v=%d", upd.ConfigSyncState, upd.ConfigVersion)
+	}
+
+	// Record hello + config.ack with public IPv4/IPv6 & QUIC ready.
+	if err := svc.RecordHello(ctx, enrolled.NodeID, HelloPayload{
+		Version:              "v0.6.0",
+		Commit:               "abc1234",
+		OS:                   "linux",
+		Arch:                 "amd64",
+		ProbePort:            19400,
+		ProbeReady:           true,
+		TCPReady:             true,
+		QUICReady:            true,
+		QUICALPN:             "h3",
+		PublicIPv4:           "203.0.113.10",
+		PublicIPv6:           "2001:db8::10",
+		ConfigAppliedVersion: 2,
+		Telemetry:            &Telemetry{CPUCores: 4, CPUPercent: 12.5, PublicIPv4: "203.0.113.10", PublicIPv6: "2001:db8::10"},
+	}); err != nil {
+		t.Fatalf("RecordHello: %v", err)
+	}
+	if err := svc.RecordConfigAck(ctx, enrolled.NodeID, ConfigAckPayload{
+		ConfigVersion: 2,
+		ProbePort:     19400,
+		ProbeReady:    true,
+		TCPReady:      true,
+		QUICReady:     true,
+		QUICALPN:      "h3",
+	}); err != nil {
+		t.Fatalf("RecordConfigAck: %v", err)
+	}
+
+	ov, err := svc.GetAdminOverview(ctx, "v0.6.1")
+	if err != nil {
+		t.Fatalf("GetAdminOverview: %v", err)
+	}
+	if ov.Online != 1 || ov.QUICReadyCount != 1 || ov.DualStackCount != 1 || len(ov.Nodes) != 1 {
+		t.Fatalf("unexpected admin overview summary: %+v", ov)
+	}
+	item := ov.Nodes[0]
+	if item.PublicIPv4 != "203.0.113.10" || item.PublicIPv6 != "2001:db8::10" || !item.UpdateAvailable {
+		t.Fatalf("unexpected admin overview item: %+v", item)
+	}
+	if item.ConfigSyncState != ConfigSyncSynced || item.QUICStatus != QUICStatusReady {
+		t.Fatalf("expected synced & quic ready, got %+v", item)
+	}
+
+	// Ensure visitor public node view never leaks public IPv4/IPv6 or version.
+	pub, err := svc.ListPublicNodes(ctx)
+	if err != nil {
+		t.Fatalf("ListPublicNodes: %v", err)
+	}
+	rawPub, _ := json.Marshal(pub)
+	if strings.Contains(string(rawPub), "203.0.113.10") || strings.Contains(string(rawPub), "2001:db8::10") {
+		t.Fatalf("public display view leaked node IP addresses: %s", string(rawPub))
 	}
 }

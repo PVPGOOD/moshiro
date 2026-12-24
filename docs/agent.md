@@ -59,6 +59,8 @@
 | `POST` | `/api/v1/admin/agents` | `admin` + `StepUp` + `Sensitive` | 预登记节点并返回一次性安装指令 |
 | `PATCH` | `/api/v1/admin/agents/{id}` | `admin` + `StepUp` + `Sensitive` | 修改节点设置（名称、区域、探测地址/端口、带宽/并发上限、协议、暂停/禁用） |
 | `POST` | `/api/v1/admin/agents/{id}/token` | `admin` + `StepUp` + `Sensitive` | 重新签发安装认领令牌（未接入或轮换凭据） |
+| `POST` | `/api/v1/admin/agents/{id}/update` | `admin` + `StepUp` + `Sensitive` | 触发指定在线节点检查并应用更新 |
+| `POST` | `/api/v1/admin/agents/update-all` | `admin` + `StepUp` + `Sensitive` | 批量向所有在线节点下发更新检查指令 |
 | `DELETE` | `/api/v1/admin/agents/{id}` | `admin` + `StepUp` + `Sensitive` | 移除节点并立即吊销凭据、断开连接 |
 | `GET` | `/api/v1/admin/agent-tasks` | `admin` | 节点互测任务列表（源/目标节点、协议、周期、状态） |
 | `POST` | `/api/v1/admin/agent-tasks` | `admin` + `StepUp` + `Sensitive` | 创建节点互测任务（支持 `Agent A ↔ Agent B` 双向测量） |
