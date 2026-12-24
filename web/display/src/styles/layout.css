@@ -269,10 +269,60 @@
   align-items: start;
 }
 
+/* 2-column detail workspace with left category sidebar */
+.detail-workspace-left {
+  display: grid;
+  grid-template-columns: 15.5rem minmax(0, 1fr);
+  gap: 1rem;
+  align-items: start;
+}
+
 @media (max-width: 980px) {
-  .detail-workspace {
+  .detail-workspace,
+  .detail-workspace-left {
     grid-template-columns: minmax(0, 1fr);
   }
+}
+
+.filter-group {
+  display: grid;
+  gap: 0.36rem;
+}
+
+.filter-group-label {
+  font-size: 0.72rem;
+  font-weight: 500;
+  color: var(--md-sys-color-on-surface-variant);
+}
+
+.filter-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.3rem;
+}
+
+.filter-pill {
+  appearance: none;
+  padding: 0.28rem 0.62rem;
+  border: 0;
+  border-radius: var(--md-sys-shape-full);
+  background: var(--md-sys-color-surface-container-low);
+  color: var(--md-sys-color-on-surface-variant);
+  font-size: 0.74rem;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color 140ms ease, color 140ms ease, box-shadow 140ms ease;
+}
+
+.filter-pill:hover {
+  background: var(--md-sys-color-surface-container);
+  color: var(--md-sys-color-on-surface);
+}
+
+.filter-pill[aria-pressed='true'] {
+  background: var(--md-sys-color-surface);
+  color: var(--md-sys-color-on-surface);
+  box-shadow: inset 0 0 0 1px var(--md-sys-border-active), 0 1px 4px rgba(0, 0, 0, 0.04);
 }
 
 .detail-primary {
@@ -289,6 +339,8 @@
 
 /* Unified Telemetry & Chart Panel */
 .telemetry-panel {
+  position: relative;
+  z-index: 20;
   display: grid;
   border-radius: var(--md-sys-shape-lg);
   background: var(--surface-card);

@@ -1,7 +1,7 @@
 export const HOUR_SEC = 3600
 export const RETENTION_DAYS = 90
 export const MAX_WINDOW_SEC = RETENTION_DAYS * 86400
-export const MIN_WINDOW_SEC = 4 * HOUR_SEC
+export const MIN_WINDOW_SEC = HOUR_SEC
 
 export type TimeRange = {
   from: number
@@ -81,6 +81,14 @@ export function formatHourStamp(ts: number): string {
   const da = String(d.getDate()).padStart(2, '0')
   const hh = String(d.getHours()).padStart(2, '0')
   return `${mo}-${da} ${hh}:00`
+}
+
+export function formatMinuteStamp(ts: number): string {
+  const d = new Date(ts * 1000)
+  if (Number.isNaN(d.getTime())) return '—'
+  const hh = String(d.getHours()).padStart(2, '0')
+  const mm = String(d.getMinutes()).padStart(2, '0')
+  return `${hh}:${mm}`
 }
 
 export function formatSpanLabel(sec: number): string {
