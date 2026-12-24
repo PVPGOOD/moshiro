@@ -15,6 +15,7 @@ const (
 type PublicProtocolBrief struct {
 	Protocol       string  `json:"protocol"`
 	ProtocolLabel  string  `json:"protocol_label"`
+	IPFamily       string  `json:"ip_family,omitempty"`
 	SuccessRate    float64 `json:"success_rate"`
 	RTTP50MS       float64 `json:"rtt_p50_ms"`
 	RTTP99MS       float64 `json:"rtt_p99_ms"`
@@ -122,12 +123,18 @@ func summarizeBriefs(cmp CompareSummary) []PublicProtocolBrief {
 		tpSum      float64
 		groupCount int
 	}
-	byProto := make(map[string]*agg)
+	type key struct{ proto, family string }
+	byKey := make(map[key]*agg)
 	for _, g := range cmp.Groups {
-		a := byProto[g.Protocol]
+		fam := g.IPFamily
+		if fam == "" {
+			fam = "ipv4"
+		}
+		k := key{proto: g.Protocol, family: fam}
+		a := byKey[k]
 		if a == nil {
 			a = &agg{}
-			byProto[g.Protocol] = a
+			byKey[k] = a
 		}
 		a.runs += g.Runs
 		a.ok += g.SuccessRuns
@@ -138,14 +145,19 @@ func summarizeBriefs(cmp CompareSummary) []PublicProtocolBrief {
 		a.tpSum += g.AvgThroughput
 		a.groupCount++
 	}
-	protos := make([]string, 0, len(byProto))
-	for p := range byProto {
-		protos = append(protos, p)
+	keys := make([]key, 0, len(byKey))
+	for k := range byKey {
+		keys = append(keys, k)
 	}
-	sort.Strings(protos)
-	out := make([]PublicProtocolBrief, 0, len(protos))
-	for _, p := range protos {
-		a := byProto[p]
+	sort.Slice(keys, func(i, j int) bool {
+		if keys[i].family != keys[j].family {
+			return keys[i].family < keys[j].family
+		}
+		return keys[i].proto < keys[j].proto
+	})
+	out := make([]PublicProtocolBrief, 0, len(keys))
+	for _, k := range keys {
+		a := byKey[k]
 		sr := 0.0
 		if a.runs > 0 {
 			sr = round2(float64(a.ok) * 100.0 / float64(a.runs))
@@ -156,8 +168,9 @@ func summarizeBriefs(cmp CompareSummary) []PublicProtocolBrief {
 			tail = round2(a.p99Max / p50)
 		}
 		out = append(out, PublicProtocolBrief{
-			Protocol:       p,
-			ProtocolLabel:  protocolLabel(p),
+			Protocol:       k.proto,
+			ProtocolLabel:  protocolLabel(k.proto),
+			IPFamily:       k.family,
 			SuccessRate:    sr,
 			RTTP50MS:       p50,
 			RTTP99MS:       round2(a.p99Max),
@@ -324,7 +337,7 @@ func (s *Service) GetPublicNodeHistory(ctx context.Context, name string, fromTS,
 	}, nil
 }
 
-func (s *Service) GetPublicTaskHistory(ctx context.Context, id int64, fromTS, toTS int64, defaultDays int, direction string) (PublicTaskHistory, error) {
+func (s *Service) GetPublicTaskHistory(ctx context.Context, id int64, fromTS, toTS int64, defaultDays int, direction, ipFamily string) (PublicTaskHistory, error) {
 	from, to := metrics.ClampRange(fromTS, toTS, defaultDays)
 	hours := int((to - from + 3599) / 3600)
 	if hours <= 0 {
@@ -334,9 +347,25 @@ func (s *Service) GetPublicTaskHistory(ctx context.Context, id int64, fromTS, to
 	if err != nil {
 		return PublicTaskHistory{}, err
 	}
-	series, scatter, err := s.metrics.QueryProbeSeries(ctx, id, from, to, direction)
+	series, scatter, err := s.metrics.QueryProbeSeries(ctx, id, from, to, direction, ipFamily)
 	if err != nil {
 		return PublicTaskHistory{}, err
+	}
+	if ipFamily == "ipv4" || ipFamily == "ipv6" {
+		filteredGroups := make([]ProtocolComparison, 0, len(detail.Compare.Groups))
+		for _, g := range detail.Compare.Groups {
+			if g.IPFamily == ipFamily {
+				filteredGroups = append(filteredGroups, g)
+			}
+		}
+		detail.Compare.Groups = filteredGroups
+		filteredRecent := make([]PublicProbeRun, 0, len(detail.Recent))
+		for _, r := range detail.Recent {
+			if r.IPFamily == ipFamily {
+				filteredRecent = append(filteredRecent, r)
+			}
+		}
+		detail.Recent = filteredRecent
 	}
 	days, _ := s.metrics.ActiveProbeDays(ctx, id)
 	return PublicTaskHistory{

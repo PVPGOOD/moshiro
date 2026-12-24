@@ -73,6 +73,7 @@ type ProbeStartPayload struct {
 	TargetHost    string   `json:"target_host"`
 	TargetPort    int      `json:"target_port"`
 	Protocols     []string `json:"protocols"`
+	IPFamily      string   `json:"ip_family,omitempty"`
 	TaskToken     string   `json:"task_token"`
 	DurationSec   int      `json:"duration_sec"`
 	MaxBytesMB    int      `json:"max_bytes_mb"`
@@ -111,10 +112,12 @@ type Hub struct {
 	svc            *Service
 	isUpdatePaused func() bool
 
-	mu           sync.RWMutex
-	conns        map[int64]*agentConn
-	readyWaiters map[string]chan ProbeReadyPayload
-	runningTasks map[int64]bool
+	mu               sync.RWMutex
+	conns            map[int64]*agentConn
+	readyWaiters     map[string]chan ProbeReadyPayload
+	diagWaiters      map[string]chan DiagResult
+	runningTasks     map[int64]bool
+	runningDiagTasks map[int64]bool
 }
 
 func NewHub(svc *Service, isUpdatePaused func() bool) *Hub {
@@ -122,11 +125,13 @@ func NewHub(svc *Service, isUpdatePaused func() bool) *Hub {
 		isUpdatePaused = func() bool { return false }
 	}
 	return &Hub{
-		svc:            svc,
-		isUpdatePaused: isUpdatePaused,
-		conns:          make(map[int64]*agentConn),
-		readyWaiters:   make(map[string]chan ProbeReadyPayload),
-		runningTasks:   make(map[int64]bool),
+		svc:              svc,
+		isUpdatePaused:   isUpdatePaused,
+		conns:            make(map[int64]*agentConn),
+		readyWaiters:     make(map[string]chan ProbeReadyPayload),
+		diagWaiters:      make(map[string]chan DiagResult),
+		runningTasks:     make(map[int64]bool),
+		runningDiagTasks: make(map[int64]bool),
 	}
 }
 
@@ -230,6 +235,18 @@ func (h *Hub) StartScheduler(ctx context.Context) {
 					_, _ = h.RunTask(runCtx, taskID)
 				}()
 			}
+			diagTasks, err := h.svc.ListDueDiagTasks(ctx, now.UTC())
+			if err != nil {
+				continue
+			}
+			for _, dt := range diagTasks {
+				dtID := dt.ID
+				go func() {
+					runCtx, cancel := context.WithTimeout(ctx, 70*time.Second)
+					defer cancel()
+					_, _ = h.RunDiagTask(runCtx, dtID)
+				}()
+			}
 		}
 	}
 }
@@ -246,7 +263,7 @@ type RunTaskResult struct {
 func resolveTaskProtocols(taskProto string, aProtos, bProtos []string) []string {
 	var want []string
 	if taskProto == ProtocolAll {
-		want = []string{ProtocolH1, ProtocolH2, ProtocolH3}
+		want = []string{ProtocolH1, ProtocolH2, ProtocolH3, ProtocolTCP, ProtocolQUIC}
 	} else {
 		want = []string{taskProto}
 	}
@@ -418,6 +435,7 @@ func (h *Hub) dispatchLeg(ctx context.Context, task Task, sender, receiver Node,
 		TargetHost:    targetHost,
 		TargetPort:    targetPort,
 		Protocols:     protocols,
+		IPFamily:      task.IPFamily,
 		TaskToken:     taskToken,
 		DurationSec:   task.DurationSec,
 		MaxBytesMB:    task.MaxBytesMB,
@@ -425,6 +443,129 @@ func (h *Hub) dispatchLeg(ctx context.Context, task Task, sender, receiver Node,
 		return "", fmt.Errorf("start send: %w", err)
 	}
 	return attemptID, nil
+}
+
+// RunDiag dispatches an on-demand or scheduled diagnostic (http/dns/dot/doh/pmtu/ping/trace)
+// to an online Agent over WSS and synchronously awaits the structured result.
+func (h *Hub) RunDiag(ctx context.Context, nodeID int64, req DiagRunRequest) (DiagResult, error) {
+	kind, ok := normalizeDiagKind(req.Kind)
+	if !ok {
+		return DiagResult{}, ErrBadInput
+	}
+	req.Kind = kind
+	node, err := h.svc.GetNode(ctx, nodeID)
+	if err != nil {
+		return DiagResult{}, err
+	}
+	if node.Disabled {
+		return DiagResult{}, ErrDisabled
+	}
+	h.mu.RLock()
+	ac := h.conns[nodeID]
+	h.mu.RUnlock()
+	if ac == nil {
+		return DiagResult{}, ErrOffline
+	}
+
+	// Resolve peer Agent target host/port if target_agent_id is specified.
+	if req.TargetAgentID > 0 {
+		peer, err := h.svc.GetNode(ctx, req.TargetAgentID)
+		if err != nil {
+			return DiagResult{}, err
+		}
+		h.mu.RLock()
+		peerConn := h.conns[peer.ID]
+		h.mu.RUnlock()
+		host := strings.TrimSpace(peer.ProbeHost)
+		if host == "" && peerConn != nil {
+			host = peerConn.remoteIP
+		}
+		if host == "" {
+			return DiagResult{}, errors.New("target agent probe_host unavailable")
+		}
+		req.Target = host
+		if req.Port <= 0 {
+			req.Port = peer.ProbePort
+		}
+		req.IsPeerAgent = true
+	}
+
+	reqHex, err := randomHex(8)
+	if err != nil {
+		return DiagResult{}, err
+	}
+	req.RequestID = "diag_" + reqHex
+	if req.TimeoutSec <= 0 {
+		if req.Kind == DiagTrace {
+			req.TimeoutSec = 35
+		} else {
+			req.TimeoutSec = 20
+		}
+	}
+
+	ch := make(chan DiagResult, 1)
+	h.mu.Lock()
+	h.diagWaiters[req.RequestID] = ch
+	h.mu.Unlock()
+	defer func() {
+		h.mu.Lock()
+		delete(h.diagWaiters, req.RequestID)
+		h.mu.Unlock()
+	}()
+
+	if err := ac.writeEnvelope(ctx, "diag.run", req); err != nil {
+		return DiagResult{}, err
+	}
+
+	waitDur := time.Duration(req.TimeoutSec+10) * time.Second
+	select {
+	case res := <-ch:
+		return res, nil
+	case <-time.After(waitDur):
+		return DiagResult{}, errors.New("agent diagnostic timeout")
+	case <-ctx.Done():
+		return DiagResult{}, ctx.Err()
+	}
+}
+
+// RunDiagTask executes a scheduled single-node or peer diagnostic task immediately.
+func (h *Hub) RunDiagTask(ctx context.Context, taskID int64) (DiagResult, error) {
+	t, err := h.svc.GetDiagTask(ctx, taskID)
+	if err != nil {
+		return DiagResult{}, err
+	}
+	h.mu.Lock()
+	if h.runningDiagTasks[taskID] {
+		h.mu.Unlock()
+		return DiagResult{}, errors.New("diag task already running")
+	}
+	h.runningDiagTasks[taskID] = true
+	h.mu.Unlock()
+	defer func() {
+		h.mu.Lock()
+		delete(h.runningDiagTasks, taskID)
+		h.mu.Unlock()
+	}()
+
+	req := DiagRunRequest{
+		TaskID:        t.ID,
+		AgentID:       t.AgentID,
+		TargetAgentID: t.TargetAgentID,
+		Kind:          t.Kind,
+		Target:        t.Target,
+		IPFamily:      t.Params.IPFamily,
+		Protocol:      t.Params.Protocol,
+		Port:          t.Params.Port,
+		RecordType:    t.Params.RecordType,
+		Server:        t.Params.Server,
+		SNI:           t.Params.SNI,
+		Count:         t.Params.Count,
+		MaxHops:       t.Params.MaxHops,
+		Queries:       t.Params.Queries,
+		TimeoutSec:    t.Params.TimeoutSec,
+	}
+	h.svc.TouchDiagTaskRun(ctx, t.ID, time.Now().UTC())
+	return h.RunDiag(ctx, t.AgentID, req)
 }
 
 func (h *Hub) HandleConnect(w http.ResponseWriter, r *http.Request) {
@@ -512,6 +653,22 @@ func (h *Hub) HandleConnect(w http.ResponseWriter, r *http.Request) {
 						"protocol":   rep.Protocol,
 						"direction":  rep.Direction,
 					})
+				}
+			}
+		case "diag.result":
+			var res DiagResult
+			if json.Unmarshal(env.Payload, &res) == nil && res.Kind != "" {
+				saved, _ := h.svc.RecordDiagResult(r.Context(), node.ID, res)
+				if res.RequestID != "" {
+					h.mu.RLock()
+					ch := h.diagWaiters[res.RequestID]
+					h.mu.RUnlock()
+					if ch != nil {
+						select {
+						case ch <- saved:
+						default:
+						}
+					}
 				}
 			}
 		}

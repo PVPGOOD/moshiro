@@ -74,11 +74,11 @@ func TestProbeHistoryBucketing(t *testing.T) {
 		}
 	}
 
-	series, scatter, err := st.QueryProbeSeries(ctx, 7, hour-3600, hour+3600, "")
+	series, scatter, err := st.QueryProbeSeries(ctx, 7, hour-3600, hour+3600, "", "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(series) != 1 || series[0].Runs != 2 || series[0].RTTP99MS != 48 || len(scatter) != 2 {
+	if len(series) != 1 || series[0].Runs != 2 || series[0].RTTP99MS != 48 || series[0].IPFamily != "ipv4" || len(scatter) != 2 {
 		t.Fatalf("unexpected probe series/scatter: series=%+v scatter=%+v", series, scatter)
 	}
 }

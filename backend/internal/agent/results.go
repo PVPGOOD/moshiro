@@ -58,48 +58,66 @@ CREATE INDEX IF NOT EXISTS idx_probe_results_task ON agent_probe_results(task_id
 CREATE INDEX IF NOT EXISTS idx_probe_results_proto_time ON agent_probe_results(task_id, protocol, created_at DESC);
 `
 
-// ProbeReport captures rich raw H1/H2/H3 handshake, RTT distribution, tail latency,
-// throughput, and transport telemetry for long-term modeling and MCP comparison.
+// StateTransition mirrors agent/internal/probe.StateTransition.
+type StateTransition struct {
+	State     string  `json:"state"`
+	ElapsedMS float64 `json:"elapsed_ms"`
+}
+
+// ProbeReport captures rich raw H1/H2/H3/TCP/QUIC handshake, connection state machine,
+// RTT distribution, tail latency, bidirectional throughput, and transport telemetry.
 type ProbeReport struct {
-	ID             int64          `json:"id,omitempty"`
-	AttemptID      string         `json:"attempt_id"`
-	TaskID         int64          `json:"task_id"`
-	SourceAgentID  int64          `json:"source_agent_id,omitempty"`
-	TargetAgentID  int64          `json:"target_agent_id,omitempty"`
-	AgentID        int64          `json:"agent_id"`
-	Protocol       string         `json:"protocol"`
-	IPFamily       string         `json:"ip_family,omitempty"`
-	RemoteIP       string         `json:"remote_ip,omitempty"`
-	ALPN           string         `json:"alpn,omitempty"`
-	Direction      string         `json:"direction"`
-	Success        bool           `json:"success"`
-	HTTPStatus     int            `json:"http_status,omitempty"`
-	ErrorKind      string         `json:"error_kind,omitempty"`
-	Error          string         `json:"error,omitempty"`
-	ConnectMS      float64        `json:"connect_ms"`
-	TLSMS          float64        `json:"tls_ms,omitempty"`
-	TTFBMS         float64        `json:"ttfb_ms,omitempty"`
-	TotalMS        float64        `json:"total_ms,omitempty"`
-	RTTMS          float64        `json:"rtt_ms,omitempty"`
-	MinRTTMS       float64        `json:"min_rtt_ms,omitempty"`
-	RTTP50MS       float64        `json:"rtt_p50_ms,omitempty"`
-	RTTP95MS       float64        `json:"rtt_p95_ms,omitempty"`
-	RTTP99MS       float64        `json:"rtt_p99_ms,omitempty"`
-	RTTMaxMS       float64        `json:"rtt_max_ms,omitempty"`
-	RTTVarMS       float64        `json:"rtt_var_ms,omitempty"`
-	RTTJitterMS    float64        `json:"rtt_jitter_ms,omitempty"`
-	TailRatio      float64        `json:"tail_ratio,omitempty"`
-	RTTSamplesMS   []float64      `json:"rtt_samples_ms,omitempty"`
-	ThroughputMbps float64        `json:"throughput_mbps"`
-	BytesSent      int64          `json:"bytes_sent"`
-	BytesReceived  int64          `json:"bytes_received"`
-	CwndBytes      int64          `json:"cwnd_bytes,omitempty"`
-	MaxCwndBytes   int64          `json:"max_cwnd_bytes,omitempty"`
-	InFlightBytes  int64          `json:"in_flight_bytes,omitempty"`
-	LossRate       float64        `json:"loss_rate,omitempty"`
-	Retransmits    int64          `json:"retransmits,omitempty"`
-	TransportMeta  map[string]any `json:"transport_meta,omitempty"`
-	CreatedAt      string         `json:"created_at,omitempty"`
+	ID               int64             `json:"id,omitempty"`
+	AttemptID        string            `json:"attempt_id"`
+	TaskID           int64             `json:"task_id"`
+	SourceAgentID    int64             `json:"source_agent_id,omitempty"`
+	TargetAgentID    int64             `json:"target_agent_id,omitempty"`
+	AgentID          int64             `json:"agent_id"`
+	Protocol         string            `json:"protocol"`
+	IPFamily         string            `json:"ip_family,omitempty"`
+	RemoteIP         string            `json:"remote_ip,omitempty"`
+	ALPN             string            `json:"alpn,omitempty"`
+	TLSVersion       string            `json:"tls_version,omitempty"`
+	TLSCipher        string            `json:"tls_cipher,omitempty"`
+	Direction        string            `json:"direction"`
+	Success          bool              `json:"success"`
+	HTTPStatus       int               `json:"http_status,omitempty"`
+	ErrorKind        string            `json:"error_kind,omitempty"`
+	Error            string            `json:"error,omitempty"`
+	FinalState       string            `json:"final_state,omitempty"`
+	FailedStage      string            `json:"failed_stage,omitempty"`
+	TCPState         string            `json:"tcp_state,omitempty"`
+	CAState          string            `json:"ca_state,omitempty"`
+	StateTrace       []StateTransition `json:"state_trace,omitempty"`
+	ConnectMS        float64           `json:"connect_ms"`
+	TLSMS            float64           `json:"tls_ms,omitempty"`
+	TTFBMS           float64           `json:"ttfb_ms,omitempty"`
+	TotalMS          float64           `json:"total_ms,omitempty"`
+	RTTMS            float64           `json:"rtt_ms,omitempty"`
+	MinRTTMS         float64           `json:"min_rtt_ms,omitempty"`
+	RTTP50MS         float64           `json:"rtt_p50_ms,omitempty"`
+	RTTP95MS         float64           `json:"rtt_p95_ms,omitempty"`
+	RTTP99MS         float64           `json:"rtt_p99_ms,omitempty"`
+	RTTMaxMS         float64           `json:"rtt_max_ms,omitempty"`
+	RTTVarMS         float64           `json:"rtt_var_ms,omitempty"`
+	RTTJitterMS      float64           `json:"rtt_jitter_ms,omitempty"`
+	TailRatio        float64           `json:"tail_ratio,omitempty"`
+	RTTSamplesMS     []float64         `json:"rtt_samples_ms,omitempty"`
+	ThroughputMbps   float64           `json:"throughput_mbps"`
+	UploadMbps       float64           `json:"upload_mbps,omitempty"`
+	BytesSent        int64             `json:"bytes_sent"`
+	BytesReceived    int64             `json:"bytes_received"`
+	CwndBytes        int64             `json:"cwnd_bytes,omitempty"`
+	MaxCwndBytes     int64             `json:"max_cwnd_bytes,omitempty"`
+	InFlightBytes    int64             `json:"in_flight_bytes,omitempty"`
+	PMTUBytes        int               `json:"pmtu_bytes,omitempty"`
+	CongestionAlgo   string            `json:"congestion_algo,omitempty"`
+	DeliveryRateMbps float64           `json:"delivery_rate_mbps,omitempty"`
+	PacingRateMbps   float64           `json:"pacing_rate_mbps,omitempty"`
+	LossRate         float64           `json:"loss_rate,omitempty"`
+	Retransmits      int64             `json:"retransmits,omitempty"`
+	TransportMeta    map[string]any    `json:"transport_meta,omitempty"`
+	CreatedAt        string            `json:"created_at,omitempty"`
 }
 
 type ProbeQuery struct {
@@ -149,12 +167,16 @@ type CompareSummary struct {
 
 func normalizeReportProtocol(raw string) string {
 	switch strings.ToLower(strings.TrimSpace(raw)) {
-	case ProtocolH1, "http/1.1", "http1", "tcp":
+	case ProtocolH1, "http/1.1", "http1":
 		return ProtocolH1
 	case ProtocolH2, "http/2", "http2":
 		return ProtocolH2
-	case ProtocolH3, "http/3", "http3", "quic":
+	case ProtocolH3, "http/3", "http3":
 		return ProtocolH3
+	case ProtocolTCP, "raw-tcp":
+		return ProtocolTCP
+	case ProtocolQUIC, "raw-quic":
+		return ProtocolQUIC
 	default:
 		return ProtocolH1
 	}
@@ -199,9 +221,49 @@ func (s *Service) RecordProbeReport(ctx context.Context, agentID int64, r ProbeR
 			samplesJSON = string(b)
 		}
 	}
+	meta := r.TransportMeta
+	if meta == nil {
+		meta = make(map[string]any)
+	}
+	if r.UploadMbps > 0 {
+		meta["upload_mbps"] = r.UploadMbps
+	}
+	if r.TLSVersion != "" {
+		meta["tls_version"] = r.TLSVersion
+	}
+	if r.TLSCipher != "" {
+		meta["tls_cipher"] = r.TLSCipher
+	}
+	if r.PMTUBytes > 0 {
+		meta["pmtu_bytes"] = r.PMTUBytes
+	}
+	if r.CongestionAlgo != "" {
+		meta["congestion_algo"] = r.CongestionAlgo
+	}
+	if r.DeliveryRateMbps > 0 {
+		meta["delivery_rate_mbps"] = r.DeliveryRateMbps
+	}
+	if r.PacingRateMbps > 0 {
+		meta["pacing_rate_mbps"] = r.PacingRateMbps
+	}
+	if r.FinalState != "" {
+		meta["final_state"] = r.FinalState
+	}
+	if r.FailedStage != "" {
+		meta["failed_stage"] = r.FailedStage
+	}
+	if r.TCPState != "" {
+		meta["tcp_state"] = r.TCPState
+	}
+	if r.CAState != "" {
+		meta["ca_state"] = r.CAState
+	}
+	if len(r.StateTrace) > 0 {
+		meta["state_trace"] = r.StateTrace
+	}
 	metaJSON := "{}"
-	if len(r.TransportMeta) > 0 {
-		if b, err := json.Marshal(r.TransportMeta); err == nil {
+	if len(meta) > 0 {
+		if b, err := json.Marshal(meta); err == nil {
 			metaJSON = string(b)
 		}
 	}
@@ -359,6 +421,39 @@ func (s *Service) ListProbeResults(ctx context.Context, q ProbeQuery) ([]ProbeRe
 		}
 		if metaRaw != "" && metaRaw != "{}" {
 			_ = json.Unmarshal([]byte(metaRaw), &r.TransportMeta)
+			if v, ok := r.TransportMeta["upload_mbps"].(float64); ok {
+				r.UploadMbps = v
+			}
+			if v, ok := r.TransportMeta["tls_version"].(string); ok {
+				r.TLSVersion = v
+			}
+			if v, ok := r.TransportMeta["tls_cipher"].(string); ok {
+				r.TLSCipher = v
+			}
+			if v, ok := r.TransportMeta["pmtu_bytes"].(float64); ok {
+				r.PMTUBytes = int(v)
+			}
+			if v, ok := r.TransportMeta["congestion_algo"].(string); ok {
+				r.CongestionAlgo = v
+			}
+			if v, ok := r.TransportMeta["delivery_rate_mbps"].(float64); ok {
+				r.DeliveryRateMbps = v
+			}
+			if v, ok := r.TransportMeta["pacing_rate_mbps"].(float64); ok {
+				r.PacingRateMbps = v
+			}
+			if v, ok := r.TransportMeta["final_state"].(string); ok {
+				r.FinalState = v
+			}
+			if v, ok := r.TransportMeta["failed_stage"].(string); ok {
+				r.FailedStage = v
+			}
+			if v, ok := r.TransportMeta["tcp_state"].(string); ok {
+				r.TCPState = v
+			}
+			if v, ok := r.TransportMeta["ca_state"].(string); ok {
+				r.CAState = v
+			}
 		}
 		out = append(out, r)
 	}

@@ -262,6 +262,8 @@ func (c *Console) Mount(api *http.ServeMux) {
 		httpx.Endpoint{Method: "GET", Path: "/api/v1/display/tasks", Policy: httpx.Policy{RateLimit: httpx.RateRead}, Handler: c.listDisplayTasks},
 		httpx.Endpoint{Method: "GET", Path: "/api/v1/display/tasks/{id}", Policy: httpx.Policy{RateLimit: httpx.RateRead}, Handler: c.getDisplayTaskDetail},
 		httpx.Endpoint{Method: "GET", Path: "/api/v1/display/tasks/{id}/history", Policy: httpx.Policy{RateLimit: httpx.RateRead}, Handler: c.getDisplayTaskHistory},
+		httpx.Endpoint{Method: "GET", Path: "/api/v1/display/diag-tasks", Policy: httpx.Policy{RateLimit: httpx.RateRead}, Handler: c.listDisplayDiagTasks},
+		httpx.Endpoint{Method: "GET", Path: "/api/v1/display/diag-tasks/{id}/history", Policy: httpx.Policy{RateLimit: httpx.RateRead}, Handler: c.getDisplayDiagTaskHistory},
 		// Agent enrollment & admin management
 		httpx.Endpoint{Method: "POST", Path: "/api/v1/agent/enroll", Policy: httpx.Policy{RateLimit: httpx.RateAuthStrict, Sensitive: &httpx.Sensitive{Label: "节点认领", Tone: "warning"}}, Handler: c.enrollAgent},
 		httpx.Endpoint{Method: "GET", Path: "/api/v1/admin/agents", Policy: httpx.Policy{Role: adminRole}, Handler: c.listAgents},
@@ -279,6 +281,13 @@ func (c *Console) Mount(api *http.ServeMux) {
 		httpx.Endpoint{Method: "DELETE", Path: "/api/v1/admin/agent-tasks/{id}", Policy: httpx.Policy{Role: adminRole, RateLimit: httpx.RateWrite, StepUp: true, Sensitive: &httpx.Sensitive{Label: "删除互测任务", Tone: "warning"}}, Handler: c.deleteAgentTask},
 		httpx.Endpoint{Method: "GET", Path: "/api/v1/admin/agent-results", Policy: httpx.Policy{Role: adminRole}, Handler: c.listAgentResults},
 		httpx.Endpoint{Method: "GET", Path: "/api/v1/admin/agent-results/compare", Policy: httpx.Policy{Role: adminRole}, Handler: c.compareAgentResults},
+		httpx.Endpoint{Method: "POST", Path: "/api/v1/admin/agent-diag/run", Policy: httpx.Policy{Role: adminRole, RateLimit: httpx.RateWrite}, Handler: c.runAgentDiag},
+		httpx.Endpoint{Method: "GET", Path: "/api/v1/admin/agent-diag-tasks", Policy: httpx.Policy{Role: adminRole}, Handler: c.listAgentDiagTasks},
+		httpx.Endpoint{Method: "POST", Path: "/api/v1/admin/agent-diag-tasks", Policy: httpx.Policy{Role: adminRole, RateLimit: httpx.RateWrite, StepUp: true, Sensitive: &httpx.Sensitive{Label: "创建单测任务", Tone: "info"}}, Handler: c.createAgentDiagTask},
+		httpx.Endpoint{Method: "PATCH", Path: "/api/v1/admin/agent-diag-tasks/{id}", Policy: httpx.Policy{Role: adminRole, RateLimit: httpx.RateWrite, StepUp: true, Sensitive: &httpx.Sensitive{Label: "更新单测任务", Tone: "info"}}, Handler: c.updateAgentDiagTask},
+		httpx.Endpoint{Method: "POST", Path: "/api/v1/admin/agent-diag-tasks/{id}/run", Policy: httpx.Policy{Role: adminRole, RateLimit: httpx.RateWrite}, Handler: c.runAgentDiagTask},
+		httpx.Endpoint{Method: "DELETE", Path: "/api/v1/admin/agent-diag-tasks/{id}", Policy: httpx.Policy{Role: adminRole, RateLimit: httpx.RateWrite, StepUp: true, Sensitive: &httpx.Sensitive{Label: "删除单测任务", Tone: "warning"}}, Handler: c.deleteAgentDiagTask},
+		httpx.Endpoint{Method: "GET", Path: "/api/v1/admin/agent-diag-results", Policy: httpx.Policy{Role: adminRole}, Handler: c.listAgentDiagResults},
 		httpx.Endpoint{Method: "GET", Path: "/api/v1/admin/mcp/info", Policy: httpx.Policy{Role: adminRole}, Handler: c.mcpInfo},
 		httpx.Endpoint{Method: "PATCH", Path: "/api/v1/admin/mcp/config", Policy: httpx.Policy{Role: adminRole, RateLimit: httpx.RateWrite, StepUp: true, Sensitive: &httpx.Sensitive{Label: "MCP 开关", Tone: "warning"}}, Handler: c.setMCPConfig},
 	)

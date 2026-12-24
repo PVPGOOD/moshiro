@@ -69,6 +69,25 @@ CREATE TABLE IF NOT EXISTS probe_history (
 );
 CREATE INDEX IF NOT EXISTS idx_probe_history_task_ts ON probe_history(task_id, ts);
 CREATE INDEX IF NOT EXISTS idx_probe_history_ts ON probe_history(ts);
+
+CREATE TABLE IF NOT EXISTS diag_history (
+	id INTEGER PRIMARY KEY AUTOINCREMENT,
+	task_id INTEGER NOT NULL DEFAULT 0,
+	kind TEXT NOT NULL,
+	ip_family TEXT NOT NULL DEFAULT 'ipv4',
+	success INTEGER NOT NULL DEFAULT 0,
+	error_kind TEXT NOT NULL DEFAULT 'ok',
+	latency_ms REAL NOT NULL DEFAULT 0,
+	total_ms REAL NOT NULL DEFAULT 0,
+	pmtu_bytes INTEGER NOT NULL DEFAULT 0,
+	quic_1200_ok INTEGER NOT NULL DEFAULT 0,
+	loss_rate REAL NOT NULL DEFAULT 0,
+	hops INTEGER NOT NULL DEFAULT 0,
+	reached INTEGER NOT NULL DEFAULT 0,
+	ts INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_diag_history_task_ts ON diag_history(task_id, ts);
+CREATE INDEX IF NOT EXISTS idx_diag_history_ts ON diag_history(ts);
 `
 
 type TelemetrySample struct {
@@ -128,6 +147,7 @@ type ProbeSample struct {
 type ProbeBucket struct {
 	TS             int64   `json:"ts"`
 	Protocol       string  `json:"protocol"`
+	IPFamily       string  `json:"ip_family"`
 	Direction      string  `json:"direction"`
 	Runs           int     `json:"runs"`
 	SuccessRuns    int     `json:"success_runs"`
@@ -146,6 +166,7 @@ type ProbeBucket struct {
 type ProbeScatter struct {
 	TS             int64   `json:"ts"`
 	Protocol       string  `json:"protocol"`
+	IPFamily       string  `json:"ip_family"`
 	Direction      string  `json:"direction"`
 	Success        bool    `json:"success"`
 	ErrorKind      string  `json:"error_kind,omitempty"`
@@ -221,6 +242,7 @@ func (s *Store) Prune(ctx context.Context, now time.Time) {
 	cutoff := now.Unix() - MaxWindowSec
 	_, _ = s.db.ExecContext(ctx, `DELETE FROM node_telemetry_hourly WHERE bucket_ts < ?`, cutoff)
 	_, _ = s.db.ExecContext(ctx, `DELETE FROM probe_history WHERE ts < ?`, cutoff)
+	_, _ = s.db.ExecContext(ctx, `DELETE FROM diag_history WHERE ts < ?`, cutoff)
 }
 
 func truncateHour(ts int64) int64 {
@@ -459,12 +481,12 @@ func (s *Store) RecordProbe(ctx context.Context, sample ProbeSample) error {
 	return err
 }
 
-func (s *Store) QueryProbeSeries(ctx context.Context, taskID, fromTS, toTS int64, direction string) ([]ProbeBucket, []ProbeScatter, error) {
+func (s *Store) QueryProbeSeries(ctx context.Context, taskID, fromTS, toTS int64, direction, ipFamily string) ([]ProbeBucket, []ProbeScatter, error) {
 	if s == nil {
 		return []ProbeBucket{}, []ProbeScatter{}, nil
 	}
 	query := `
-		SELECT protocol, direction, success, error_kind,
+		SELECT protocol, ip_family, direction, success, error_kind,
 		       connect_ms, ttfb_ms, rtt_p50_ms, rtt_p95_ms, rtt_p99_ms, rtt_max_ms,
 		       throughput_mbps, loss_rate, retransmits, ts
 		FROM probe_history
@@ -473,6 +495,10 @@ func (s *Store) QueryProbeSeries(ctx context.Context, taskID, fromTS, toTS int64
 	if d := strings.TrimSpace(direction); d != "" {
 		query += ` AND direction = ?`
 		args = append(args, d)
+	}
+	if fam := strings.ToLower(strings.TrimSpace(ipFamily)); fam == "ipv4" || fam == "ipv6" {
+		query += ` AND ip_family = ?`
+		args = append(args, fam)
 	}
 	query += ` ORDER BY ts ASC`
 
@@ -485,6 +511,7 @@ func (s *Store) QueryProbeSeries(ctx context.Context, taskID, fromTS, toTS int64
 	type key struct {
 		bucket int64
 		proto  string
+		family string
 		dir    string
 	}
 	type acc struct {
@@ -504,15 +531,18 @@ func (s *Store) QueryProbeSeries(ctx context.Context, taskID, fromTS, toTS int64
 	var scatter []ProbeScatter
 
 	for rows.Next() {
-		var proto, dir, errKind string
+		var proto, fam, dir, errKind string
 		var okInt int
 		var connMS, ttfbMS, p50, p95, p99, maxR, tp, loss float64
 		var retrans, ts int64
-		if err := rows.Scan(&proto, &dir, &okInt, &errKind, &connMS, &ttfbMS, &p50, &p95, &p99, &maxR, &tp, &loss, &retrans, &ts); err != nil {
+		if err := rows.Scan(&proto, &fam, &dir, &okInt, &errKind, &connMS, &ttfbMS, &p50, &p95, &p99, &maxR, &tp, &loss, &retrans, &ts); err != nil {
 			return nil, nil, err
 		}
+		if fam == "" {
+			fam = "ipv4"
+		}
 		ok := okInt != 0
-		k := key{bucket: truncateHour(ts), proto: proto, dir: dir}
+		k := key{bucket: truncateHour(ts), proto: proto, family: fam, dir: dir}
 		a := buckets[k]
 		if a == nil {
 			a = &acc{}
@@ -538,6 +568,7 @@ func (s *Store) QueryProbeSeries(ctx context.Context, taskID, fromTS, toTS int64
 		scatter = append(scatter, ProbeScatter{
 			TS:             ts,
 			Protocol:       proto,
+			IPFamily:       fam,
 			Direction:      dir,
 			Success:        ok,
 			ErrorKind:      errKind,
@@ -558,6 +589,9 @@ func (s *Store) QueryProbeSeries(ctx context.Context, taskID, fromTS, toTS int64
 		if keys[i].proto != keys[j].proto {
 			return keys[i].proto < keys[j].proto
 		}
+		if keys[i].family != keys[j].family {
+			return keys[i].family < keys[j].family
+		}
 		return keys[i].dir < keys[j].dir
 	})
 
@@ -575,6 +609,7 @@ func (s *Store) QueryProbeSeries(ctx context.Context, taskID, fromTS, toTS int64
 		series = append(series, ProbeBucket{
 			TS:             k.bucket,
 			Protocol:       k.proto,
+			IPFamily:       k.family,
 			Direction:      k.dir,
 			Runs:           a.runs,
 			SuccessRuns:    a.ok,
@@ -598,6 +633,210 @@ func (s *Store) QueryProbeSeries(ctx context.Context, taskID, fromTS, toTS int64
 			step = 1
 		}
 		trimmed := make([]ProbeScatter, 0, 480)
+		for i, pt := range scatter {
+			if !pt.Success || i%step == 0 || i == len(scatter)-1 {
+				trimmed = append(trimmed, pt)
+			}
+		}
+		scatter = trimmed
+	}
+	return series, scatter, nil
+}
+
+type DiagSample struct {
+	TaskID     int64
+	Kind       string
+	IPFamily   string
+	Success    bool
+	ErrorKind  string
+	LatencyMS  float64
+	TotalMS    float64
+	PMTUBytes  int
+	QUIC1200OK bool
+	LossRate   float64
+	Hops       int
+	Reached    bool
+	TS         int64
+}
+
+type DiagBucket struct {
+	TS          int64   `json:"ts"`
+	Runs        int     `json:"runs"`
+	SuccessRuns int     `json:"success_runs"`
+	SuccessRate float64 `json:"success_rate"`
+	LatencyMS   float64 `json:"latency_ms"`
+	TotalMS     float64 `json:"total_ms"`
+	PMTUBytes   int     `json:"pmtu_bytes,omitempty"`
+	LossRate    float64 `json:"loss_rate,omitempty"`
+	Hops        int     `json:"hops,omitempty"`
+}
+
+type DiagScatter struct {
+	TS         int64   `json:"ts"`
+	Success    bool    `json:"success"`
+	ErrorKind  string  `json:"error_kind,omitempty"`
+	LatencyMS  float64 `json:"latency_ms"`
+	PMTUBytes  int     `json:"pmtu_bytes,omitempty"`
+	QUIC1200OK bool    `json:"quic_1200_ok,omitempty"`
+	LossRate   float64 `json:"loss_rate,omitempty"`
+	Hops       int     `json:"hops,omitempty"`
+}
+
+func (s *Store) RecordDiag(ctx context.Context, sample DiagSample) error {
+	if s == nil || sample.TaskID <= 0 {
+		return nil
+	}
+	ts := sample.TS
+	if ts <= 0 {
+		ts = time.Now().UTC().Unix()
+	}
+	okInt, q1200Int, reachInt := 0, 0, 0
+	if sample.Success {
+		okInt = 1
+	}
+	if sample.QUIC1200OK {
+		q1200Int = 1
+	}
+	if sample.Reached {
+		reachInt = 1
+	}
+	_, err := s.db.ExecContext(ctx, `
+		INSERT INTO diag_history (
+			task_id, kind, ip_family, success, error_kind,
+			latency_ms, total_ms, pmtu_bytes, quic_1200_ok,
+			loss_rate, hops, reached, ts
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+	`, sample.TaskID, sample.Kind, sample.IPFamily, okInt, sample.ErrorKind,
+		sample.LatencyMS, sample.TotalMS, sample.PMTUBytes, q1200Int,
+		sample.LossRate, sample.Hops, reachInt, ts)
+	return err
+}
+
+func (s *Store) QueryDiagActiveDays(ctx context.Context, taskID int64) ([]string, error) {
+	if s == nil || taskID <= 0 {
+		return nil, nil
+	}
+	cutoff := time.Now().UTC().Unix() - MaxWindowSec
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT DISTINCT ts - (ts % 86400) AS day_ts
+		FROM diag_history
+		WHERE task_id = ? AND ts >= ?
+		ORDER BY day_ts ASC
+	`, taskID, cutoff)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var days []string
+	for rows.Next() {
+		var dayTS int64
+		if err := rows.Scan(&dayTS); err != nil {
+			return nil, err
+		}
+		days = append(days, time.Unix(dayTS, 0).UTC().Format("2006-01-02"))
+	}
+	return days, rows.Err()
+}
+
+func (s *Store) QueryDiagHistory(ctx context.Context, taskID int64, fromTS, toTS int64) ([]DiagBucket, []DiagScatter, error) {
+	if s == nil || taskID <= 0 {
+		return nil, nil, nil
+	}
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT success, error_kind, latency_ms, total_ms, pmtu_bytes, quic_1200_ok, loss_rate, hops, ts
+		FROM diag_history
+		WHERE task_id = ? AND ts >= ? AND ts <= ?
+		ORDER BY ts ASC
+	`, taskID, fromTS, toTS)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer rows.Close()
+
+	type acc struct {
+		runs     int
+		ok       int
+		latSum   float64
+		totalSum float64
+		pmtuMin  int
+		lossSum  float64
+		hopsSum  int
+	}
+	bmap := make(map[int64]*acc)
+	var scatter []DiagScatter
+
+	for rows.Next() {
+		var okInt, pmtu, q1200, hops int
+		var errKind string
+		var lat, tot, loss float64
+		var ts int64
+		if err := rows.Scan(&okInt, &errKind, &lat, &tot, &pmtu, &q1200, &loss, &hops, &ts); err != nil {
+			return nil, nil, err
+		}
+		ok := okInt != 0
+		bk := truncateHour(ts)
+		a := bmap[bk]
+		if a == nil {
+			a = &acc{}
+			bmap[bk] = a
+		}
+		a.runs++
+		a.lossSum += loss
+		if ok {
+			a.ok++
+			a.latSum += lat
+			a.totalSum += tot
+			a.hopsSum += hops
+			if pmtu > 0 && (a.pmtuMin == 0 || pmtu < a.pmtuMin) {
+				a.pmtuMin = pmtu
+			}
+		}
+		scatter = append(scatter, DiagScatter{
+			TS:         ts,
+			Success:    ok,
+			ErrorKind:  errKind,
+			LatencyMS:  round2(lat),
+			PMTUBytes:  pmtu,
+			QUIC1200OK: q1200 != 0,
+			LossRate:   round4(loss),
+			Hops:       hops,
+		})
+	}
+
+	keys := make([]int64, 0, len(bmap))
+	for k := range bmap {
+		keys = append(keys, k)
+	}
+	sort.Slice(keys, func(i, j int) bool { return keys[i] < keys[j] })
+	series := make([]DiagBucket, 0, len(keys))
+	for _, k := range keys {
+		a := bmap[k]
+		sr := 0.0
+		if a.runs > 0 {
+			sr = round2(float64(a.ok) * 100.0 / float64(a.runs))
+		}
+		denom := float64(a.ok)
+		if denom == 0 {
+			denom = 1
+		}
+		series = append(series, DiagBucket{
+			TS:          k,
+			Runs:        a.runs,
+			SuccessRuns: a.ok,
+			SuccessRate: sr,
+			LatencyMS:   round2(a.latSum / denom),
+			TotalMS:     round2(a.totalSum / denom),
+			PMTUBytes:   a.pmtuMin,
+			LossRate:    round4(a.lossSum / float64(a.runs)),
+			Hops:        int(float64(a.hopsSum)/denom + 0.5),
+		})
+	}
+	if len(scatter) > 480 {
+		step := len(scatter) / 480
+		if step < 1 {
+			step = 1
+		}
+		trimmed := make([]DiagScatter, 0, 480)
 		for i, pt := range scatter {
 			if !pt.Success || i%step == 0 || i == len(scatter)-1 {
 				trimmed = append(trimmed, pt)

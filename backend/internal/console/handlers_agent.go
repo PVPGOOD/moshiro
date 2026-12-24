@@ -133,7 +133,7 @@ func (c *Console) getDisplayTaskHistory(r *http.Request) (httpx.Result, error) {
 	fromTS, _ := strconv.ParseInt(q.Get("from"), 10, 64)
 	toTS, _ := strconv.ParseInt(q.Get("to"), 10, 64)
 	days, _ := strconv.Atoi(q.Get("days"))
-	hist, err := c.agents.GetPublicTaskHistory(r.Context(), id, fromTS, toTS, days, q.Get("direction"))
+	hist, err := c.agents.GetPublicTaskHistory(r.Context(), id, fromTS, toTS, days, q.Get("direction"), q.Get("ip_family"))
 	if err != nil {
 		if errors.Is(err, agent.ErrTaskNotFound) {
 			return httpx.Result{}, httpx.NewError(http.StatusNotFound, "not_found")
@@ -496,4 +496,200 @@ func (c *Console) deleteAgentTask(r *http.Request) (httpx.Result, error) {
 		Target: task.Name,
 	})
 	return httpx.OK(map[string]any{"status": "ok"}), nil
+}
+
+// --- Single-node & peer diagnostic tasks + instant diagnostic RPC ---
+
+func (c *Console) listDisplayDiagTasks(r *http.Request) (httpx.Result, error) {
+	view, err := c.agents.ListPublicDiagTasks(r.Context())
+	if err != nil {
+		return httpx.Result{}, err
+	}
+	return httpx.OK(view), nil
+}
+
+func (c *Console) getDisplayDiagTaskHistory(r *http.Request) (httpx.Result, error) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil || id <= 0 {
+		return httpx.Result{}, httpx.NewError(http.StatusBadRequest, "invalid_request")
+	}
+	q := r.URL.Query()
+	fromTS, _ := strconv.ParseInt(q.Get("from"), 10, 64)
+	toTS, _ := strconv.ParseInt(q.Get("to"), 10, 64)
+	days, _ := strconv.Atoi(q.Get("days"))
+	hist, err := c.agents.GetPublicDiagTaskHistory(r.Context(), id, fromTS, toTS, days)
+	if err != nil {
+		if errors.Is(err, agent.ErrDiagTaskNotFound) {
+			return httpx.Result{}, httpx.NewError(http.StatusNotFound, "not_found")
+		}
+		return httpx.Result{}, err
+	}
+	return httpx.OK(hist), nil
+}
+
+func (c *Console) runAgentDiag(r *http.Request) (httpx.Result, error) {
+	actor, err := c.requireAdminActor(r.Context())
+	if err != nil {
+		return httpx.Result{}, err
+	}
+	var req agent.DiagRunRequest
+	if err := httpx.DecodeJSON(r, &req, 4096); err != nil {
+		return httpx.Result{}, err
+	}
+	if req.AgentID <= 0 {
+		return httpx.Result{}, httpx.NewError(http.StatusBadRequest, "invalid_request")
+	}
+	res, err := c.agentHub.RunDiag(r.Context(), req.AgentID, req)
+	if err != nil {
+		switch {
+		case errors.Is(err, agent.ErrBadInput):
+			return httpx.Result{}, httpx.NewError(http.StatusBadRequest, "invalid_request")
+		case errors.Is(err, agent.ErrNotFound):
+			return httpx.Result{}, httpx.NewError(http.StatusNotFound, "not_found")
+		case errors.Is(err, agent.ErrOffline):
+			return httpx.Result{}, httpx.NewError(http.StatusConflict, "agent_offline")
+		default:
+			return httpx.Result{}, httpx.NewError(http.StatusBadGateway, "diag_failed")
+		}
+	}
+	_ = c.audit.Record(r.Context(), nil, auditEvent{
+		Action: "agent_diag_run",
+		Actor:  actor.Username,
+		Target: res.Kind + ":" + res.Target,
+		Detail: res.AgentName,
+	})
+	return httpx.OK(res), nil
+}
+
+func (c *Console) listAgentDiagTasks(r *http.Request) (httpx.Result, error) {
+	view, err := c.agents.ListDiagTasks(r.Context())
+	if err != nil {
+		return httpx.Result{}, err
+	}
+	return httpx.OK(view), nil
+}
+
+func (c *Console) createAgentDiagTask(r *http.Request) (httpx.Result, error) {
+	actor, err := c.requireAdminActor(r.Context())
+	if err != nil {
+		return httpx.Result{}, err
+	}
+	var in agent.CreateDiagTaskInput
+	if err := httpx.DecodeJSON(r, &in, 4096); err != nil {
+		return httpx.Result{}, err
+	}
+	created, err := c.agents.CreateDiagTask(r.Context(), in)
+	if err != nil {
+		switch {
+		case errors.Is(err, agent.ErrBadInput):
+			return httpx.Result{}, httpx.NewError(http.StatusBadRequest, "invalid_request")
+		case errors.Is(err, agent.ErrNotFound):
+			return httpx.Result{}, httpx.NewError(http.StatusNotFound, "not_found")
+		default:
+			return httpx.Result{}, err
+		}
+	}
+	_ = c.audit.Record(r.Context(), nil, auditEvent{
+		Action: "agent_diag_task_created",
+		Actor:  actor.Username,
+		Target: created.Name,
+		Detail: created.Kind,
+	})
+	return httpx.Created(created), nil
+}
+
+func (c *Console) updateAgentDiagTask(r *http.Request) (httpx.Result, error) {
+	actor, err := c.requireAdminActor(r.Context())
+	if err != nil {
+		return httpx.Result{}, err
+	}
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil || id <= 0 {
+		return httpx.Result{}, httpx.NewError(http.StatusBadRequest, "invalid_request")
+	}
+	var in agent.UpdateDiagTaskInput
+	if err := httpx.DecodeJSON(r, &in, 4096); err != nil {
+		return httpx.Result{}, err
+	}
+	updated, err := c.agents.UpdateDiagTask(r.Context(), id, in)
+	if err != nil {
+		if errors.Is(err, agent.ErrDiagTaskNotFound) {
+			return httpx.Result{}, httpx.NewError(http.StatusNotFound, "not_found")
+		}
+		return httpx.Result{}, err
+	}
+	_ = c.audit.Record(r.Context(), nil, auditEvent{
+		Action: "agent_diag_task_updated",
+		Actor:  actor.Username,
+		Target: updated.Name,
+		Detail: updated.Status,
+	})
+	return httpx.OK(updated), nil
+}
+
+func (c *Console) runAgentDiagTask(r *http.Request) (httpx.Result, error) {
+	actor, err := c.requireAdminActor(r.Context())
+	if err != nil {
+		return httpx.Result{}, err
+	}
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil || id <= 0 {
+		return httpx.Result{}, httpx.NewError(http.StatusBadRequest, "invalid_request")
+	}
+	res, err := c.agentHub.RunDiagTask(r.Context(), id)
+	if err != nil {
+		if errors.Is(err, agent.ErrDiagTaskNotFound) {
+			return httpx.Result{}, httpx.NewError(http.StatusNotFound, "not_found")
+		}
+		if errors.Is(err, agent.ErrOffline) {
+			return httpx.Result{}, httpx.NewError(http.StatusConflict, "agent_offline")
+		}
+		return httpx.Result{}, httpx.NewError(http.StatusBadGateway, "diag_failed")
+	}
+	_ = c.audit.Record(r.Context(), nil, auditEvent{
+		Action: "agent_diag_task_run",
+		Actor:  actor.Username,
+		Target: res.Kind + ":" + res.Target,
+		Detail: res.AgentName,
+	})
+	return httpx.OK(res), nil
+}
+
+func (c *Console) deleteAgentDiagTask(r *http.Request) (httpx.Result, error) {
+	actor, err := c.requireAdminActor(r.Context())
+	if err != nil {
+		return httpx.Result{}, err
+	}
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil || id <= 0 {
+		return httpx.Result{}, httpx.NewError(http.StatusBadRequest, "invalid_request")
+	}
+	t, err := c.agents.GetDiagTask(r.Context(), id)
+	if err != nil {
+		if errors.Is(err, agent.ErrDiagTaskNotFound) {
+			return httpx.Result{}, httpx.NewError(http.StatusNotFound, "not_found")
+		}
+		return httpx.Result{}, err
+	}
+	if err := c.agents.DeleteDiagTask(r.Context(), id); err != nil {
+		return httpx.Result{}, err
+	}
+	_ = c.audit.Record(r.Context(), nil, auditEvent{
+		Action: "agent_diag_task_deleted",
+		Actor:  actor.Username,
+		Target: t.Name,
+	})
+	return httpx.OK(map[string]any{"status": "ok"}), nil
+}
+
+func (c *Console) listAgentDiagResults(r *http.Request) (httpx.Result, error) {
+	q := r.URL.Query()
+	taskID, _ := strconv.ParseInt(q.Get("task_id"), 10, 64)
+	agentID, _ := strconv.ParseInt(q.Get("agent_id"), 10, 64)
+	limit, _ := strconv.Atoi(q.Get("limit"))
+	items, err := c.agents.ListDiagResults(r.Context(), taskID, agentID, q.Get("kind"), limit)
+	if err != nil {
+		return httpx.Result{}, err
+	}
+	return httpx.OK(map[string]any{"items": items}), nil
 }

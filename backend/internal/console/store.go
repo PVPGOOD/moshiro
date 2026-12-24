@@ -57,6 +57,11 @@ var auditActionLabels = map[string]string{
 	"agent_task_updated":        "更新互测任务",
 	"agent_task_run":            "触发互测任务",
 	"agent_task_deleted":        "删除互测任务",
+	"agent_diag_run":            "执行即时诊断",
+	"agent_diag_task_created":   "创建单测任务",
+	"agent_diag_task_updated":   "更新单测任务",
+	"agent_diag_task_run":       "触发单测任务",
+	"agent_diag_task_deleted":   "删除单测任务",
 	"role_changed":              "变更角色",
 }
 
@@ -186,7 +191,7 @@ func openStore(path string) (*sql.DB, error) {
 		return nil, err
 	}
 	db.SetMaxOpenConns(1)
-	if _, err := db.Exec(`PRAGMA busy_timeout = 5000; PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;` + memberSchema + auditSchema + system.Schema + sessionSchema + notify.Schema + apikey.Schema + agent.Schema + agent.ResultsSchema); err != nil {
+	if _, err := db.Exec(`PRAGMA busy_timeout = 5000; PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;` + memberSchema + auditSchema + system.Schema + sessionSchema + notify.Schema + apikey.Schema + agent.Schema + agent.ResultsSchema + agent.DiagSchema); err != nil {
 		db.Close()
 		return nil, err
 	}
@@ -327,6 +332,35 @@ func migrateStore(db *sql.DB) error {
 		` + agent.ResultsSchema + `
 			PRAGMA user_version = 9;
 		`); err != nil {
+			return err
+		}
+	}
+	if version < 10 {
+		hasIPFamily := false
+		rows, err := tx.Query(`PRAGMA table_info(agent_tasks)`)
+		if err != nil {
+			return err
+		}
+		for rows.Next() {
+			var cid int
+			var name, ctype string
+			var notnull, pk int
+			var dflt sql.NullString
+			if err := rows.Scan(&cid, &name, &ctype, &notnull, &dflt, &pk); err != nil {
+				rows.Close()
+				return err
+			}
+			if name == "ip_family" {
+				hasIPFamily = true
+			}
+		}
+		rows.Close()
+		if !hasIPFamily {
+			if _, err := tx.Exec(`ALTER TABLE agent_tasks ADD COLUMN ip_family TEXT NOT NULL DEFAULT 'auto'`); err != nil {
+				return err
+			}
+		}
+		if _, err := tx.Exec(agent.DiagSchema + `PRAGMA user_version = 10;`); err != nil {
 			return err
 		}
 	}

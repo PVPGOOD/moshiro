@@ -63,6 +63,7 @@ CREATE TABLE IF NOT EXISTS agent_tasks (
 	source_agent_id INTEGER NOT NULL REFERENCES agent_nodes(id) ON DELETE CASCADE,
 	target_agent_id INTEGER NOT NULL REFERENCES agent_nodes(id) ON DELETE CASCADE,
 	protocol TEXT NOT NULL DEFAULT 'all',
+	ip_family TEXT NOT NULL DEFAULT 'auto',
 	bidirectional INTEGER NOT NULL DEFAULT 1,
 	interval_sec INTEGER NOT NULL DEFAULT 300,
 	duration_sec INTEGER NOT NULL DEFAULT 10,
@@ -120,7 +121,7 @@ func randomHex(n int) (string, error) {
 
 func sanitizeProtocols(input []string) []string {
 	seen := make(map[string]bool)
-	out := make([]string, 0, 3)
+	out := make([]string, 0, 5)
 	add := func(p string) {
 		if !seen[p] {
 			seen[p] = true
@@ -133,21 +134,37 @@ func sanitizeProtocols(input []string) []string {
 			add(ProtocolH1)
 		case ProtocolH2, "http/2", "http2":
 			add(ProtocolH2)
-		case ProtocolH3, "http/3", "http3", "quic":
+		case ProtocolH3, "http/3", "http3":
 			add(ProtocolH3)
-		case "tcp":
-			add(ProtocolH1)
-			add(ProtocolH2)
+		case ProtocolTCP, "raw-tcp":
+			add(ProtocolTCP)
+		case ProtocolQUIC, "raw-quic":
+			add(ProtocolQUIC)
 		case ProtocolAll, "both":
 			add(ProtocolH1)
 			add(ProtocolH2)
 			add(ProtocolH3)
+			add(ProtocolTCP)
+			add(ProtocolQUIC)
 		}
 	}
 	if len(out) == 0 {
-		return []string{ProtocolH1, ProtocolH2, ProtocolH3}
+		return []string{ProtocolH1, ProtocolH2, ProtocolH3, ProtocolTCP, ProtocolQUIC}
 	}
 	return out
+}
+
+func sanitizeIPFamily(raw string) string {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case IPFamilyV4:
+		return IPFamilyV4
+	case IPFamilyV6:
+		return IPFamilyV6
+	case IPFamilyDual:
+		return IPFamilyDual
+	default:
+		return IPFamilyAuto
+	}
 }
 
 func clampDefaults(port, heartbeat, maxBW, maxConc int) (int, int, int, int) {
@@ -865,6 +882,7 @@ type CreateTaskInput struct {
 	SourceAgentID int64  `json:"source_agent_id"`
 	TargetAgentID int64  `json:"target_agent_id"`
 	Protocol      string `json:"protocol"`
+	IPFamily      string `json:"ip_family"`
 	Bidirectional bool   `json:"bidirectional"`
 	IntervalSec   int    `json:"interval_sec"`
 	DurationSec   int    `json:"duration_sec"`
@@ -878,9 +896,13 @@ func sanitizeTaskParams(proto string, interval, duration, maxBytes int) (string,
 		p = ProtocolH1
 	case ProtocolH2, "http/2", "http2":
 		p = ProtocolH2
-	case ProtocolH3, "http/3", "http3", "quic":
+	case ProtocolH3, "http/3", "http3":
 		p = ProtocolH3
-	case ProtocolAll, "both", "tcp", "":
+	case ProtocolTCP, "raw-tcp":
+		p = ProtocolTCP
+	case ProtocolQUIC, "raw-quic":
+		p = ProtocolQUIC
+	case ProtocolAll, "both", "":
 		p = ProtocolAll
 	default:
 		p = ProtocolAll
@@ -918,6 +940,7 @@ func (s *Service) CreateTask(ctx context.Context, input CreateTaskInput) (Task, 
 		return Task{}, err
 	}
 	proto, interval, duration, maxBytes := sanitizeTaskParams(input.Protocol, input.IntervalSec, input.DurationSec, input.MaxBytesMB)
+	ipFam := sanitizeIPFamily(input.IPFamily)
 	bidir := 0
 	if input.Bidirectional {
 		bidir = 1
@@ -925,10 +948,10 @@ func (s *Service) CreateTask(ctx context.Context, input CreateTaskInput) (Task, 
 	nowStr := time.Now().UTC().Format(time.RFC3339)
 	res, err := s.db.ExecContext(ctx, `
 		INSERT INTO agent_tasks (
-			name, source_agent_id, target_agent_id, protocol, bidirectional,
+			name, source_agent_id, target_agent_id, protocol, ip_family, bidirectional,
 			interval_sec, duration_sec, max_bytes_mb, enabled, created_at, updated_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)
-	`, name, input.SourceAgentID, input.TargetAgentID, proto, bidir, interval, duration, maxBytes, nowStr, nowStr)
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)
+	`, name, input.SourceAgentID, input.TargetAgentID, proto, ipFam, bidir, interval, duration, maxBytes, nowStr, nowStr)
 	if err != nil {
 		return Task{}, err
 	}
@@ -941,7 +964,7 @@ func scanTask(scanner interface{ Scan(dest ...any) error }) (Task, error) {
 	var bidir, enabled int
 	err := scanner.Scan(
 		&t.ID, &t.Name, &t.SourceAgentID, &t.SourceAgentName,
-		&t.TargetAgentID, &t.TargetAgentName, &t.Protocol, &bidir,
+		&t.TargetAgentID, &t.TargetAgentName, &t.Protocol, &t.IPFamily, &bidir,
 		&t.IntervalSec, &t.DurationSec, &t.MaxBytesMB, &enabled,
 		&t.LastRunAt, &t.CreatedAt, &t.UpdatedAt,
 	)
@@ -949,6 +972,7 @@ func scanTask(scanner interface{ Scan(dest ...any) error }) (Task, error) {
 		return Task{}, err
 	}
 	t.Protocol, _, _, _ = sanitizeTaskParams(t.Protocol, t.IntervalSec, t.DurationSec, t.MaxBytesMB)
+	t.IPFamily = sanitizeIPFamily(t.IPFamily)
 	t.Bidirectional = bidir != 0
 	t.Enabled = enabled != 0
 	t.ProtocolLabel = protocolLabel(t.Protocol)
@@ -966,7 +990,7 @@ func scanTask(scanner interface{ Scan(dest ...any) error }) (Task, error) {
 
 const selectTaskQuery = `
 	SELECT t.id, t.name, t.source_agent_id, s.name,
-	       t.target_agent_id, d.name, t.protocol, t.bidirectional,
+	       t.target_agent_id, d.name, t.protocol, t.ip_family, t.bidirectional,
 	       t.interval_sec, t.duration_sec, t.max_bytes_mb, t.enabled,
 	       t.last_run_at, t.created_at, t.updated_at
 	FROM agent_tasks t
@@ -999,6 +1023,7 @@ func (s *Service) ListTasks(ctx context.Context) (TaskListView, error) {
 	return TaskListView{
 		Items:           items,
 		ProtocolOptions: ProtocolOptions(),
+		IPFamilyOptions: IPFamilyOptions(),
 	}, nil
 }
 
@@ -1033,6 +1058,7 @@ func (s *Service) MarkTaskRun(ctx context.Context, id int64) error {
 type UpdateTaskInput struct {
 	Name          *string `json:"name,omitempty"`
 	Protocol      *string `json:"protocol,omitempty"`
+	IPFamily      *string `json:"ip_family,omitempty"`
 	Bidirectional *bool   `json:"bidirectional,omitempty"`
 	IntervalSec   *int    `json:"interval_sec,omitempty"`
 	DurationSec   *int    `json:"duration_sec,omitempty"`
@@ -1055,6 +1081,10 @@ func (s *Service) UpdateTask(ctx context.Context, id int64, input UpdateTaskInpu
 	proto, interval, duration, maxBytes := cur.Protocol, cur.IntervalSec, cur.DurationSec, cur.MaxBytesMB
 	if input.Protocol != nil {
 		proto = *input.Protocol
+	}
+	ipFam := cur.IPFamily
+	if input.IPFamily != nil {
+		ipFam = sanitizeIPFamily(*input.IPFamily)
 	}
 	if input.IntervalSec != nil {
 		interval = *input.IntervalSec
@@ -1084,10 +1114,10 @@ func (s *Service) UpdateTask(ctx context.Context, id int64, input UpdateTaskInpu
 	nowStr := time.Now().UTC().Format(time.RFC3339)
 	if _, err := s.db.ExecContext(ctx, `
 		UPDATE agent_tasks SET
-			name = ?, protocol = ?, bidirectional = ?, interval_sec = ?,
+			name = ?, protocol = ?, ip_family = ?, bidirectional = ?, interval_sec = ?,
 			duration_sec = ?, max_bytes_mb = ?, enabled = ?, updated_at = ?
 		WHERE id = ?
-	`, name, proto, bidirInt, interval, duration, maxBytes, enabledInt, nowStr, id); err != nil {
+	`, name, proto, ipFam, bidirInt, interval, duration, maxBytes, enabledInt, nowStr, id); err != nil {
 		return Task{}, err
 	}
 	return s.GetTask(ctx, id)
