@@ -1,12 +1,147 @@
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react'
 import { Link, useLocation, useNavigate } from 'react-router'
-import { motion } from 'motion/react'
-import { api, errorMessage, type AuditEvent, type Member, type Role } from './api'
+import { AnimatePresence, motion } from 'motion/react'
+import { api, errorMessage, type AuditEvent, type Member, type Role, type SystemState } from './api'
+import { Modal } from './components/Modal'
 
 export const pageMotion = {
   initial: { opacity: 0, y: 7 },
   animate: { opacity: 1, y: 0 },
   exit: { opacity: 0, y: -5 },
+}
+
+const systemStateLabels: Record<SystemState, string> = {
+  initializing: '初始化中',
+  healthy: '健康中',
+  updating: '更新中',
+  maintenance: '维护中',
+  degraded: '降级',
+}
+
+const stepMotion = {
+  initial: { opacity: 0, x: 8 },
+  animate: { opacity: 1, x: 0 },
+  exit: { opacity: 0, x: -8 },
+}
+
+export function SetupPage({ onInitialized }: { onInitialized: (member: Member) => void }) {
+  const navigate = useNavigate()
+  const [step, setStep] = useState<1 | 2>(1)
+  const [claimCode, setClaimCode] = useState('')
+  const [adminOrigin, setAdminOrigin] = useState('')
+  const [displayOrigin, setDisplayOrigin] = useState('')
+  const [username, setUsername] = useState('')
+  const [email, setEmail] = useState('')
+  const [password, setPassword] = useState('')
+  const [pending, setPending] = useState(false)
+  const [problem, setProblem] = useState('')
+
+  function nextStep(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    if (!claimCode.trim()) {
+      setProblem('请输入认领码。')
+      return
+    }
+    setProblem('')
+    setStep(2)
+  }
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    setProblem('')
+    setPending(true)
+    try {
+      const admin = await api.initialize({
+        claim_code: claimCode,
+        username,
+        email,
+        password,
+        admin_origin: adminOrigin,
+        display_origin: displayOrigin,
+      })
+      onInitialized(admin)
+      navigate('/overview', { replace: true })
+    } catch (error) {
+      const message = errorMessage(error)
+      setProblem(message)
+      if (message.includes('认领码') || message.includes('域名')) setStep(1)
+    } finally {
+      setPending(false)
+    }
+  }
+
+  const length = [...password].length
+  const hasLetter = /\p{L}/u.test(password)
+  const hasDigit = /\p{Nd}/u.test(password)
+  const passwordValid = length >= 8 && hasLetter && hasDigit
+
+  return (
+    <motion.main className="auth-page" {...pageMotion}>
+      <div className="auth-card setup-card">
+        <div className="setup-header">
+          <div className="wordmark">Moshiro</div>
+          <span className="step-counter" aria-live="polite">{step} / 2</span>
+        </div>
+        <div className="step-bar" aria-hidden="true">
+          <span data-active={step >= 1} />
+          <span data-active={step >= 2} />
+        </div>
+        <h1>{step === 1 ? '认领系统' : '创建管理员'}</h1>
+        <AnimatePresence mode="wait">
+          {step === 1 ? (
+            <motion.form key="step-1" onSubmit={nextStep} {...stepMotion}>
+              <p className="field-hint setup-lead">输入后端运行日志中的认领码。</p>
+              <label htmlFor="claim_code">认领码</label>
+              <input id="claim_code" name="claim_code" className="mono-input" required autoComplete="off"
+                placeholder="XXXX-XXXX-XXXX" value={claimCode}
+                onChange={event => setClaimCode(event.target.value.toUpperCase())} />
+              <details className="optional-section">
+                <summary>公网域名（可选）</summary>
+                <div className="optional-fields">
+                  <p className="field-hint">留空默认仅同源，本地开发允许 127.0.0.1 与 localhost。</p>
+                  <label htmlFor="admin_origin">管理端 Origin</label>
+                  <input id="admin_origin" name="admin_origin" type="url" placeholder="https://admin.example.com"
+                    value={adminOrigin} onChange={event => setAdminOrigin(event.target.value)} />
+                  <label htmlFor="display_origin">展示端 Origin</label>
+                  <input id="display_origin" name="display_origin" type="url" placeholder="https://status.example.com"
+                    value={displayOrigin} onChange={event => setDisplayOrigin(event.target.value)} />
+                </div>
+              </details>
+              {problem && <p className="error" role="alert">{problem}</p>}
+              <button className="button primary" type="submit">下一步</button>
+            </motion.form>
+          ) : (
+            <motion.form key="step-2" onSubmit={submit} {...stepMotion}>
+              <p className="field-hint setup-lead">设置管理员账号并绑定邮箱。</p>
+              <label htmlFor="username">用户名</label>
+              <input id="username" name="username" autoComplete="username" required maxLength={32}
+                pattern="[A-Za-z0-9_]{3,32}" value={username} onChange={event => setUsername(event.target.value)} />
+              <label htmlFor="email">邮箱</label>
+              <input id="email" name="email" type="email" autoComplete="email" required maxLength={254}
+                value={email} onChange={event => setEmail(event.target.value)} />
+              <label htmlFor="password">密码</label>
+              <input id="password" name="password" type="password" required minLength={8} maxLength={128}
+                autoComplete="new-password" aria-describedby="setup-password-hint"
+                value={password} onChange={event => setPassword(event.target.value)} />
+              <p className="field-hint" id="setup-password-hint" data-ok={passwordValid}>
+                {passwordValid ? '密码符合要求。' : '至少 8 位，需包含字母和数字。'}
+              </p>
+              {problem && <p className="error" role="alert">{problem}</p>}
+              <div className="setup-actions">
+                <button className="button secondary" type="button" disabled={pending} onClick={() => {
+                  setProblem('')
+                  setStep(1)
+                }}>上一步</button>
+                <button className="button primary" type="submit" disabled={pending}>
+                  {pending ? '初始化中…' : '完成初始化'}
+                </button>
+              </div>
+            </motion.form>
+          )}
+        </AnimatePresence>
+      </div>
+    </motion.main>
+  )
 }
 
 export function AuthPage({ register, member, onSession }: {
@@ -30,7 +165,7 @@ export function AuthPage({ register, member, onSession }: {
         await api.register(credentials)
         navigate('/login', { replace: true, state: { registered: true } })
       } else {
-        const next = await api.login(credentials)
+        const next = await api.login({ ...credentials, remember: form.get('remember') === 'on' })
         onSession(next)
         if (next.role === 'admin') navigate('/overview', { replace: true })
       }
@@ -72,8 +207,14 @@ export function AuthPage({ register, member, onSession }: {
               <label htmlFor="password">密码</label>
               <input id="password" name="password" type="password" required maxLength={128}
                 autoComplete={register ? 'new-password' : 'current-password'}
-                minLength={register ? 15 : undefined} aria-describedby={register ? 'signup-hint' : undefined} />
-              {register && <p className="field-hint" id="signup-hint">至少 15 个字符。注册后默认为只读用户。</p>}
+                minLength={register ? 8 : undefined} aria-describedby={register ? 'signup-hint' : undefined} />
+              {register && <p className="field-hint" id="signup-hint">至少 8 位，需包含字母和数字。注册后默认为只读用户。</p>}
+              {!register && (
+                <label className="remember-field">
+                  <input type="checkbox" name="remember" />
+                  <span>记住登录状态（14 天）</span>
+                </label>
+              )}
               {problem && <p className="error" role="alert">{problem}</p>}
               <button className="button primary" type="submit" disabled={pending}>
                 {pending ? (register ? '注册中…' : '登录中…') : (register ? '注册' : '登录')}
@@ -128,11 +269,23 @@ export function OverviewPage() {
   return (
     <Page title="概览">
       {data ? (
-        <dl className="metrics">
-          <div><dt>用户</dt><dd>{data.members}</dd></div>
-          <div><dt>管理员</dt><dd>{data.admins}</dd></div>
-          <div><dt>审计事件</dt><dd>{data.events}</dd></div>
-        </dl>
+        <>
+          <div className="status-bar" role="status">
+            <span className="status-dot" data-state={data.system.state} aria-hidden="true" />
+            <span>系统状态</span>
+            <strong>{systemStateLabels[data.system.state] ?? data.system.state}</strong>
+            {(data.system.admin_origin || data.system.display_origin) && (
+              <span className="status-origins">
+                {[data.system.admin_origin, data.system.display_origin].filter(Boolean).join(' · ')}
+              </span>
+            )}
+          </div>
+          <dl className="metrics">
+            <div><dt>用户</dt><dd>{data.members}</dd></div>
+            <div><dt>管理员</dt><dd>{data.admins}</dd></div>
+            <div><dt>审计事件</dt><dd>{data.events}</dd></div>
+          </dl>
+        </>
       ) : <DataState problem={problem} retry={retry} />}
     </Page>
   )
@@ -141,7 +294,16 @@ export function OverviewPage() {
 const dateTime = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'medium', timeStyle: 'short', hourCycle: 'h23' })
 const auditTime = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'short', timeStyle: 'medium', hourCycle: 'h23' })
 const roles: Record<Role, string> = { admin: '管理员', viewer: '只读' }
-const actions: Record<string, string> = { registered: '注册账号', login: '登录', role_changed: '变更角色' }
+const actions: Record<string, string> = {
+  system_initialized: '系统初始化',
+  registered: '注册账号',
+  login: '登录',
+  member_created: '新增用户',
+  member_deleted: '删除用户',
+  password_changed: '修改密码',
+  profile_updated: '更新资料',
+  role_changed: '变更角色',
+}
 
 export function AuditPage() {
   const { data, setData, problem, retry } = useData(api.audit)
@@ -196,50 +358,200 @@ function auditSummary(event: AuditEvent) {
 
 export function UsersPage({ currentId }: { currentId: number }) {
   const { data, setData, problem, retry } = useData(api.members)
-  const [saving, setSaving] = useState<number | null>(null)
+  const [busy, setBusy] = useState(false)
+  const [createOpen, setCreateOpen] = useState(false)
+  const [managing, setManaging] = useState<Member | null>(null)
+  const [roleDraft, setRoleDraft] = useState<Role>('viewer')
+  const [deleting, setDeleting] = useState<Member | null>(null)
   const [message, setMessage] = useState('')
-  const [changeError, setChangeError] = useState('')
+  const [modalError, setModalError] = useState('')
 
-  async function update(member: Member) {
-    setSaving(member.id)
+  function openManage(member: Member) {
+    setModalError('')
+    setRoleDraft(member.role)
+    setManaging(member)
+  }
+
+  function openDelete(member: Member) {
+    setModalError('')
+    setManaging(null)
+    setDeleting(member)
+  }
+
+  async function create(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    const form = new FormData(event.currentTarget)
+    setBusy(true)
     setMessage('')
-    setChangeError('')
+    setModalError('')
     try {
-      const changed = await api.changeRole(member.id, member.role === 'admin' ? 'viewer' : 'admin')
+      const created = await api.createMember({
+        username: String(form.get('username')),
+        email: String(form.get('email') ?? ''),
+        password: String(form.get('password')),
+        role: String(form.get('role')) === 'admin' ? 'admin' : 'viewer',
+      })
+      setData(previous => previous ? [...previous, created] : [created])
+      setMessage(`已新增用户 ${created.username}（${roles[created.role]}）。`)
+      setCreateOpen(false)
+    } catch (error) {
+      setModalError(errorMessage(error))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function saveRole(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    if (!managing) return
+    setBusy(true)
+    setMessage('')
+    setModalError('')
+    try {
+      const changed = await api.changeRole(managing.id, roleDraft)
       setData(previous => previous?.map(row => row.id === changed.id ? changed : row) ?? null)
       setMessage(`${changed.username}已设为${roles[changed.role]}。`)
+      setManaging(null)
     } catch (error) {
-      setChangeError(errorMessage(error))
+      setModalError(errorMessage(error))
     } finally {
-      setSaving(null)
+      setBusy(false)
+    }
+  }
+
+  async function remove() {
+    if (!deleting) return
+    setBusy(true)
+    setMessage('')
+    setModalError('')
+    try {
+      await api.deleteMember(deleting.id)
+      setData(previous => previous?.filter(row => row.id !== deleting.id) ?? null)
+      setMessage(`已删除用户 ${deleting.username}。`)
+      setDeleting(null)
+    } catch (error) {
+      setModalError(errorMessage(error))
+    } finally {
+      setBusy(false)
     }
   }
 
   return (
-    <Page title="用户">
+    <>
+      <div className="page-header">
+        <h1 className="page-title">用户</h1>
+        <button type="button" className="button primary" onClick={() => {
+          setModalError('')
+          setCreateOpen(true)
+        }}>
+          新增用户
+        </button>
+      </div>
       {message && <p className="notice" role="status">{message}</p>}
-      {changeError && <p className="error" role="alert">{changeError}</p>}
       {!data ? <DataState problem={problem} retry={retry} /> : (
         <div className="table-box">
           <table aria-label="用户列表">
-            <thead><tr><th>用户名</th><th>角色</th><th>注册时间</th><th>操作</th></tr></thead>
+            <thead><tr><th>用户名</th><th>邮箱</th><th>角色</th><th>注册时间</th><th>操作</th></tr></thead>
             <tbody>{data.map(member => (
               <tr key={member.id}>
                 <td>{member.username}{member.id === currentId && <small>当前账号</small>}</td>
+                <td>{member.email ? <>{member.email}{!member.email_verified && <small>待验证</small>}</> : '—'}</td>
                 <td><span className="role">{roles[member.role]}</span></td>
                 <td><time dateTime={member.created_at}>{dateTime.format(new Date(member.created_at))}</time></td>
                 <td>{member.id !== currentId && (
-                  <button type="button" className="button secondary" disabled={saving !== null}
-                    aria-label={`${member.username}：${member.role === 'admin' ? '设为只读' : '设为管理员'}`}
-                    onClick={() => void update(member)}>
-                    {saving === member.id ? '保存中…' : (member.role === 'admin' ? '设为只读' : '设为管理员')}
-                  </button>
+                  <div className="row-actions">
+                    <button type="button" className="button secondary"
+                      aria-label={`管理 ${member.username}`}
+                      onClick={() => openManage(member)}>管理</button>
+                    <button type="button" className="button danger-ghost"
+                      aria-label={`删除 ${member.username}`}
+                      onClick={() => openDelete(member)}>删除</button>
+                  </div>
                 )}</td>
               </tr>
             ))}</tbody>
           </table>
         </div>
       )}
-    </Page>
+
+      <Modal open={createOpen} title="新增用户" onClose={() => { if (!busy) setCreateOpen(false) }}>
+        <form className="modal-form" onSubmit={create}>
+          <label>
+            <span>用户名</span>
+            <input name="username" required maxLength={32} pattern="[A-Za-z0-9_]{3,32}" autoComplete="off" />
+          </label>
+          <label>
+            <span>邮箱（可选）</span>
+            <input name="email" type="email" maxLength={254} autoComplete="off" />
+          </label>
+          <label>
+            <span>初始密码</span>
+            <input name="password" type="password" required minLength={8} maxLength={128}
+              placeholder="至少 8 位字母+数字" autoComplete="new-password" />
+          </label>
+          <label>
+            <span>角色</span>
+            <select name="role" defaultValue="viewer">
+              <option value="viewer">只读</option>
+              <option value="admin">管理员</option>
+            </select>
+          </label>
+          {modalError && <p className="error" role="alert">{modalError}</p>}
+          <div className="modal-actions">
+            <button type="button" className="button secondary" disabled={busy} onClick={() => setCreateOpen(false)}>取消</button>
+            <button type="submit" className="button primary" disabled={busy}>{busy ? '创建中…' : '创建用户'}</button>
+          </div>
+        </form>
+      </Modal>
+
+      <Modal open={managing !== null} title="管理用户" onClose={() => { if (!busy) setManaging(null) }}>
+        {managing && (
+          <>
+            <dl className="modal-meta">
+              <div><dt>用户名</dt><dd>{managing.username}</dd></div>
+              <div><dt>邮箱</dt><dd>{managing.email || '—'}</dd></div>
+              <div><dt>注册时间</dt><dd>{dateTime.format(new Date(managing.created_at))}</dd></div>
+            </dl>
+            <form className="modal-form" onSubmit={saveRole}>
+              <label>
+                <span>角色权限</span>
+                <select value={roleDraft} onChange={event => setRoleDraft(event.target.value === 'admin' ? 'admin' : 'viewer')}>
+                  <option value="viewer">只读</option>
+                  <option value="admin">管理员</option>
+                </select>
+              </label>
+              {modalError && <p className="error" role="alert">{modalError}</p>}
+              <div className="modal-actions">
+                <button type="button" className="button secondary" disabled={busy} onClick={() => setManaging(null)}>取消</button>
+                <button type="submit" className="button primary" disabled={busy || roleDraft === managing.role}>
+                  {busy ? '保存中…' : '保存变更'}
+                </button>
+              </div>
+            </form>
+            <div className="modal-danger-zone">
+              <span>删除此账号并立即使其下线</span>
+              <button type="button" className="button danger-ghost" disabled={busy} onClick={() => openDelete(managing)}>删除用户</button>
+            </div>
+          </>
+        )}
+      </Modal>
+
+      <Modal open={deleting !== null} title="删除用户" onClose={() => { if (!busy) setDeleting(null) }}>
+        {deleting && (
+          <>
+            <p className="modal-copy">
+              确认删除用户 <strong>{deleting.username}</strong>？此操作会立即撤销其登录会话且不可恢复。
+            </p>
+            {modalError && <p className="error" role="alert">{modalError}</p>}
+            <div className="modal-actions">
+              <button type="button" className="button secondary" disabled={busy} onClick={() => setDeleting(null)}>取消</button>
+              <button type="button" className="button danger" disabled={busy} onClick={() => void remove()}>
+                {busy ? '删除中…' : '确认删除'}
+              </button>
+            </div>
+          </>
+        )}
+      </Modal>
+    </>
   )
 }

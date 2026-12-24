@@ -2,14 +2,16 @@ import { useEffect, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { BrowserRouter, Navigate, NavLink, Route, Routes, useLocation, useOutlet } from 'react-router'
 import { AnimatePresence, motion, MotionConfig } from 'motion/react'
-import { api, currentMember, errorMessage, type Member } from './api'
-import { AuditPage, AuthPage, OverviewPage, UsersPage, pageMotion } from './pages'
+import { api, currentMember, errorMessage, type Member, type SystemState } from './api'
+import { AuditPage, AuthPage, OverviewPage, SetupPage, UsersPage, pageMotion } from './pages'
+import { ProfilePage } from './ProfilePage'
 import './style.css'
 
 const navigation = [
   { path: '/overview', label: '概览' },
   { path: '/audit', label: '审计' },
   { path: '/users', label: '用户' },
+  { path: '/profile', label: '个人' },
 ]
 
 function AdminLayout({ member, onLogout }: { member: Member; onLogout: () => void }) {
@@ -46,7 +48,7 @@ function AdminLayout({ member, onLogout }: { member: Member; onLogout: () => voi
           ))}
         </nav>
         <div className="account">
-          <span>{member.username}</span>
+          <NavLink className="account-button" to="/profile">{member.username}</NavLink>
           <button className="button secondary" type="button" disabled={pending} onClick={() => void logout()}>
             {pending ? '退出中…' : '退出'}
           </button>
@@ -65,19 +67,25 @@ function AdminLayout({ member, onLogout }: { member: Member; onLogout: () => voi
 }
 
 function App() {
+  const [systemState, setSystemState] = useState<SystemState | undefined>(undefined)
   const [member, setMember] = useState<Member | null | undefined>(undefined)
   const [problem, setProblem] = useState('')
   const [attempt, setAttempt] = useState(0)
 
   useEffect(() => {
     const controller = new AbortController()
-    currentMember(controller.signal).then(setMember).catch(error => {
-      if (!controller.signal.aborted) setProblem(errorMessage(error))
-    })
+    Promise.all([api.systemStatus(controller.signal), currentMember(controller.signal)])
+      .then(([sys, current]) => {
+        setSystemState(sys.state)
+        setMember(current)
+      })
+      .catch(error => {
+        if (!controller.signal.aborted) setProblem(errorMessage(error))
+      })
     return () => controller.abort()
   }, [attempt])
 
-  if (member === undefined) {
+  if (systemState === undefined || member === undefined) {
     return <main className="auth-page"><div className="auth-card pending-session">
       {problem ? <>
         <p role="alert">{problem}</p>
@@ -85,13 +93,26 @@ function App() {
           setProblem('')
           setAttempt(value => value + 1)
         }}>重试</button>
-      </> : <p role="status">检查登录状态…</p>}
+      </> : <p role="status">检查系统状态…</p>}
     </div></main>
+  }
+
+  if (systemState === 'initializing') {
+    return (
+      <Routes>
+        <Route path="/setup" element={<SetupPage onInitialized={next => {
+          setSystemState('healthy')
+          setMember(next)
+        }} />} />
+        <Route path="*" element={<Navigate to="/setup" replace />} />
+      </Routes>
+    )
   }
 
   const isAdmin = member?.role === 'admin'
   return (
     <Routes>
+      <Route path="/setup" element={<Navigate to={isAdmin ? '/overview' : '/login'} replace />} />
       <Route path="/login" element={isAdmin ? <Navigate to="/overview" replace /> :
         <AuthPage key="login" register={false} member={member} onSession={setMember} />} />
       <Route path="/register" element={isAdmin ? <Navigate to="/overview" replace /> :
@@ -101,6 +122,7 @@ function App() {
         <Route path="overview" element={<OverviewPage />} />
         <Route path="audit" element={<AuditPage />} />
         <Route path="users" element={isAdmin && <UsersPage currentId={member.id} />} />
+        <Route path="profile" element={isAdmin && <ProfilePage member={member} onMemberUpdate={setMember} />} />
         <Route path="*" element={<Navigate to="/overview" replace />} />
       </Route>
     </Routes>
