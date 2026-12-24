@@ -27,7 +27,9 @@ jobs:
         with:
           go-version-file: go.mod
           cache: true
-          cache-dependency-path: go.sum
+          cache-dependency-path: |
+            go.sum
+            agent/go.sum
       - name: Check formatting
         shell: bash
         run: |
@@ -45,6 +47,43 @@ jobs:
           go vet ./...
           go test ./...
           go build ./...
+      - name: Resolve Go cache paths
+        if: matrix.os == 'ubuntu-latest' && github.event_name == 'push' && github.ref == 'refs/heads/main'
+        id: go-env
+        shell: bash
+        run: |
+          echo "gocache=$(go env GOCACHE)" >> "$GITHUB_OUTPUT"
+          echo "gomodcache=$(go env GOMODCACHE)" >> "$GITHUB_OUTPUT"
+      - name: Check cross-build cache
+        if: matrix.os == 'ubuntu-latest' && github.event_name == 'push' && github.ref == 'refs/heads/main'
+        id: cross-cache
+        uses: actions/cache/restore@v6
+        with:
+          path: |
+            ${{ steps.go-env.outputs.gocache }}
+            ${{ steps.go-env.outputs.gomodcache }}
+          key: go-cross-build-${{ runner.os }}-${{ hashFiles('go.mod', 'go.sum', 'agent/go.mod', 'agent/go.sum') }}
+          lookup-only: true
+      - name: Warm Go cross-build intermediates
+        if: matrix.os == 'ubuntu-latest' && github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.cross-cache.outputs.cache-hit != 'true'
+        shell: bash
+        run: |
+          tmp=$(mktemp -d)
+          trap 'rm -rf -- "$tmp"' EXIT
+          for target in linux/amd64 linux/arm64 windows/amd64 windows/arm64; do
+            os=${target%/*}
+            arch=${target#*/}
+            CGO_ENABLED=0 GOOS=$os GOARCH=$arch go build -trimpath -o "$tmp/backend-$os-$arch" ./backend/cmd/backend
+            (cd agent && CGO_ENABLED=0 GOOS=$os GOARCH=$arch go build -trimpath -o "$tmp/agent-$os-$arch" ./cmd/agent)
+          done
+      - name: Save Go cross-build intermediates
+        if: matrix.os == 'ubuntu-latest' && github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.cross-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: |
+            ${{ steps.go-env.outputs.gocache }}
+            ${{ steps.go-env.outputs.gomodcache }}
+          key: go-cross-build-${{ runner.os }}-${{ hashFiles('go.mod', 'go.sum', 'agent/go.mod', 'agent/go.sum') }}
 
   web:
     name: Web ${{ matrix.app }}
@@ -91,8 +130,22 @@ jobs:
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
-          cache: true
-          cache-dependency-path: go.sum
+          cache: false
+      - name: Resolve Go cache paths
+        id: go-env
+        run: |
+          echo "gocache=$(go env GOCACHE)" >> "$GITHUB_OUTPUT"
+          echo "gomodcache=$(go env GOMODCACHE)" >> "$GITHUB_OUTPUT"
+      - name: Cache Go cross-build intermediates
+        uses: actions/cache@v6
+        with:
+          path: |
+            ${{ steps.go-env.outputs.gocache }}
+            ${{ steps.go-env.outputs.gomodcache }}
+          key: go-cross-build-${{ runner.os }}-${{ hashFiles('go.mod', 'go.sum', 'agent/go.mod', 'agent/go.sum') }}
+          restore-keys: |
+            go-cross-build-${{ runner.os }}-
+            setup-go-Linux-x64-
       - uses: actions/download-artifact@v8
         with:
           name: web-display-dist
@@ -190,3 +243,24 @@ jobs:
           platforms: linux/amd64,linux/arm64
           push: true
           tags: ${{ steps.meta.outputs.tags }}
+          cache-from: type=gha,scope=docker-${{ matrix.component }}
+          cache-to: type=gha,scope=docker-${{ matrix.component }},mode=max
+
+  cleanup:
+    name: Cleanup workflow artifacts
+    if: ${{ success() && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/') }}
+    needs: [release, container]
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+    steps:
+      - name: Delete temporary release artifacts
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+        run: |
+          ids=$(gh api --paginate "repos/${GH_REPO}/actions/runs/${RUN_ID}/artifacts" --jq '.artifacts[].id')
+          for id in $ids; do
+            gh api -X DELETE "repos/${GH_REPO}/actions/artifacts/${id}"
+          done
