@@ -1,0 +1,92 @@
+package console
+
+import (
+	"errors"
+	"net/http"
+
+	"moshiro/backend/internal/httpx"
+	"moshiro/backend/internal/updater"
+)
+
+func (c *Console) updateStatus(_ *http.Request) (httpx.Result, error) {
+	return httpx.OK(c.updater.Status()), nil
+}
+
+func (c *Console) checkUpdate(r *http.Request) (httpx.Result, error) {
+	snap, err := c.updater.Check(r.Context())
+	if err != nil {
+		if errors.Is(err, updater.ErrBusy) {
+			return httpx.Result{}, httpx.ErrTooManyRequests
+		}
+		return httpx.OK(snap), nil
+	}
+	return httpx.OK(snap), nil
+}
+
+func (c *Console) applyUpdate(r *http.Request) (httpx.Result, error) {
+	p, _ := httpx.PrincipalFrom(r.Context())
+	snap, err := c.updater.Apply(r.Context())
+	if err != nil {
+		switch {
+		case errors.Is(err, updater.ErrContainerMode):
+			return httpx.Result{}, httpx.NewError(http.StatusConflict, "container_update_manual")
+		case errors.Is(err, updater.ErrNoUpdate):
+			return httpx.Result{}, httpx.NewError(http.StatusConflict, "no_update_available")
+		case errors.Is(err, updater.ErrBusy):
+			return httpx.Result{}, httpx.ErrTooManyRequests
+		default:
+			return httpx.OK(snap), nil
+		}
+	}
+	_ = c.audit.Record(r.Context(), nil, auditEvent{Action: "update_applied", Actor: p.Username, Detail: snap.TargetVersion})
+	return httpx.OK(snap), nil
+}
+
+func (c *Console) pauseUpdate(_ *http.Request) (httpx.Result, error) {
+	snap, err := c.updater.Pause()
+	if err != nil {
+		return httpx.OK(snap), nil
+	}
+	return httpx.OK(snap), nil
+}
+
+func (c *Console) cancelUpdate(_ *http.Request) (httpx.Result, error) {
+	snap, _ := c.updater.Cancel()
+	return httpx.OK(snap), nil
+}
+
+func (c *Console) setAgentsPaused(r *http.Request) (httpx.Result, error) {
+	var input struct {
+		Paused bool `json:"paused"`
+	}
+	if err := httpx.DecodeJSON(r, &input, 1024); err != nil {
+		return httpx.Result{}, err
+	}
+	p, _ := httpx.PrincipalFrom(r.Context())
+	snap := c.updater.SetAgentsPaused(input.Paused)
+	action := "agent_updates_resumed"
+	if input.Paused {
+		action = "agent_updates_paused"
+	}
+	_ = c.audit.Record(r.Context(), nil, auditEvent{Action: action, Actor: p.Username})
+	return httpx.OK(snap), nil
+}
+
+func (c *Console) rollbackUpdate(r *http.Request) (httpx.Result, error) {
+	p, _ := httpx.PrincipalFrom(r.Context())
+	snap, err := c.updater.Rollback()
+	if err != nil {
+		switch {
+		case errors.Is(err, updater.ErrContainerMode):
+			return httpx.Result{}, httpx.NewError(http.StatusConflict, "container_update_manual")
+		case errors.Is(err, updater.ErrNoBackup):
+			return httpx.Result{}, httpx.NewError(http.StatusConflict, "no_backup_available")
+		case errors.Is(err, updater.ErrBusy):
+			return httpx.Result{}, httpx.ErrTooManyRequests
+		default:
+			return httpx.OK(snap), nil
+		}
+	}
+	_ = c.audit.Record(r.Context(), nil, auditEvent{Action: "update_rolled_back", Actor: p.Username})
+	return httpx.OK(snap), nil
+}

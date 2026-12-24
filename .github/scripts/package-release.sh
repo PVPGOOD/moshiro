@@ -52,3 +52,14 @@ for target in linux/amd64 linux/arm64 windows/amd64 windows/arm64; do
   fi
   mv -f -- "$staging/$archive" "$output_dir/"
 done
+
+tar -czf "$output_dir/moshiro-web-display.tar.gz" -C web/display/dist .
+
+(
+  cd "$output_dir"
+  if command -v sha256sum >/dev/null 2>&1; then
+    sha256sum *.tar.gz *.zip > SHA256SUMS
+  else
+    shasum -a 256 *.tar.gz *.zip > SHA256SUMS
+  fi
+)

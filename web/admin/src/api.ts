@@ -26,10 +26,42 @@ export type BuildInfo = {
 
 export type RuntimeInfo = {
   mode: 'direct' | 'managed' | 'container'
+  env: 'development' | 'production'
   os: string
   arch: string
   go: string
   engine?: string
+}
+
+export type UpdateState =
+  | 'idle'
+  | 'available'
+  | 'pending'
+  | 'downloading'
+  | 'applying'
+  | 'running'
+  | 'succeeded'
+  | 'failed'
+  | 'healthy'
+  | 'paused'
+  | 'cancelled'
+  | 'rolling_back'
+
+export type UpdateSnapshot = {
+  state: UpdateState
+  current_version: string
+  target_version?: string
+  previous_version?: string
+  release_url?: string
+  asset_name?: string
+  has_backup: boolean
+  agents_paused: boolean
+  progress: number
+  downloaded_bytes?: number
+  total_bytes?: number
+  message?: string
+  checked_at?: string
+  updated_at?: string
 }
 
 export type Overview = { members: number; admins: number; events: number; system: SystemStatus }
@@ -60,6 +92,9 @@ const messages: Record<string, string> = {
   username_taken: '用户名已被使用。',
   last_administrator: '至少需要保留一名管理员。',
   cannot_delete_self: '不能删除当前登录账号。',
+  container_update_manual: '容器运行请拉取新版本镜像并重建容器。',
+  no_update_available: '当前已是最新版本。',
+  no_backup_available: '没有可回滚的上一版本备份。',
   try_again: '请求过于频繁，请稍后重试。',
   cross_origin_request: '跨站请求被拒绝，请检查受信任域名配置。',
 }
@@ -122,6 +157,15 @@ export const api = {
     request<Member>('auth/profile', { method: 'PATCH', body: { username, email } }),
   adminHealth: (signal?: AbortSignal) =>
     request<{ status: string; state: SystemState; build?: BuildInfo; runtime?: RuntimeInfo }>('admin/healthz', { signal }),
+  updateStatus: (signal?: AbortSignal) => request<UpdateSnapshot>('admin/update', { signal }),
+  checkUpdate: () => request<UpdateSnapshot>('admin/update/check', { method: 'POST' }),
+  applyUpdate: () => request<UpdateSnapshot>('admin/update/apply', { method: 'POST' }),
+  pauseUpdate: () => request<UpdateSnapshot>('admin/update/pause', { method: 'POST' }),
+  resumeUpdate: () => request<UpdateSnapshot>('admin/update/resume', { method: 'POST' }),
+  cancelUpdate: () => request<UpdateSnapshot>('admin/update/cancel', { method: 'POST' }),
+  setAgentsPaused: (paused: boolean) =>
+    request<UpdateSnapshot>('admin/update/agents-pause', { method: 'POST', body: { paused } }),
+  rollbackUpdate: () => request<UpdateSnapshot>('admin/update/rollback', { method: 'POST' }),
   overview: (signal: AbortSignal) => request<Overview>('admin/overview', { signal }),
   audit: (signal?: AbortSignal, before?: number) =>
     request<AuditPage>(`admin/audit${before === undefined ? '' : `?before=${before}`}`, { signal }),

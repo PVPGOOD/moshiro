@@ -4,6 +4,19 @@
 
 ## [Unreleased]
 
+## [v0.1.3] - 2026-12-23
+
+### 新增
+
+- **更新状态机与多线程断点续传下载器**：新增共享 `internal/update` 状态契约（`idle` / `available` / `pending` / `downloading` / `applying` / `running` / `succeeded` / `failed` / `healthy` / `paused` / `cancelled` / `rolling_back`）与 `Advisory` 通知契约；`backend/internal/updater` 支持 4 线程 HTTP Range 分片下载、`.meta.json` 断点续传、分片故障重试、暂停/继续/取消以及 `SHA256SUMS` 校验。
+- **跨平台自动重启与防砖回滚守卫**：原生替换后支持 Windows / Linux / macOS 优雅退出与自动拉起，并同步下载替换独立展示端前端资源（`moshiro-web-display.tar.gz`）；新增 `.update-pending.json` Boot-Loop 守卫，连续 3 次启动失败自动回滚 `.prev` 与 `web-display.prev`。
+- **多 OS 托管器与环境识别**：扩展 `runtime.go` 支持 `systemd`、`launchd`、`procd`（OpenWrt）、`docker`、`podman` 及 `development` / `production` 环境识别；新增 OpenWrt `deploy/openwrt/moshiro-agent.init` 模板。
+- **管理端「关于」页重构与实时进度条**：按左侧子导航拆分为 `VersionSection` 与 `UpdateSection`，支持实时下载进度条、暂停/继续/取消/回滚及 Agent 更新建议暂停/恢复开关。
+
+### 优化
+
+- **Release 产物补齐**：`package-release.sh` 与 CI 同步生成并上传 `SHA256SUMS` 和独立 `moshiro-web-display.tar.gz`。
+
 ## [v0.1.2] - 2026-12-23
 
 ### 新增

@@ -302,6 +302,10 @@ const actions: Record<string, string> = {
   member_deleted: '删除用户',
   password_changed: '修改密码',
   profile_updated: '更新资料',
+  update_applied: '执行更新',
+  update_rolled_back: '回滚版本',
+  agent_updates_paused: '暂停 Agent 更新',
+  agent_updates_resumed: '恢复 Agent 更新',
   role_changed: '变更角色',
 }
 

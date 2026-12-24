@@ -103,6 +103,7 @@ jobs:
           path: |
             dist/*.tar.gz
             dist/*.zip
+            dist/SHA256SUMS
           retention-days: 1
           if-no-files-found: error
       - uses: actions/upload-artifact@v7
@@ -130,7 +131,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-        run: gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes dist/*.tar.gz dist/*.zip
+        run: gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes dist/*.tar.gz dist/*.zip dist/SHA256SUMS
 
   container:
     name: Publish container (${{ matrix.component }})

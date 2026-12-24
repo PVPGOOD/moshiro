@@ -4,16 +4,22 @@ import (
 	"os"
 	"runtime"
 	"strings"
+
+	"moshiro/internal/buildinfo"
 )
 
 const (
 	RuntimeDirect    = "direct"
 	RuntimeManaged   = "managed"
 	RuntimeContainer = "container"
+
+	EnvDevelopment = "development"
+	EnvProduction  = "production"
 )
 
 type RuntimeInfo struct {
 	Mode   string `json:"mode"`
+	Env    string `json:"env"`
 	OS     string `json:"os"`
 	Arch   string `json:"arch"`
 	Go     string `json:"go"`
@@ -23,6 +29,7 @@ type RuntimeInfo struct {
 func DetectRuntime() RuntimeInfo {
 	info := RuntimeInfo{
 		Mode: RuntimeDirect,
+		Env:  detectEnv(),
 		OS:   runtime.GOOS,
 		Arch: runtime.GOARCH,
 		Go:   runtime.Version(),
@@ -31,6 +38,9 @@ func DetectRuntime() RuntimeInfo {
 		switch override {
 		case RuntimeContainer, RuntimeManaged, RuntimeDirect:
 			info.Mode = override
+			if engine := strings.TrimSpace(os.Getenv("MOSHIRO_ENGINE")); engine != "" {
+				info.Engine = engine
+			}
 			return info
 		}
 	}
@@ -49,5 +59,30 @@ func DetectRuntime() RuntimeInfo {
 		info.Engine = "systemd"
 		return info
 	}
+	if xpc := os.Getenv("XPC_SERVICE_NAME"); xpc != "" && xpc != "0" {
+		info.Mode = RuntimeManaged
+		info.Engine = "launchd"
+		return info
+	}
+	if _, err := os.Stat("/etc/openwrt_release"); err == nil {
+		if _, err := os.Stat("/sbin/procd"); err == nil {
+			info.Mode = RuntimeManaged
+			info.Engine = "procd"
+			return info
+		}
+	}
 	return info
+}
+
+func detectEnv() string {
+	switch strings.ToLower(strings.TrimSpace(os.Getenv("MOSHIRO_ENV"))) {
+	case "dev", "development":
+		return EnvDevelopment
+	case "prod", "production":
+		return EnvProduction
+	}
+	if buildinfo.Version == "" || buildinfo.Version == "dev" {
+		return EnvDevelopment
+	}
+	return EnvProduction
 }

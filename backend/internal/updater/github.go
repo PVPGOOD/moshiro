@@ -1,0 +1,225 @@
+package updater
+
+import (
+	"archive/tar"
+	"archive/zip"
+	"bufio"
+	"compress/gzip"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+)
+
+const defaultReleaseAPI = "https://api.github.com/repos/PVPGOOD/moshiro/releases/latest"
+
+type releaseAsset struct {
+	Name               string `json:"name"`
+	BrowserDownloadURL string `json:"browser_download_url"`
+}
+
+type githubRelease struct {
+	TagName     string         `json:"tag_name"`
+	HTMLURL     string         `json:"html_url"`
+	PublishedAt string         `json:"published_at"`
+	Assets      []releaseAsset `json:"assets"`
+}
+
+func assetName(goos, goarch string) string {
+	ext := "tar.gz"
+	if goos == "windows" {
+		ext = "zip"
+	}
+	return fmt.Sprintf("moshiro-%s-%s.%s", goos, goarch, ext)
+}
+
+func fetchLatestRelease(ctx context.Context, client *http.Client, endpoint string) (githubRelease, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
+	if err != nil {
+		return githubRelease{}, err
+	}
+	req.Header.Set("Accept", "application/vnd.github+json")
+	req.Header.Set("User-Agent", "moshiro-updater")
+	res, err := client.Do(req)
+	if err != nil {
+		return githubRelease{}, err
+	}
+	defer res.Body.Close()
+	if res.StatusCode != http.StatusOK {
+		return githubRelease{}, fmt.Errorf("release check returned HTTP %d", res.StatusCode)
+	}
+	var rel githubRelease
+	if err := json.NewDecoder(io.LimitReader(res.Body, 1<<20)).Decode(&rel); err != nil {
+		return githubRelease{}, err
+	}
+	return rel, nil
+}
+
+func findAsset(rel githubRelease, name string) (string, bool) {
+	for _, a := range rel.Assets {
+		if a.Name == name && a.BrowserDownloadURL != "" {
+			return a.BrowserDownloadURL, true
+		}
+	}
+	return "", false
+}
+
+func fetchExpectedChecksum(ctx context.Context, client *http.Client, url, targetAsset string) (string, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	if err != nil {
+		return "", err
+	}
+	req.Header.Set("User-Agent", "moshiro-updater")
+	res, err := client.Do(req)
+	if err != nil {
+		return "", err
+	}
+	defer res.Body.Close()
+	if res.StatusCode != http.StatusOK {
+		return "", fmt.Errorf("checksum fetch returned HTTP %d", res.StatusCode)
+	}
+	scanner := bufio.NewScanner(io.LimitReader(res.Body, 1<<20))
+	for scanner.Scan() {
+		fields := strings.Fields(scanner.Text())
+		if len(fields) >= 2 && strings.TrimPrefix(fields[1], "*") == targetAsset {
+			return strings.ToLower(fields[0]), nil
+		}
+	}
+	if err := scanner.Err(); err != nil {
+		return "", err
+	}
+	return "", fmt.Errorf("checksum entry missing for %s", targetAsset)
+}
+
+func extractBinary(archivePath, binaryName, dst string) error {
+	if strings.HasSuffix(archivePath, ".zip") {
+		return extractFromZip(archivePath, binaryName, dst)
+	}
+	return extractFromTarGz(archivePath, binaryName, dst)
+}
+
+func extractFromTarGz(archivePath, binaryName, dst string) error {
+	file, err := os.Open(archivePath)
+	if err != nil {
+		return err
+	}
+	defer file.Close()
+	gz, err := gzip.NewReader(file)
+	if err != nil {
+		return err
+	}
+	defer gz.Close()
+	tr := tar.NewReader(gz)
+	for {
+		hdr, err := tr.Next()
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			return err
+		}
+		if filepath.Base(hdr.Name) == binaryName && hdr.Typeflag == tar.TypeReg {
+			return writeExecutable(tr, dst)
+		}
+	}
+	return fmt.Errorf("binary %s not found in archive", binaryName)
+}
+
+func extractFromZip(archivePath, binaryName, dst string) error {
+	zr, err := zip.OpenReader(archivePath)
+	if err != nil {
+		return err
+	}
+	defer zr.Close()
+	for _, f := range zr.File {
+		if filepath.Base(f.Name) == binaryName {
+			rc, err := f.Open()
+			if err != nil {
+				return err
+			}
+			err = writeExecutable(rc, dst)
+			rc.Close()
+			return err
+		}
+	}
+	return fmt.Errorf("binary %s not found in archive", binaryName)
+}
+
+func extractDirTarGz(archivePath, dstDir string) error {
+	file, err := os.Open(archivePath)
+	if err != nil {
+		return err
+	}
+	defer file.Close()
+	gz, err := gzip.NewReader(file)
+	if err != nil {
+		return err
+	}
+	defer gz.Close()
+	if err := os.RemoveAll(dstDir); err != nil {
+		return err
+	}
+	if err := os.MkdirAll(dstDir, 0o755); err != nil {
+		return err
+	}
+	tr := tar.NewReader(gz)
+	cleanRoot := filepath.Clean(dstDir) + string(os.PathSeparator)
+	for {
+		hdr, err := tr.Next()
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			return err
+		}
+		rel := filepath.Clean(hdr.Name)
+		if rel == "." || strings.HasPrefix(rel, "..") {
+			continue
+		}
+		target := filepath.Join(dstDir, rel)
+		if !strings.HasPrefix(filepath.Clean(target)+string(os.PathSeparator), cleanRoot) && filepath.Clean(target) != filepath.Clean(dstDir) {
+			continue
+		}
+		switch hdr.Typeflag {
+		case tar.TypeDir:
+			if err := os.MkdirAll(target, 0o755); err != nil {
+				return err
+			}
+		case tar.TypeReg:
+			if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
+				return err
+			}
+			out, err := os.OpenFile(target, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o644)
+			if err != nil {
+				return err
+			}
+			_, copyErr := io.Copy(out, io.LimitReader(tr, 64<<20))
+			closeErr := out.Close()
+			if copyErr != nil {
+				return copyErr
+			}
+			if closeErr != nil {
+				return closeErr
+			}
+		}
+	}
+	return nil
+}
+
+func writeExecutable(r io.Reader, dst string) error {
+	out, err := os.OpenFile(dst, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o755)
+	if err != nil {
+		return err
+	}
+	_, copyErr := io.Copy(out, io.LimitReader(r, 128<<20))
+	closeErr := out.Close()
+	if copyErr != nil {
+		return copyErr
+	}
+	return closeErr
+}

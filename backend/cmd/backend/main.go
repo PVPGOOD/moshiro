@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -13,6 +14,7 @@ import (
 	"moshiro/backend/internal/console"
 	"moshiro/backend/internal/logging"
 	"moshiro/backend/internal/system"
+	"moshiro/backend/internal/updater"
 	"moshiro/internal/buildinfo"
 )
 
@@ -30,6 +32,17 @@ func main() {
 		}
 	}
 
+	exePath, _ := os.Executable()
+	rtMode := system.DetectRuntime().Mode
+	if rolled, target, err := updater.CheckBootGuard(exePath, *webDir, 3); err != nil {
+		slog.Error("boot guard check failed", "error", err)
+	} else if rolled {
+		slog.Warn("rolled back broken update", "target_version", target)
+		updater.ScheduleRestart(exePath, rtMode, nil)
+		select {}
+	}
+	updater.StartHealthyTimer(exePath, 30*time.Second)
+
 	management, err := console.Open(*dbPath, *secureCookies)
 	if err != nil {
 		fatal(err)
@@ -45,6 +58,14 @@ func main() {
 		ReadTimeout:       10 * time.Second,
 		IdleTimeout:       time.Minute,
 	}
+	management.ConfigureUpdater(*webDir, func() {
+		updater.ScheduleRestart(exePath, rtMode, func() {
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			_ = server.Shutdown(ctx)
+			_ = management.Close()
+		})
+	})
 	info := buildinfo.Get()
 	slog.Info("backend listening", "address", *listen, "state", management.SystemState(),
 		"version", info.Version, "commit", info.Commit, "build_time", info.BuildTime)
