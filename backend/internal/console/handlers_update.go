@@ -23,9 +23,26 @@ func (c *Console) checkUpdate(r *http.Request) (httpx.Result, error) {
 	return httpx.OK(snap), nil
 }
 
+func (c *Console) downloadUpdate(r *http.Request) (httpx.Result, error) {
+	snap, err := c.updater.StartDownload()
+	if err != nil {
+		switch {
+		case errors.Is(err, updater.ErrContainerMode):
+			return httpx.Result{}, httpx.NewError(http.StatusConflict, "container_update_manual")
+		case errors.Is(err, updater.ErrNoUpdate):
+			return httpx.Result{}, httpx.NewError(http.StatusConflict, "no_update_available")
+		case errors.Is(err, updater.ErrBusy):
+			return httpx.Result{}, httpx.ErrTooManyRequests
+		default:
+			return httpx.OK(snap), nil
+		}
+	}
+	return httpx.OK(snap), nil
+}
+
 func (c *Console) applyUpdate(r *http.Request) (httpx.Result, error) {
 	p, _ := httpx.PrincipalFrom(r.Context())
-	snap, err := c.updater.Apply(r.Context())
+	snap, err := c.updater.StartApply()
 	if err != nil {
 		switch {
 		case errors.Is(err, updater.ErrContainerMode):

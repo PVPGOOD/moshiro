@@ -29,6 +29,7 @@ type Config struct {
 	BinaryPath     string
 	BinaryName     string
 	WebDir         string
+	AdminWebDir    string
 	ReleaseAPI     string
 	Workers        int
 	Client         *http.Client
@@ -47,8 +48,10 @@ type Service struct {
 	snapshot        update.Snapshot
 	downloadURL     string
 	webDisplayURL   string
+	webAdminURL     string
 	checksumURL     string
 	publishedAt     string
+	downloadedPath  string
 }
 
 func New(cfg Config) *Service {
@@ -152,6 +155,7 @@ func (s *Service) Check(ctx context.Context) (update.Snapshot, error) {
 	asset := assetName(runtime.GOOS, runtime.GOARCH)
 	downloadURL, _ := findAsset(rel, asset)
 	webDisplayURL, _ := findAsset(rel, "moshiro-web-display.tar.gz")
+	webAdminURL, _ := findAsset(rel, "moshiro-web-admin.tar.gz")
 	checksumURL, _ := findAsset(rel, "SHA256SUMS")
 
 	s.mu.Lock()
@@ -167,8 +171,17 @@ func (s *Service) Check(ctx context.Context) (update.Snapshot, error) {
 	s.snapshot.TotalBytes = 0
 	s.downloadURL = downloadURL
 	s.webDisplayURL = webDisplayURL
+	s.webAdminURL = webAdminURL
 	s.checksumURL = checksumURL
 	s.publishedAt = rel.PublishedAt
+	if s.downloadedPath != "" {
+		if _, err := os.Stat(s.downloadedPath); err == nil && s.snapshot.TargetVersion == rel.TagName && update.CompareVersions(rel.TagName, s.cfg.CurrentVersion) > 0 {
+			s.snapshot.Progress = 100
+			s.setState(update.StatePending, "已下载并校验完成，等待安装")
+			return s.snapshot, nil
+		}
+		s.downloadedPath = ""
+	}
 
 	if update.CompareVersions(rel.TagName, s.cfg.CurrentVersion) > 0 {
 		s.setState(update.StateAvailable, "发现新版本 "+rel.TagName)
@@ -176,6 +189,234 @@ func (s *Service) Check(ctx context.Context) (update.Snapshot, error) {
 		s.setState(update.StateHealthy, "当前已是最新版本")
 	}
 	return s.snapshot, nil
+}
+
+// StartDownload begins downloading and verifying the target release archive in the background.
+// When complete it leaves the updater in StatePending so the operator decides when to install.
+func (s *Service) StartDownload() (update.Snapshot, error) {
+	if s.cfg.RuntimeMode == "container" {
+		return s.Status(), ErrContainerMode
+	}
+	s.mu.Lock()
+	if s.busy {
+		s.mu.Unlock()
+		return s.Status(), ErrBusy
+	}
+	if s.downloadURL == "" || update.CompareVersions(s.snapshot.TargetVersion, s.cfg.CurrentVersion) <= 0 {
+		s.mu.Unlock()
+		return s.Status(), ErrNoUpdate
+	}
+	dlCtx, cancel := context.WithCancel(context.Background())
+	s.busy = true
+	s.pauseRequested = false
+	s.cancelRequested = false
+	s.cancelFn = cancel
+	dlURL := s.downloadURL
+	csURL := s.checksumURL
+	asset := s.snapshot.AssetName
+	s.setState(update.StateDownloading, "正在下载发行包")
+	snap := s.snapshot
+	s.mu.Unlock()
+
+	go func() {
+		defer func() {
+			cancel()
+			s.mu.Lock()
+			s.busy = false
+			s.cancelFn = nil
+			s.mu.Unlock()
+		}()
+		archivePath, err := s.downloadAndVerify(dlCtx, dlURL, csURL, asset)
+		if err != nil {
+			return
+		}
+		s.mu.Lock()
+		s.downloadedPath = archivePath
+		s.snapshot.Progress = 100
+		s.setState(update.StatePending, "已下载并校验完成，等待安装")
+		s.mu.Unlock()
+	}()
+	return snap, nil
+}
+
+// StartApply installs an already downloaded archive in the background, or downloads and installs if needed.
+func (s *Service) StartApply() (update.Snapshot, error) {
+	if s.cfg.RuntimeMode == "container" {
+		return s.Status(), ErrContainerMode
+	}
+	s.mu.Lock()
+	if s.busy {
+		s.mu.Unlock()
+		return s.Status(), ErrBusy
+	}
+	if s.downloadURL == "" || update.CompareVersions(s.snapshot.TargetVersion, s.cfg.CurrentVersion) <= 0 {
+		s.mu.Unlock()
+		return s.Status(), ErrNoUpdate
+	}
+	dlCtx, cancel := context.WithCancel(context.Background())
+	s.busy = true
+	s.pauseRequested = false
+	s.cancelRequested = false
+	s.cancelFn = cancel
+	cached := s.downloadedPath
+	dlURL := s.downloadURL
+	webURL := s.webDisplayURL
+	adminWebURL := s.webAdminURL
+	csURL := s.checksumURL
+	asset := s.snapshot.AssetName
+	targetVersion := s.snapshot.TargetVersion
+	hasCached := false
+	if cached != "" {
+		if _, err := os.Stat(cached); err == nil {
+			hasCached = true
+		}
+	}
+	if hasCached {
+		s.setState(update.StateApplying, "正在替换二进制")
+	} else {
+		s.setState(update.StateDownloading, "正在下载发行包")
+	}
+	snap := s.snapshot
+	s.mu.Unlock()
+
+	go func() {
+		defer func() {
+			cancel()
+			s.mu.Lock()
+			s.busy = false
+			s.cancelFn = nil
+			s.mu.Unlock()
+		}()
+		archivePath := cached
+		if !hasCached {
+			var err error
+			archivePath, err = s.downloadAndVerify(dlCtx, dlURL, csURL, asset)
+			if err != nil {
+				return
+			}
+		}
+		_, _ = s.installArchive(dlCtx, archivePath, webURL, adminWebURL, csURL, targetVersion)
+	}()
+	return snap, nil
+}
+
+func (s *Service) downloadAndVerify(dlCtx context.Context, dlURL, csURL, asset string) (string, error) {
+	stage := s.stagingDir()
+	if err := os.MkdirAll(stage, 0o700); err != nil {
+		_, err = s.fail(err)
+		return "", err
+	}
+	archivePath := filepath.Join(stage, asset)
+	gotSum, err := downloadResumable(dlCtx, s.client, dlURL, archivePath, s.cfg.Workers, func(done, total int64) {
+		s.mu.Lock()
+		s.snapshot.DownloadedBytes = done
+		s.snapshot.TotalBytes = total
+		if total > 0 {
+			pct := int(done * 100 / total)
+			if pct > 100 {
+				pct = 100
+			}
+			s.snapshot.Progress = pct
+		}
+		s.mu.Unlock()
+	})
+	if err != nil {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if s.pauseRequested {
+			s.setState(update.StatePaused, "下载已暂停，可随时继续")
+			return "", err
+		}
+		if s.cancelRequested {
+			cleanupDownload(archivePath)
+			_ = os.RemoveAll(stage)
+			s.downloadedPath = ""
+			s.snapshot.Progress = 0
+			s.snapshot.DownloadedBytes = 0
+			s.snapshot.TotalBytes = 0
+			s.setState(update.StateCancelled, "已取消下载")
+			return "", err
+		}
+		s.setState(update.StateFailed, err.Error())
+		return "", err
+	}
+	if csURL != "" {
+		wantSum, err := fetchExpectedChecksum(dlCtx, s.client, csURL, asset)
+		if err != nil {
+			_, err = s.fail(err)
+			return "", err
+		}
+		if !strings.EqualFold(gotSum, wantSum) {
+			cleanupDownload(archivePath)
+			_ = os.Remove(archivePath)
+			_, err = s.fail(fmt.Errorf("%w: got %s want %s", ErrChecksumFailed, gotSum, wantSum))
+			return "", err
+		}
+	}
+	return archivePath, nil
+}
+
+func (s *Service) replaceWebAsset(ctx context.Context, stage, url, csURL, assetName, targetDir, extractName string) error {
+	if targetDir == "" || url == "" {
+		return nil
+	}
+	archive := filepath.Join(stage, assetName)
+	sum, err := downloadResumable(ctx, s.client, url, archive, s.cfg.Workers, nil)
+	if err != nil {
+		return err
+	}
+	if csURL != "" {
+		want, err := fetchExpectedChecksum(ctx, s.client, csURL, assetName)
+		if err == nil && !strings.EqualFold(sum, want) {
+			return fmt.Errorf("%w: %s got %s want %s", ErrChecksumFailed, assetName, sum, want)
+		}
+	}
+	extracted := filepath.Join(stage, extractName)
+	if err := extractDirTarGz(archive, extracted); err != nil {
+		return err
+	}
+	return ReplaceDir(targetDir, extracted)
+}
+
+func (s *Service) installArchive(ctx context.Context, archivePath, webURL, adminWebURL, csURL, targetVersion string) (update.Snapshot, error) {
+	stage := s.stagingDir()
+	s.mu.Lock()
+	s.setState(update.StateApplying, "正在替换二进制")
+	s.mu.Unlock()
+
+	newBin := filepath.Join(stage, s.cfg.BinaryName)
+	if err := extractBinary(archivePath, s.cfg.BinaryName, newBin); err != nil {
+		return s.fail(err)
+	}
+	if err := ReplaceBinary(s.cfg.BinaryPath, newBin); err != nil {
+		return s.fail(err)
+	}
+	_ = MarkPendingUpdate(s.cfg.BinaryPath, targetVersion)
+	if err := s.replaceWebAsset(ctx, stage, webURL, csURL, "moshiro-web-display.tar.gz", s.cfg.WebDir, "web-display-new"); err != nil {
+		return s.fail(err)
+	}
+	if err := s.replaceWebAsset(ctx, stage, adminWebURL, csURL, "moshiro-web-admin.tar.gz", s.cfg.AdminWebDir, "web-admin-new"); err != nil {
+		return s.fail(err)
+	}
+	_ = os.RemoveAll(stage)
+
+	s.mu.Lock()
+	s.downloadedPath = ""
+	s.snapshot.Progress = 100
+	s.snapshot.PreviousVersion = s.cfg.CurrentVersion
+	s.snapshot.HasBackup = HasBackup(s.cfg.BinaryPath)
+	msg := fmt.Sprintf("已更新到 %s，即将自动重启", targetVersion)
+	if s.cfg.OnRestart == nil {
+		msg = fmt.Sprintf("已更新到 %s，重启进程后生效", targetVersion)
+	}
+	s.setState(update.StateSucceeded, msg)
+	snap := s.snapshot
+	onRestart := s.cfg.OnRestart
+	s.mu.Unlock()
+	if onRestart != nil {
+		onRestart()
+	}
+	return snap, nil
 }
 
 func (s *Service) Apply(ctx context.Context) (update.Snapshot, error) {
@@ -198,6 +439,7 @@ func (s *Service) Apply(ctx context.Context) (update.Snapshot, error) {
 	s.cancelFn = cancel
 	dlURL := s.downloadURL
 	webURL := s.webDisplayURL
+	adminWebURL := s.webAdminURL
 	csURL := s.checksumURL
 	asset := s.snapshot.AssetName
 	targetVersion := s.snapshot.TargetVersion
@@ -211,106 +453,11 @@ func (s *Service) Apply(ctx context.Context) (update.Snapshot, error) {
 		s.mu.Unlock()
 	}()
 
-	stage := s.stagingDir()
-	if err := os.MkdirAll(stage, 0o700); err != nil {
-		return s.fail(err)
-	}
-	archivePath := filepath.Join(stage, asset)
-	gotSum, err := downloadResumable(dlCtx, s.client, dlURL, archivePath, s.cfg.Workers, func(done, total int64) {
-		s.mu.Lock()
-		s.snapshot.DownloadedBytes = done
-		s.snapshot.TotalBytes = total
-		if total > 0 {
-			pct := int(done * 100 / total)
-			if pct > 100 {
-				pct = 100
-			}
-			s.snapshot.Progress = pct
-		}
-		s.mu.Unlock()
-	})
+	archivePath, err := s.downloadAndVerify(dlCtx, dlURL, csURL, asset)
 	if err != nil {
-		s.mu.Lock()
-		defer s.mu.Unlock()
-		if s.pauseRequested {
-			s.setState(update.StatePaused, "下载已暂停，可随时继续")
-			return s.snapshot, nil
-		}
-		if s.cancelRequested {
-			cleanupDownload(archivePath)
-			_ = os.RemoveAll(stage)
-			s.snapshot.Progress = 0
-			s.snapshot.DownloadedBytes = 0
-			s.snapshot.TotalBytes = 0
-			s.setState(update.StateCancelled, "已取消下载")
-			return s.snapshot, nil
-		}
-		s.setState(update.StateFailed, err.Error())
-		return s.snapshot, err
+		return s.Status(), err
 	}
-
-	if csURL != "" {
-		wantSum, err := fetchExpectedChecksum(ctx, s.client, csURL, asset)
-		if err != nil {
-			return s.fail(err)
-		}
-		if !strings.EqualFold(gotSum, wantSum) {
-			cleanupDownload(archivePath)
-			_ = os.Remove(archivePath)
-			return s.fail(fmt.Errorf("%w: got %s want %s", ErrChecksumFailed, gotSum, wantSum))
-		}
-	}
-
-	s.mu.Lock()
-	s.setState(update.StateApplying, "正在替换二进制")
-	s.mu.Unlock()
-
-	newBin := filepath.Join(stage, s.cfg.BinaryName)
-	if err := extractBinary(archivePath, s.cfg.BinaryName, newBin); err != nil {
-		return s.fail(err)
-	}
-	if err := ReplaceBinary(s.cfg.BinaryPath, newBin); err != nil {
-		return s.fail(err)
-	}
-	_ = MarkPendingUpdate(s.cfg.BinaryPath, targetVersion)
-	if s.cfg.WebDir != "" && webURL != "" {
-		webArchive := filepath.Join(stage, "moshiro-web-display.tar.gz")
-		webSum, err := downloadResumable(ctx, s.client, webURL, webArchive, s.cfg.Workers, nil)
-		if err != nil {
-			return s.fail(err)
-		}
-		if csURL != "" {
-			wantWeb, err := fetchExpectedChecksum(ctx, s.client, csURL, "moshiro-web-display.tar.gz")
-			if err == nil && !strings.EqualFold(webSum, wantWeb) {
-				return s.fail(fmt.Errorf("%w: web-display got %s want %s", ErrChecksumFailed, webSum, wantWeb))
-			}
-		}
-		newWeb := filepath.Join(stage, "web-display-new")
-		if err := extractDirTarGz(webArchive, newWeb); err != nil {
-			return s.fail(err)
-		}
-		if err := ReplaceDir(s.cfg.WebDir, newWeb); err != nil {
-			return s.fail(err)
-		}
-	}
-	_ = os.RemoveAll(stage)
-
-	s.mu.Lock()
-	s.snapshot.Progress = 100
-	s.snapshot.PreviousVersion = s.cfg.CurrentVersion
-	s.snapshot.HasBackup = HasBackup(s.cfg.BinaryPath)
-	msg := fmt.Sprintf("已更新到 %s，即将自动重启", targetVersion)
-	if s.cfg.OnRestart == nil {
-		msg = fmt.Sprintf("已更新到 %s，重启进程后生效", targetVersion)
-	}
-	s.setState(update.StateSucceeded, msg)
-	snap := s.snapshot
-	onRestart := s.cfg.OnRestart
-	s.mu.Unlock()
-	if onRestart != nil {
-		onRestart()
-	}
-	return snap, nil
+	return s.installArchive(dlCtx, archivePath, webURL, adminWebURL, csURL, targetVersion)
 }
 
 func (s *Service) Pause() (update.Snapshot, error) {
@@ -339,6 +486,7 @@ func (s *Service) Cancel() (update.Snapshot, error) {
 	}
 	stage := s.stagingDir()
 	_ = os.RemoveAll(stage)
+	s.downloadedPath = ""
 	s.snapshot.Progress = 0
 	s.snapshot.DownloadedBytes = 0
 	s.snapshot.TotalBytes = 0

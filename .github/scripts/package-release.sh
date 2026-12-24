@@ -54,6 +54,7 @@ for target in linux/amd64 linux/arm64 windows/amd64 windows/arm64; do
 done
 
 tar -czf "$output_dir/moshiro-web-display.tar.gz" -C web/display/dist .
+tar -czf "$output_dir/moshiro-web-admin.tar.gz" -C web/admin/dist .
 
 (
   cd "$output_dir"

@@ -67,13 +67,14 @@ func (c *Console) SystemState() string { return c.system.State() }
 
 func (c *Console) OriginGuard(next http.Handler) http.Handler { return c.system.OriginGuard(next) }
 
-func (c *Console) ConfigureUpdater(webDir string, onRestart func()) {
+func (c *Console) ConfigureUpdater(webDir, adminWebDir string, onRestart func()) {
 	exePath, _ := os.Executable()
 	c.updater = updater.New(updater.Config{
 		CurrentVersion: buildinfo.Version,
 		RuntimeMode:    system.DetectRuntime().Mode,
 		BinaryPath:     exePath,
 		WebDir:         webDir,
+		AdminWebDir:    adminWebDir,
 		OnRestart:      onRestart,
 	})
 }
@@ -123,9 +124,10 @@ func (c *Console) Mount(api *http.ServeMux) {
 		httpx.Endpoint{Method: "DELETE", Path: "/api/v1/admin/members/{id}", Policy: httpx.Policy{Role: adminRole, RateLimit: httpx.RateWrite, StepUp: true}, Handler: c.deleteMember},
 		httpx.Endpoint{Method: "GET", Path: "/api/v1/admin/update", Policy: httpx.Policy{Role: adminRole, RateLimit: httpx.RateRead}, Handler: c.updateStatus},
 		httpx.Endpoint{Method: "POST", Path: "/api/v1/admin/update/check", Policy: httpx.Policy{Role: adminRole, RateLimit: httpx.RateWrite}, Handler: c.checkUpdate},
+		httpx.Endpoint{Method: "POST", Path: "/api/v1/admin/update/download", Policy: httpx.Policy{Role: adminRole, RateLimit: httpx.RateWrite}, Handler: c.downloadUpdate},
 		httpx.Endpoint{Method: "POST", Path: "/api/v1/admin/update/apply", Policy: httpx.Policy{Role: adminRole, RateLimit: httpx.RateWrite, StepUp: true}, Handler: c.applyUpdate},
 		httpx.Endpoint{Method: "POST", Path: "/api/v1/admin/update/pause", Policy: httpx.Policy{Role: adminRole, RateLimit: httpx.RateWrite}, Handler: c.pauseUpdate},
-		httpx.Endpoint{Method: "POST", Path: "/api/v1/admin/update/resume", Policy: httpx.Policy{Role: adminRole, RateLimit: httpx.RateWrite, StepUp: true}, Handler: c.applyUpdate},
+		httpx.Endpoint{Method: "POST", Path: "/api/v1/admin/update/resume", Policy: httpx.Policy{Role: adminRole, RateLimit: httpx.RateWrite}, Handler: c.downloadUpdate},
 		httpx.Endpoint{Method: "POST", Path: "/api/v1/admin/update/cancel", Policy: httpx.Policy{Role: adminRole, RateLimit: httpx.RateWrite}, Handler: c.cancelUpdate},
 		httpx.Endpoint{Method: "POST", Path: "/api/v1/admin/update/agents-pause", Policy: httpx.Policy{Role: adminRole, RateLimit: httpx.RateWrite}, Handler: c.setAgentsPaused},
 		httpx.Endpoint{Method: "POST", Path: "/api/v1/admin/update/rollback", Policy: httpx.Policy{Role: adminRole, RateLimit: httpx.RateWrite, StepUp: true}, Handler: c.rollbackUpdate},

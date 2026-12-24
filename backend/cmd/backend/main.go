@@ -22,6 +22,7 @@ func main() {
 	slog.SetDefault(slog.New(slog.NewJSONHandler(os.Stderr, nil)))
 	listen := flag.String("listen", "127.0.0.1:8080", "HTTP listen address")
 	webDir := flag.String("web-dir", "", "directory containing the built display frontend")
+	adminWebDir := flag.String("admin-web-dir", "", "optional directory containing the built admin frontend for updater replacement")
 	dbPath := flag.String("db", "data/moshiro.db", "SQLite database file")
 	secureCookies := flag.Bool("secure-cookies", true, "require HTTPS for browser session cookies")
 	flag.Parse()
@@ -58,7 +59,14 @@ func main() {
 		ReadTimeout:       10 * time.Second,
 		IdleTimeout:       time.Minute,
 	}
-	management.ConfigureUpdater(*webDir, func() {
+	resolvedAdminWeb := *adminWebDir
+	if resolvedAdminWeb == "" && *webDir != "" {
+		sibling := filepath.Join(filepath.Dir(*webDir), "admin")
+		if _, err := os.Stat(filepath.Join(sibling, "index.html")); err == nil {
+			resolvedAdminWeb = sibling
+		}
+	}
+	management.ConfigureUpdater(*webDir, resolvedAdminWeb, func() {
 		updater.ScheduleRestart(exePath, rtMode, func() {
 			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 			defer cancel()
