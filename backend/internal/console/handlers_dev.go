@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"moshiro/backend/internal/agent"
 	"moshiro/backend/internal/apikey"
 	"moshiro/backend/internal/httpx"
 	"moshiro/backend/internal/mcp"
@@ -475,6 +476,224 @@ func (c *Console) buildMCPServer() *mcp.Server {
 			InputSchema: objSchema(map[string]any{}),
 			Call: func(_ context.Context, _ apikey.Key, _ map[string]any) (any, error) {
 				return c.notify.ClearPending(), nil
+			},
+		},
+
+		// 节点与测量
+		mcp.Tool{
+			Name:        "agents_list",
+			Description: "列出所有 Agent 节点的状态、工作态、版本、运行环境与配置",
+			Scope:       apikey.ScopeAgentsRead,
+			Group:       "agents",
+			GroupLabel:  "节点与测量",
+			InputSchema: objSchema(map[string]any{}),
+			Call: func(ctx context.Context, _ apikey.Key, _ map[string]any) (any, error) {
+				return c.agents.ListNodes(ctx)
+			},
+		},
+		mcp.Tool{
+			Name:        "agents_create",
+			Description: "预登记新节点并返回 15 分钟一次性安装指令（sh / PowerShell）",
+			Scope:       apikey.ScopeAgentsWrite,
+			Group:       "agents",
+			GroupLabel:  "节点与测量",
+			InputSchema: objSchema(map[string]any{
+				"name":             map[string]any{"type": "string", "description": "节点名称"},
+				"region":           map[string]any{"type": "string", "description": "区域标签"},
+				"probe_host":       map[string]any{"type": "string", "description": "探测地址"},
+				"probe_port":       map[string]any{"type": "number", "description": "探测端口，默认 19400"},
+				"heartbeat_sec":    map[string]any{"type": "number", "description": "心跳间隔秒"},
+				"max_bandwidth_mb": map[string]any{"type": "number", "description": "带宽上限 MB/s"},
+				"max_concurrency":  map[string]any{"type": "number", "description": "并发上限"},
+			}),
+			Call: func(ctx context.Context, key apikey.Key, args map[string]any) (any, error) {
+				created, err := c.agents.CreateNode(ctx, c.notify.AdminOrigin(), agent.CreateNodeInput{
+					Name:           strArg(args, "name", ""),
+					Region:         strArg(args, "region", ""),
+					ProbeHost:      strArg(args, "probe_host", ""),
+					ProbePort:      intArg(args, "probe_port", 19400),
+					HeartbeatSec:   intArg(args, "heartbeat_sec", 15),
+					MaxBandwidthMB: intArg(args, "max_bandwidth_mb", 100),
+					MaxConcurrency: intArg(args, "max_concurrency", 2),
+				})
+				if err != nil {
+					return nil, err
+				}
+				_ = c.audit.Record(ctx, nil, auditEvent{Action: "agent_created", Actor: "key:" + key.Name, Target: created.Node.Name, Detail: created.Node.Region})
+				return created, nil
+			},
+		},
+		mcp.Tool{
+			Name:        "agents_update",
+			Description: "更新节点配置（探测地址/端口、带宽/并发、暂停或禁用，并即时同步 WSS）",
+			Scope:       apikey.ScopeAgentsWrite,
+			Group:       "agents",
+			GroupLabel:  "节点与测量",
+			InputSchema: objSchema(map[string]any{
+				"id":               map[string]any{"type": "number", "description": "节点 ID"},
+				"region":           map[string]any{"type": "string", "description": "区域标签"},
+				"probe_host":       map[string]any{"type": "string", "description": "探测地址"},
+				"probe_port":       map[string]any{"type": "number", "description": "探测端口"},
+				"heartbeat_sec":    map[string]any{"type": "number", "description": "心跳间隔秒"},
+				"max_bandwidth_mb": map[string]any{"type": "number", "description": "带宽上限 MB/s"},
+				"max_concurrency":  map[string]any{"type": "number", "description": "并发上限"},
+				"paused":           map[string]any{"type": "boolean", "description": "是否暂停采样"},
+				"disabled":         map[string]any{"type": "boolean", "description": "是否禁用节点"},
+			}),
+			Call: func(ctx context.Context, key apikey.Key, args map[string]any) (any, error) {
+				id := int64(intArg(args, "id", 0))
+				if id <= 0 {
+					return nil, errors.New("valid node id is required")
+				}
+				var in agent.UpdateNodeInput
+				if v, ok := args["region"].(string); ok {
+					in.Region = &v
+				}
+				if v, ok := args["probe_host"].(string); ok {
+					in.ProbeHost = &v
+				}
+				if v, ok := args["probe_port"].(float64); ok {
+					p := int(v)
+					in.ProbePort = &p
+				}
+				if v, ok := args["heartbeat_sec"].(float64); ok {
+					p := int(v)
+					in.HeartbeatSec = &p
+				}
+				if v, ok := args["max_bandwidth_mb"].(float64); ok {
+					p := int(v)
+					in.MaxBandwidthMB = &p
+				}
+				if v, ok := args["max_concurrency"].(float64); ok {
+					p := int(v)
+					in.MaxConcurrency = &p
+				}
+				if v, ok := args["paused"].(bool); ok {
+					in.Paused = &v
+				}
+				if v, ok := args["disabled"].(bool); ok {
+					in.Disabled = &v
+				}
+				updated, err := c.agents.UpdateNode(ctx, id, in)
+				if err != nil {
+					return nil, err
+				}
+				if updated.Disabled {
+					c.agentHub.Disconnect(updated.ID)
+				} else {
+					c.agentHub.PushConfig(ctx, updated)
+				}
+				_ = c.audit.Record(ctx, nil, auditEvent{Action: "agent_updated", Actor: "key:" + key.Name, Target: updated.Name, Detail: updated.StateLabel})
+				return updated, nil
+			},
+		},
+		mcp.Tool{
+			Name:        "agents_rotate_token",
+			Description: "为节点重新签发一次性安装认领令牌并返回一键指令",
+			Scope:       apikey.ScopeAgentsWrite,
+			Group:       "agents",
+			GroupLabel:  "节点与测量",
+			InputSchema: objSchema(map[string]any{
+				"id": map[string]any{"type": "number", "description": "节点 ID"},
+			}),
+			Call: func(ctx context.Context, key apikey.Key, args map[string]any) (any, error) {
+				id := int64(intArg(args, "id", 0))
+				if id <= 0 {
+					return nil, errors.New("valid node id is required")
+				}
+				created, err := c.agents.RotateToken(ctx, c.notify.AdminOrigin(), id)
+				if err != nil {
+					return nil, err
+				}
+				_ = c.audit.Record(ctx, nil, auditEvent{Action: "agent_token_rotated", Actor: "key:" + key.Name, Target: created.Node.Name})
+				return created, nil
+			},
+		},
+		mcp.Tool{
+			Name:        "agents_tasks_list",
+			Description: "列出所有节点互测任务（源/目标节点、协议、周期与状态）",
+			Scope:       apikey.ScopeAgentsRead,
+			Group:       "agents",
+			GroupLabel:  "节点与测量",
+			InputSchema: objSchema(map[string]any{}),
+			Call: func(ctx context.Context, _ apikey.Key, _ map[string]any) (any, error) {
+				return c.agents.ListTasks(ctx)
+			},
+		},
+		mcp.Tool{
+			Name:        "agents_task_create",
+			Description: "创建节点之间的 TCP / QUIC 双向互测任务",
+			Scope:       apikey.ScopeAgentsWrite,
+			Group:       "agents",
+			GroupLabel:  "节点与测量",
+			InputSchema: objSchema(map[string]any{
+				"name":            map[string]any{"type": "string", "description": "任务名称"},
+				"source_agent_id": map[string]any{"type": "number", "description": "源节点 ID"},
+				"target_agent_id": map[string]any{"type": "number", "description": "目标节点 ID"},
+				"protocol":        map[string]any{"type": "string", "description": "tcp / quic / both"},
+				"bidirectional":   map[string]any{"type": "boolean", "description": "是否双向测量"},
+				"interval_sec":    map[string]any{"type": "number", "description": "周期秒，0 为手动"},
+				"duration_sec":    map[string]any{"type": "number", "description": "单次时长秒"},
+				"max_bytes_mb":    map[string]any{"type": "number", "description": "流量上限 MB"},
+			}),
+			Call: func(ctx context.Context, key apikey.Key, args map[string]any) (any, error) {
+				task, err := c.agents.CreateTask(ctx, agent.CreateTaskInput{
+					Name:          strArg(args, "name", ""),
+					SourceAgentID: int64(intArg(args, "source_agent_id", 0)),
+					TargetAgentID: int64(intArg(args, "target_agent_id", 0)),
+					Protocol:      strArg(args, "protocol", agent.ProtocolBoth),
+					Bidirectional: boolArg(args, "bidirectional"),
+					IntervalSec:   intArg(args, "interval_sec", 300),
+					DurationSec:   intArg(args, "duration_sec", 10),
+					MaxBytesMB:    intArg(args, "max_bytes_mb", 64),
+				})
+				if err != nil {
+					return nil, err
+				}
+				_ = c.audit.Record(ctx, nil, auditEvent{Action: "agent_task_created", Actor: "key:" + key.Name, Target: task.SourceAgentName + " -> " + task.TargetAgentName, Detail: task.Protocol})
+				return task, nil
+			},
+		},
+		mcp.Tool{
+			Name:        "agents_task_toggle",
+			Description: "启用或暂停指定节点互测任务",
+			Scope:       apikey.ScopeAgentsWrite,
+			Group:       "agents",
+			GroupLabel:  "节点与测量",
+			InputSchema: objSchema(map[string]any{
+				"id":      map[string]any{"type": "number", "description": "任务 ID"},
+				"enabled": map[string]any{"type": "boolean", "description": "true 启用，false 暂停"},
+			}),
+			Call: func(ctx context.Context, key apikey.Key, args map[string]any) (any, error) {
+				id := int64(intArg(args, "id", 0))
+				if id <= 0 {
+					return nil, errors.New("valid task id is required")
+				}
+				enabled := boolArg(args, "enabled")
+				task, err := c.agents.UpdateTask(ctx, id, agent.UpdateTaskInput{Enabled: &enabled})
+				if err != nil {
+					return nil, err
+				}
+				_ = c.audit.Record(ctx, nil, auditEvent{Action: "agent_task_updated", Actor: "key:" + key.Name, Target: task.Name, Detail: task.StatusLabel})
+				return task, nil
+			},
+		},
+		mcp.Tool{
+			Name:        "agents_results_list",
+			Description: "查询节点互测的 TCP / QUIC 探测结果（含建连耗时、吞吐、RTT、窗口与丢包）",
+			Scope:       apikey.ScopeAgentsRead,
+			Group:       "agents",
+			GroupLabel:  "节点与测量",
+			InputSchema: objSchema(map[string]any{
+				"task_id": map[string]any{"type": "number", "description": "可选：按任务 ID 筛选"},
+				"limit":   map[string]any{"type": "number", "description": "返回条数，默认 50"},
+			}),
+			Call: func(ctx context.Context, _ apikey.Key, args map[string]any) (any, error) {
+				items, err := c.agents.ListProbeResults(ctx, int64(intArg(args, "task_id", 0)), intArg(args, "limit", 50))
+				if err != nil {
+					return nil, err
+				}
+				return map[string]any{"items": items}, nil
 			},
 		},
 	)

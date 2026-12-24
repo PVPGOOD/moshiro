@@ -1,0 +1,318 @@
+package console
+
+import (
+	"errors"
+	"net/http"
+	"strconv"
+	"strings"
+
+	"moshiro/backend/internal/agent"
+	"moshiro/backend/internal/httpx"
+)
+
+func (c *Console) requestOrigin(r *http.Request) string {
+	if origin := strings.TrimSpace(c.notify.AdminOrigin()); origin != "" {
+		return origin
+	}
+	scheme := "http"
+	if r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https") {
+		scheme = "https"
+	}
+	host := r.Host
+	if host == "" {
+		host = "127.0.0.1:8080"
+	}
+	return scheme + "://" + host
+}
+
+func (c *Console) agentInstallScript(w http.ResponseWriter, r *http.Request) {
+	rawToken := r.PathValue("token")
+	isPS := strings.HasSuffix(rawToken, ".ps1")
+	token := strings.TrimSuffix(rawToken, ".ps1")
+	ok, err := c.agents.HasToken(r.Context(), token)
+	if err != nil {
+		http.Error(w, "internal error", http.StatusInternalServerError)
+		return
+	}
+	if !ok {
+		http.Error(w, "invalid or expired token", http.StatusNotFound)
+		return
+	}
+	origin := c.requestOrigin(r)
+	if isPS {
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		_, _ = w.Write([]byte(agent.RenderPowerShellScript(origin, token)))
+		return
+	}
+	w.Header().Set("Content-Type", "text/x-shellscript; charset=utf-8")
+	_, _ = w.Write([]byte(agent.RenderShellScript(origin, token)))
+}
+
+func (c *Console) enrollAgent(r *http.Request) (httpx.Result, error) {
+	var input agent.EnrollInput
+	if err := httpx.DecodeJSON(r, &input, 4096); err != nil {
+		return httpx.Result{}, err
+	}
+	res, err := c.agents.Enroll(r.Context(), input)
+	if err != nil {
+		switch {
+		case errors.Is(err, agent.ErrInvalidToken):
+			return httpx.Result{}, httpx.NewError(http.StatusUnauthorized, "invalid_request")
+		case errors.Is(err, agent.ErrDisabled):
+			return httpx.Result{}, httpx.NewError(http.StatusForbidden, "forbidden")
+		default:
+			return httpx.Result{}, err
+		}
+	}
+	_ = c.audit.Record(r.Context(), nil, auditEvent{
+		Action: "agent_enrolled",
+		Actor:  "agent:" + res.Name,
+		Target: res.Name,
+		Detail: input.OS + "/" + input.Arch,
+	})
+	return httpx.OK(res), nil
+}
+
+func (c *Console) listDisplayAgents(r *http.Request) (httpx.Result, error) {
+	view, err := c.agents.ListPublicNodes(r.Context())
+	if err != nil {
+		return httpx.Result{}, err
+	}
+	return httpx.OK(view), nil
+}
+
+func (c *Console) listAgents(r *http.Request) (httpx.Result, error) {
+	view, err := c.agents.ListNodes(r.Context())
+	if err != nil {
+		return httpx.Result{}, err
+	}
+	return httpx.OK(view), nil
+}
+
+func (c *Console) createAgent(r *http.Request) (httpx.Result, error) {
+	actor, err := c.requireAdminActor(r.Context())
+	if err != nil {
+		return httpx.Result{}, err
+	}
+	var input agent.CreateNodeInput
+	if err := httpx.DecodeJSON(r, &input, 4096); err != nil {
+		return httpx.Result{}, err
+	}
+	created, err := c.agents.CreateNode(r.Context(), c.requestOrigin(r), input)
+	if err != nil {
+		switch {
+		case errors.Is(err, agent.ErrBadInput):
+			return httpx.Result{}, httpx.NewError(http.StatusBadRequest, "invalid_request")
+		case errors.Is(err, agent.ErrConflict):
+			return httpx.Result{}, httpx.NewError(http.StatusConflict, "conflict")
+		default:
+			return httpx.Result{}, err
+		}
+	}
+	_ = c.audit.Record(r.Context(), nil, auditEvent{
+		Action: "agent_created",
+		Actor:  actor.Username,
+		Target: created.Node.Name,
+		Detail: created.Node.Region,
+	})
+	return httpx.Created(created), nil
+}
+
+func (c *Console) updateAgent(r *http.Request) (httpx.Result, error) {
+	actor, err := c.requireAdminActor(r.Context())
+	if err != nil {
+		return httpx.Result{}, err
+	}
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil || id <= 0 {
+		return httpx.Result{}, httpx.NewError(http.StatusBadRequest, "invalid_request")
+	}
+	var input agent.UpdateNodeInput
+	if err := httpx.DecodeJSON(r, &input, 4096); err != nil {
+		return httpx.Result{}, err
+	}
+	updated, err := c.agents.UpdateNode(r.Context(), id, input)
+	if err != nil {
+		switch {
+		case errors.Is(err, agent.ErrBadInput):
+			return httpx.Result{}, httpx.NewError(http.StatusBadRequest, "invalid_request")
+		case errors.Is(err, agent.ErrNotFound):
+			return httpx.Result{}, httpx.NewError(http.StatusNotFound, "not_found")
+		case errors.Is(err, agent.ErrConflict):
+			return httpx.Result{}, httpx.NewError(http.StatusConflict, "conflict")
+		default:
+			return httpx.Result{}, err
+		}
+	}
+	if updated.Disabled {
+		c.agentHub.Disconnect(updated.ID)
+	} else {
+		c.agentHub.PushConfig(r.Context(), updated)
+	}
+	_ = c.audit.Record(r.Context(), nil, auditEvent{
+		Action: "agent_updated",
+		Actor:  actor.Username,
+		Target: updated.Name,
+		Detail: updated.StateLabel,
+	})
+	return httpx.OK(updated), nil
+}
+
+func (c *Console) rotateAgentToken(r *http.Request) (httpx.Result, error) {
+	actor, err := c.requireAdminActor(r.Context())
+	if err != nil {
+		return httpx.Result{}, err
+	}
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil || id <= 0 {
+		return httpx.Result{}, httpx.NewError(http.StatusBadRequest, "invalid_request")
+	}
+	created, err := c.agents.RotateToken(r.Context(), c.requestOrigin(r), id)
+	if err != nil {
+		if errors.Is(err, agent.ErrNotFound) {
+			return httpx.Result{}, httpx.NewError(http.StatusNotFound, "not_found")
+		}
+		return httpx.Result{}, err
+	}
+	_ = c.audit.Record(r.Context(), nil, auditEvent{
+		Action: "agent_token_rotated",
+		Actor:  actor.Username,
+		Target: created.Node.Name,
+	})
+	return httpx.OK(created), nil
+}
+
+func (c *Console) deleteAgent(r *http.Request) (httpx.Result, error) {
+	actor, err := c.requireAdminActor(r.Context())
+	if err != nil {
+		return httpx.Result{}, err
+	}
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil || id <= 0 {
+		return httpx.Result{}, httpx.NewError(http.StatusBadRequest, "invalid_request")
+	}
+	node, err := c.agents.GetNode(r.Context(), id)
+	if err != nil {
+		if errors.Is(err, agent.ErrNotFound) {
+			return httpx.Result{}, httpx.NewError(http.StatusNotFound, "not_found")
+		}
+		return httpx.Result{}, err
+	}
+	c.agentHub.Disconnect(id)
+	if err := c.agents.DeleteNode(r.Context(), id); err != nil {
+		return httpx.Result{}, err
+	}
+	_ = c.audit.Record(r.Context(), nil, auditEvent{
+		Action: "agent_deleted",
+		Actor:  actor.Username,
+		Target: node.Name,
+	})
+	return httpx.OK(map[string]any{"status": "ok"}), nil
+}
+
+func (c *Console) listAgentTasks(r *http.Request) (httpx.Result, error) {
+	view, err := c.agents.ListTasks(r.Context())
+	if err != nil {
+		return httpx.Result{}, err
+	}
+	return httpx.OK(view), nil
+}
+
+func (c *Console) createAgentTask(r *http.Request) (httpx.Result, error) {
+	actor, err := c.requireAdminActor(r.Context())
+	if err != nil {
+		return httpx.Result{}, err
+	}
+	var input agent.CreateTaskInput
+	if err := httpx.DecodeJSON(r, &input, 4096); err != nil {
+		return httpx.Result{}, err
+	}
+	task, err := c.agents.CreateTask(r.Context(), input)
+	if err != nil {
+		switch {
+		case errors.Is(err, agent.ErrBadInput):
+			return httpx.Result{}, httpx.NewError(http.StatusBadRequest, "invalid_request")
+		case errors.Is(err, agent.ErrNotFound):
+			return httpx.Result{}, httpx.NewError(http.StatusNotFound, "not_found")
+		default:
+			return httpx.Result{}, err
+		}
+	}
+	_ = c.audit.Record(r.Context(), nil, auditEvent{
+		Action: "agent_task_created",
+		Actor:  actor.Username,
+		Target: task.SourceAgentName + " -> " + task.TargetAgentName,
+		Detail: task.Protocol,
+	})
+	return httpx.Created(task), nil
+}
+
+func (c *Console) updateAgentTask(r *http.Request) (httpx.Result, error) {
+	actor, err := c.requireAdminActor(r.Context())
+	if err != nil {
+		return httpx.Result{}, err
+	}
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil || id <= 0 {
+		return httpx.Result{}, httpx.NewError(http.StatusBadRequest, "invalid_request")
+	}
+	var input agent.UpdateTaskInput
+	if err := httpx.DecodeJSON(r, &input, 4096); err != nil {
+		return httpx.Result{}, err
+	}
+	task, err := c.agents.UpdateTask(r.Context(), id, input)
+	if err != nil {
+		switch {
+		case errors.Is(err, agent.ErrBadInput):
+			return httpx.Result{}, httpx.NewError(http.StatusBadRequest, "invalid_request")
+		case errors.Is(err, agent.ErrTaskNotFound):
+			return httpx.Result{}, httpx.NewError(http.StatusNotFound, "not_found")
+		default:
+			return httpx.Result{}, err
+		}
+	}
+	_ = c.audit.Record(r.Context(), nil, auditEvent{
+		Action: "agent_task_updated",
+		Actor:  actor.Username,
+		Target: task.Name,
+		Detail: task.StatusLabel,
+	})
+	return httpx.OK(task), nil
+}
+
+func (c *Console) listAgentResults(r *http.Request) (httpx.Result, error) {
+	taskID, _ := strconv.ParseInt(r.URL.Query().Get("task_id"), 10, 64)
+	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
+	items, err := c.agents.ListProbeResults(r.Context(), taskID, limit)
+	if err != nil {
+		return httpx.Result{}, err
+	}
+	return httpx.OK(map[string]any{"items": items}), nil
+}
+
+func (c *Console) deleteAgentTask(r *http.Request) (httpx.Result, error) {
+	actor, err := c.requireAdminActor(r.Context())
+	if err != nil {
+		return httpx.Result{}, err
+	}
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil || id <= 0 {
+		return httpx.Result{}, httpx.NewError(http.StatusBadRequest, "invalid_request")
+	}
+	task, err := c.agents.GetTask(r.Context(), id)
+	if err != nil {
+		if errors.Is(err, agent.ErrTaskNotFound) {
+			return httpx.Result{}, httpx.NewError(http.StatusNotFound, "not_found")
+		}
+		return httpx.Result{}, err
+	}
+	if err := c.agents.DeleteTask(r.Context(), id); err != nil {
+		return httpx.Result{}, err
+	}
+	_ = c.audit.Record(r.Context(), nil, auditEvent{
+		Action: "agent_task_deleted",
+		Actor:  actor.Username,
+		Target: task.Name,
+	})
+	return httpx.OK(map[string]any{"status": "ok"}), nil
+}
