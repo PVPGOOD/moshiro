@@ -4,13 +4,16 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"net/http"
 	"os"
 	"time"
 
 	"github.com/alexedwards/scs/v2"
 	"moshiro/backend/internal/httpx"
+	"moshiro/backend/internal/notify"
 	"moshiro/backend/internal/system"
+	"moshiro/backend/internal/traffic"
 	"moshiro/backend/internal/updater"
 	"moshiro/internal/buildinfo"
 )
@@ -18,12 +21,16 @@ import (
 const sessionMember = "member_id"
 
 type Console struct {
-	db       *sql.DB
-	members  memberDirectory
-	audit    auditLog
-	system   *system.Service
-	updater  *updater.Service
-	sessions *scs.SessionManager
+	db             *sql.DB
+	dbPath         string
+	members        memberDirectory
+	audit          auditLog
+	system         *system.Service
+	updater        *updater.Service
+	traffic        *traffic.Store
+	notify         *notify.Service
+	sensitiveRules []traffic.SensitiveRule
+	sessions       *scs.SessionManager
 }
 
 func Open(path string, secureCookies bool) (*Console, error) {
@@ -31,7 +38,27 @@ func Open(path string, secureCookies bool) (*Console, error) {
 	if err != nil {
 		return nil, err
 	}
-	audit := auditLog{db}
+	notifier, err := notify.Open(context.Background(), db)
+	if err != nil {
+		db.Close()
+		return nil, err
+	}
+	audit := auditLog{
+		db: db,
+		onRecord: func(ev auditEvent) {
+			notifier.DispatchAsync(notify.Message{
+				Event:     ev.Action,
+				Label:     ev.ActionLabel,
+				Title:     ev.ActionLabel,
+				Actor:     ev.Actor,
+				Target:    ev.Target,
+				Detail:    ev.Detail,
+				IP:        ev.IP,
+				UA:        ev.UA,
+				RequestID: ev.RequestID,
+			})
+		},
+	}
 	members, err := newMemberDirectory(db, audit)
 	if err != nil {
 		db.Close()
@@ -41,6 +68,9 @@ func Open(path string, secureCookies bool) (*Console, error) {
 	if err != nil {
 		db.Close()
 		return nil, err
+	}
+	if st, err := sys.Status(context.Background()); err == nil {
+		notifier.SetAdminOrigin(st.AdminOrigin)
 	}
 	exePath, _ := os.Executable()
 	upd := updater.New(updater.Config{
@@ -56,7 +86,7 @@ func Open(path string, secureCookies bool) (*Console, error) {
 	sessions.Cookie.SameSite = http.SameSiteLaxMode
 	sessions.Cookie.Secure = secureCookies
 	sessions.Cookie.Persist = false
-	return &Console{db: db, members: members, audit: audit, system: sys, updater: upd, sessions: sessions}, nil
+	return &Console{db: db, dbPath: path, members: members, audit: audit, system: sys, updater: upd, notify: notifier, sessions: sessions}, nil
 }
 
 func (c *Console) Close() error { return c.db.Close() }
@@ -67,6 +97,13 @@ func (c *Console) SystemState() string { return c.system.State() }
 
 func (c *Console) OriginGuard(next http.Handler) http.Handler { return c.system.OriginGuard(next) }
 
+func (c *Console) SetTraffic(store *traffic.Store) {
+	c.traffic = store
+	if store != nil && len(c.sensitiveRules) > 0 {
+		store.SetSensitiveRules(c.sensitiveRules)
+	}
+}
+
 func (c *Console) ConfigureUpdater(webDir, adminWebDir string, onRestart func()) {
 	exePath, _ := os.Executable()
 	c.updater = updater.New(updater.Config{
@@ -75,6 +112,7 @@ func (c *Console) ConfigureUpdater(webDir, adminWebDir string, onRestart func())
 		BinaryPath:     exePath,
 		WebDir:         webDir,
 		AdminWebDir:    adminWebDir,
+		DBPath:         c.dbPath,
 		OnRestart:      onRestart,
 	})
 }
@@ -92,7 +130,28 @@ func (c *Console) Authenticate(r *http.Request) (httpx.Principal, bool, error) {
 	if err != nil {
 		return httpx.Principal{}, false, err
 	}
+	// Session wrapper runs via Router when Auth/Role/StepUp/Session is declared.
 	return httpx.Principal{ID: m.ID, Username: m.Username, Role: m.Role}, true, nil
+}
+
+// requireAdminActor re-verifies the caller's identity and admin role against SQLite
+// at execution time so privileged operations cannot rely solely on entrance middleware.
+func (c *Console) requireAdminActor(ctx context.Context) (member, error) {
+	p, ok := httpx.PrincipalFrom(ctx)
+	if !ok {
+		return member{}, httpx.ErrUnauthorized
+	}
+	m, err := c.members.Get(ctx, p.ID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return member{}, httpx.ErrUnauthorized
+	}
+	if err != nil {
+		return member{}, err
+	}
+	if m.Role != adminRole {
+		return member{}, httpx.ErrForbidden
+	}
+	return m, nil
 }
 
 // Mount registers all auth and admin routes with declarative bottom-layer policies.
@@ -100,36 +159,73 @@ func (c *Console) Mount(api *http.ServeMux) {
 	router := httpx.NewRouter(api, httpx.Config{
 		SessionWrap: c.sessions.LoadAndSave,
 		Auth:        c,
+		OnSensitive: func(r *http.Request, ep httpx.Endpoint, status int, err error) {
+			if err == nil && status < http.StatusBadRequest {
+				return
+			}
+			actor := ""
+			if p, ok := httpx.PrincipalFrom(r.Context()); ok {
+				actor = p.Username
+			}
+			detail := fmt.Sprintf("%s (%d)", ep.Policy.Sensitive.Label, status)
+			_ = c.audit.Record(r.Context(), nil, auditEvent{
+				Action: "sensitive_request_blocked",
+				Actor:  actor,
+				Target: ep.Method + " " + ep.Path,
+				Detail: detail,
+			})
+		},
 	})
 	router.RegisterAll(
 		// Public auth & initialization endpoints
 		httpx.Endpoint{Method: "GET", Path: "/api/v1/auth/status", Policy: httpx.Policy{RateLimit: httpx.RateRead}, Handler: c.systemStatus},
-		httpx.Endpoint{Method: "POST", Path: "/api/v1/auth/initialize", Policy: httpx.Policy{Session: true, RateLimit: httpx.RateAuthStrict, Captcha: true}, Handler: c.initialize},
-		httpx.Endpoint{Method: "POST", Path: "/api/v1/auth/register", Policy: httpx.Policy{RateLimit: httpx.RateAuthStrict, Captcha: true}, Handler: c.register},
-		httpx.Endpoint{Method: "POST", Path: "/api/v1/auth/login", Policy: httpx.Policy{Session: true, RateLimit: httpx.RateAuthStrict, Captcha: true}, Handler: c.login},
+		httpx.Endpoint{Method: "POST", Path: "/api/v1/auth/initialize", Policy: httpx.Policy{Session: true, RateLimit: httpx.RateAuthStrict, Captcha: true, Sensitive: &httpx.Sensitive{Label: "初始化", Tone: "warning"}}, Handler: c.initialize},
+		httpx.Endpoint{Method: "POST", Path: "/api/v1/auth/register", Policy: httpx.Policy{RateLimit: httpx.RateAuthStrict, Captcha: true, Sensitive: &httpx.Sensitive{Label: "注册", Tone: "info"}}, Handler: c.register},
+		httpx.Endpoint{Method: "POST", Path: "/api/v1/auth/login", Policy: httpx.Policy{Session: true, RateLimit: httpx.RateAuthStrict, Captcha: true, Sensitive: &httpx.Sensitive{Label: "登录", Tone: "warning"}}, Handler: c.login},
 		httpx.Endpoint{Method: "POST", Path: "/api/v1/auth/logout", Policy: httpx.Policy{Session: true, RateLimit: httpx.RateWrite}, Handler: c.logout},
 
 		// Authenticated member self-service endpoints
 		httpx.Endpoint{Method: "GET", Path: "/api/v1/auth/me", Policy: httpx.Policy{Auth: true, RateLimit: httpx.RateRead}, Handler: c.me},
 		httpx.Endpoint{Method: "PATCH", Path: "/api/v1/auth/profile", Policy: httpx.Policy{Auth: true, RateLimit: httpx.RateWrite}, Handler: c.updateProfile},
-		httpx.Endpoint{Method: "PATCH", Path: "/api/v1/auth/password", Policy: httpx.Policy{Auth: true, RateLimit: httpx.RateAuthStrict, StepUp: true}, Handler: c.changePassword},
+		httpx.Endpoint{Method: "PATCH", Path: "/api/v1/auth/password", Policy: httpx.Policy{Auth: true, RateLimit: httpx.RateAuthStrict, StepUp: true, Sensitive: &httpx.Sensitive{Label: "改密", Tone: "warning"}}, Handler: c.changePassword},
 
-		// Administrator endpoints
-		httpx.Endpoint{Method: "GET", Path: "/api/v1/admin/healthz", Policy: httpx.Policy{Role: adminRole, RateLimit: httpx.RateRead}, Handler: c.adminHealth},
-		httpx.Endpoint{Method: "GET", Path: "/api/v1/admin/overview", Policy: httpx.Policy{Role: adminRole, RateLimit: httpx.RateRead}, Handler: c.overview},
-		httpx.Endpoint{Method: "GET", Path: "/api/v1/admin/audit", Policy: httpx.Policy{Role: adminRole, RateLimit: httpx.RateRead}, Handler: c.auditEvents},
-		httpx.Endpoint{Method: "GET", Path: "/api/v1/admin/members", Policy: httpx.Policy{Role: adminRole, RateLimit: httpx.RateRead}, Handler: c.listMembers},
-		httpx.Endpoint{Method: "POST", Path: "/api/v1/admin/members", Policy: httpx.Policy{Role: adminRole, RateLimit: httpx.RateWrite}, Handler: c.createMember},
-		httpx.Endpoint{Method: "PATCH", Path: "/api/v1/admin/members/{id}", Policy: httpx.Policy{Role: adminRole, RateLimit: httpx.RateWrite, StepUp: true}, Handler: c.updateMember},
-		httpx.Endpoint{Method: "DELETE", Path: "/api/v1/admin/members/{id}", Policy: httpx.Policy{Role: adminRole, RateLimit: httpx.RateWrite, StepUp: true}, Handler: c.deleteMember},
-		httpx.Endpoint{Method: "GET", Path: "/api/v1/admin/update", Policy: httpx.Policy{Role: adminRole, RateLimit: httpx.RateRead}, Handler: c.updateStatus},
+		// Administrator read endpoints (protected by admin session role; no tight rate limit during page navigation)
+		httpx.Endpoint{Method: "GET", Path: "/api/v1/admin/healthz", Policy: httpx.Policy{Role: adminRole}, Handler: c.adminHealth},
+		httpx.Endpoint{Method: "GET", Path: "/api/v1/admin/overview", Policy: httpx.Policy{Role: adminRole}, Handler: c.overview},
+		httpx.Endpoint{Method: "GET", Path: "/api/v1/admin/audit", Policy: httpx.Policy{Role: adminRole}, Handler: c.auditEvents},
+		httpx.Endpoint{Method: "GET", Path: "/api/v1/admin/members", Policy: httpx.Policy{Role: adminRole}, Handler: c.listMembers},
+		httpx.Endpoint{Method: "POST", Path: "/api/v1/admin/members", Policy: httpx.Policy{Role: adminRole, RateLimit: httpx.RateWrite, Sensitive: &httpx.Sensitive{Label: "成员变更", Tone: "warning"}}, Handler: c.createMember},
+		httpx.Endpoint{Method: "PATCH", Path: "/api/v1/admin/members/{id}", Policy: httpx.Policy{Role: adminRole, RateLimit: httpx.RateWrite, StepUp: true, Sensitive: &httpx.Sensitive{Label: "成员变更", Tone: "warning"}}, Handler: c.updateMember},
+		httpx.Endpoint{Method: "DELETE", Path: "/api/v1/admin/members/{id}", Policy: httpx.Policy{Role: adminRole, RateLimit: httpx.RateWrite, StepUp: true, Sensitive: &httpx.Sensitive{Label: "成员删除", Tone: "danger"}}, Handler: c.deleteMember},
+		httpx.Endpoint{Method: "GET", Path: "/api/v1/admin/update", Policy: httpx.Policy{Role: adminRole}, Handler: c.updateStatus},
 		httpx.Endpoint{Method: "POST", Path: "/api/v1/admin/update/check", Policy: httpx.Policy{Role: adminRole, RateLimit: httpx.RateWrite}, Handler: c.checkUpdate},
 		httpx.Endpoint{Method: "POST", Path: "/api/v1/admin/update/download", Policy: httpx.Policy{Role: adminRole, RateLimit: httpx.RateWrite}, Handler: c.downloadUpdate},
-		httpx.Endpoint{Method: "POST", Path: "/api/v1/admin/update/apply", Policy: httpx.Policy{Role: adminRole, RateLimit: httpx.RateWrite, StepUp: true}, Handler: c.applyUpdate},
+		httpx.Endpoint{Method: "POST", Path: "/api/v1/admin/update/apply", Policy: httpx.Policy{Role: adminRole, RateLimit: httpx.RateWrite, StepUp: true, Sensitive: &httpx.Sensitive{Label: "更新安装", Tone: "danger"}}, Handler: c.applyUpdate},
 		httpx.Endpoint{Method: "POST", Path: "/api/v1/admin/update/pause", Policy: httpx.Policy{Role: adminRole, RateLimit: httpx.RateWrite}, Handler: c.pauseUpdate},
 		httpx.Endpoint{Method: "POST", Path: "/api/v1/admin/update/resume", Policy: httpx.Policy{Role: adminRole, RateLimit: httpx.RateWrite}, Handler: c.downloadUpdate},
 		httpx.Endpoint{Method: "POST", Path: "/api/v1/admin/update/cancel", Policy: httpx.Policy{Role: adminRole, RateLimit: httpx.RateWrite}, Handler: c.cancelUpdate},
 		httpx.Endpoint{Method: "POST", Path: "/api/v1/admin/update/agents-pause", Policy: httpx.Policy{Role: adminRole, RateLimit: httpx.RateWrite}, Handler: c.setAgentsPaused},
-		httpx.Endpoint{Method: "POST", Path: "/api/v1/admin/update/rollback", Policy: httpx.Policy{Role: adminRole, RateLimit: httpx.RateWrite, StepUp: true}, Handler: c.rollbackUpdate},
+		httpx.Endpoint{Method: "POST", Path: "/api/v1/admin/update/rollback", Policy: httpx.Policy{Role: adminRole, RateLimit: httpx.RateWrite, StepUp: true, Sensitive: &httpx.Sensitive{Label: "版本回滚", Tone: "danger"}}, Handler: c.rollbackUpdate},
+		httpx.Endpoint{Method: "GET", Path: "/api/v1/admin/traffic/summary", Policy: httpx.Policy{Role: adminRole}, Handler: c.trafficSummary},
+		httpx.Endpoint{Method: "GET", Path: "/api/v1/admin/traffic/paths", Policy: httpx.Policy{Role: adminRole}, Handler: c.trafficPaths},
+		httpx.Endpoint{Method: "GET", Path: "/api/v1/admin/traffic/clients", Policy: httpx.Policy{Role: adminRole}, Handler: c.trafficClients},
+		httpx.Endpoint{Method: "GET", Path: "/api/v1/admin/traffic/logs", Policy: httpx.Policy{Role: adminRole}, Handler: c.trafficLogs},
+		httpx.Endpoint{Method: "GET", Path: "/api/v1/admin/notify", Policy: httpx.Policy{Role: adminRole}, Handler: c.getNotify},
+		httpx.Endpoint{Method: "PATCH", Path: "/api/v1/admin/notify", Policy: httpx.Policy{Role: adminRole, RateLimit: httpx.RateWrite, StepUp: true, Sensitive: &httpx.Sensitive{Label: "通知配置", Tone: "warning"}}, Handler: c.saveNotify},
+		httpx.Endpoint{Method: "POST", Path: "/api/v1/admin/notify/test", Policy: httpx.Policy{Role: adminRole, RateLimit: httpx.RateWrite, StepUp: true}, Handler: c.testNotify},
+		httpx.Endpoint{Method: "POST", Path: "/api/v1/admin/notify/clear", Policy: httpx.Policy{Role: adminRole, RateLimit: httpx.RateWrite, StepUp: true}, Handler: c.clearNotifyPending},
 	)
+	var rules []traffic.SensitiveRule
+	for _, ep := range router.SensitiveEndpoints() {
+		rules = append(rules, traffic.SensitiveRule{
+			Method: ep.Method,
+			Path:   ep.Path,
+			Label:  ep.Policy.Sensitive.Label,
+			Tone:   ep.Policy.Sensitive.Tone,
+		})
+	}
+	c.sensitiveRules = rules
+	if c.traffic != nil {
+		c.traffic.SetSensitiveRules(rules)
+	}
 }

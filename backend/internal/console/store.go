@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 
 	"moshiro/backend/internal/logging"
+	"moshiro/backend/internal/notify"
 	"moshiro/backend/internal/system"
 
 	_ "modernc.org/sqlite"
@@ -23,18 +24,35 @@ CREATE TABLE IF NOT EXISTS audit_events (
 );`
 
 var auditActionLabels = map[string]string{
-	"system_initialized":    "系统初始化",
-	"registered":            "注册账号",
-	"login":                 "登录",
-	"member_created":        "新增用户",
-	"member_deleted":        "删除用户",
-	"password_changed":      "修改密码",
-	"profile_updated":       "更新资料",
-	"update_applied":        "执行更新",
-	"update_rolled_back":    "回滚版本",
-	"agent_updates_paused":  "暂停 Agent 更新",
-	"agent_updates_resumed": "恢复 Agent 更新",
-	"role_changed":          "变更角色",
+	"system_initialized":        "系统初始化",
+	"registered":                "注册成功",
+	"register_failed":           "注册失败",
+	"login":                     "登录成功",
+	"login_failed":              "登录失败",
+	"member_created":            "新增用户",
+	"member_deleted":            "删除用户",
+	"password_changed":          "修改密码",
+	"profile_updated":           "更新资料",
+	"update_applied":            "执行更新",
+	"sensitive_request_blocked": "敏感请求拦截",
+	"update_rolled_back":        "回滚版本",
+	"agent_updates_paused":      "暂停 Agent 更新",
+	"agent_updates_resumed":     "恢复 Agent 更新",
+	"notify_updated":            "更新通知配置",
+	"role_changed":              "变更角色",
+}
+
+func actionTone(action string) string {
+	switch action {
+	case "login", "registered", "system_initialized":
+		return "success"
+	case "login_failed", "sensitive_request_blocked", "member_deleted", "update_rolled_back":
+		return "danger"
+	case "register_failed", "update_applied", "password_changed", "notify_updated":
+		return "warning"
+	default:
+		return "info"
+	}
 }
 
 func actionLabel(action, detail string) string {
@@ -51,25 +69,45 @@ type auditEvent struct {
 	ID          int64  `json:"id"`
 	Action      string `json:"action"`
 	ActionLabel string `json:"action_label"`
+	ActionTone  string `json:"action_tone"`
 	Actor       string `json:"actor"`
 	Target      string `json:"target"`
 	Detail      string `json:"detail"`
+	IP          string `json:"ip,omitempty"`
+	UA          string `json:"ua,omitempty"`
 	CreatedAt   string `json:"created_at"`
 	RequestID   string `json:"request_id,omitempty"`
 }
 
-type auditLog struct{ db *sql.DB }
+type auditLog struct {
+	db       *sql.DB
+	onRecord func(auditEvent)
+}
 
 func (a auditLog) Record(ctx context.Context, tx *sql.Tx, event auditEvent) error {
 	if event.RequestID == "" {
 		event.RequestID = logging.RequestID(ctx)
 	}
+	if event.IP == "" || event.UA == "" {
+		ip, ua := logging.Client(ctx)
+		if event.IP == "" {
+			event.IP = ip
+		}
+		if event.UA == "" {
+			event.UA = ua
+		}
+	}
 	writer := a.db.ExecContext
 	if tx != nil {
 		writer = tx.ExecContext
 	}
-	_, err := writer(ctx, `INSERT INTO audit_events (action, actor, target, detail, request_id) VALUES (?, ?, ?, ?, ?)`,
-		event.Action, event.Actor, event.Target, event.Detail, event.RequestID)
+	_, err := writer(ctx, `INSERT INTO audit_events (action, actor, target, detail, request_id, ip, ua) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+		event.Action, event.Actor, event.Target, event.Detail, event.RequestID, event.IP, event.UA)
+	if err == nil && a.onRecord != nil {
+		event.ActionLabel = actionLabel(event.Action, event.Detail)
+		event.ActionTone = actionTone(event.Action)
+		a.onRecord(event)
+	}
 	return err
 }
 
@@ -81,7 +119,7 @@ type auditPage struct {
 func (a auditLog) List(ctx context.Context, before int64) (auditPage, error) {
 	const pageSize = 50
 	rows, err := a.db.QueryContext(ctx, `
-		SELECT id, action, actor, target, detail, created_at, request_id
+		SELECT id, action, actor, target, detail, created_at, request_id, ip, ua
 		FROM audit_events
 		WHERE ? = 0 OR id < ?
 		ORDER BY id DESC LIMIT ?`, before, before, pageSize+1)
@@ -92,10 +130,11 @@ func (a auditLog) List(ctx context.Context, before int64) (auditPage, error) {
 	events := []auditEvent{}
 	for rows.Next() {
 		var event auditEvent
-		if err := rows.Scan(&event.ID, &event.Action, &event.Actor, &event.Target, &event.Detail, &event.CreatedAt, &event.RequestID); err != nil {
+		if err := rows.Scan(&event.ID, &event.Action, &event.Actor, &event.Target, &event.Detail, &event.CreatedAt, &event.RequestID, &event.IP, &event.UA); err != nil {
 			return auditPage{}, err
 		}
 		event.ActionLabel = actionLabel(event.Action, event.Detail)
+		event.ActionTone = actionTone(event.Action)
 		events = append(events, event)
 	}
 	if err := rows.Err(); err != nil {
@@ -129,7 +168,7 @@ func openStore(path string) (*sql.DB, error) {
 		return nil, err
 	}
 	db.SetMaxOpenConns(1)
-	if _, err := db.Exec(`PRAGMA busy_timeout = 5000; PRAGMA journal_mode = WAL;` + memberSchema + auditSchema + system.Schema + sessionSchema); err != nil {
+	if _, err := db.Exec(`PRAGMA busy_timeout = 5000; PRAGMA journal_mode = WAL;` + memberSchema + auditSchema + system.Schema + sessionSchema + notify.Schema); err != nil {
 		db.Close()
 		return nil, err
 	}
@@ -169,6 +208,19 @@ func migrateStore(db *sql.DB) error {
 	}
 	if version < 3 {
 		if _, err := tx.Exec(sessionSchema + `PRAGMA user_version = 3;`); err != nil {
+			return err
+		}
+	}
+	if version < 4 {
+		if _, err := tx.Exec(`
+			ALTER TABLE audit_events ADD COLUMN ip TEXT NOT NULL DEFAULT '';
+			ALTER TABLE audit_events ADD COLUMN ua TEXT NOT NULL DEFAULT '';
+			PRAGMA user_version = 4;`); err != nil {
+			return err
+		}
+	}
+	if version < 5 {
+		if _, err := tx.Exec(notify.Schema + `PRAGMA user_version = 5;`); err != nil {
 			return err
 		}
 	}

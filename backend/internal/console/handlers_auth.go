@@ -2,6 +2,7 @@ package console
 
 import (
 	"net/http"
+	"strings"
 
 	"moshiro/backend/internal/httpx"
 	"moshiro/backend/internal/logging"
@@ -80,6 +81,7 @@ func (c *Console) initialize(r *http.Request) (httpx.Result, error) {
 	if err := c.system.ApplyInitialized(adminOrigin, displayOrigin); err != nil {
 		return httpx.Result{}, mapMemberError(err)
 	}
+	c.notify.SetAdminOrigin(adminOrigin)
 	logging.SetActor(ctx, m.Username)
 	if err := c.sessions.RenewToken(ctx); err != nil {
 		return httpx.Result{}, err
@@ -99,7 +101,18 @@ func (c *Console) register(r *http.Request) (httpx.Result, error) {
 	ctx := r.Context()
 	m, err := c.members.Register(ctx, input.Username, input.Password)
 	if err != nil {
-		return httpx.Result{}, mapMemberError(err)
+		target := strings.TrimSpace(input.Username)
+		if len(target) > 32 {
+			target = target[:32]
+		}
+		mapped := mapMemberError(err)
+		_ = c.audit.Record(ctx, nil, auditEvent{
+			Action: "register_failed",
+			Actor:  "匿名",
+			Target: target,
+			Detail: mapped.Error(),
+		})
+		return httpx.Result{}, mapped
 	}
 	logging.SetActor(ctx, m.Username)
 	return httpx.Created(m), nil
@@ -117,6 +130,16 @@ func (c *Console) login(r *http.Request) (httpx.Result, error) {
 	ctx := r.Context()
 	m, err := c.members.Authenticate(ctx, input.Username, input.Password)
 	if err != nil {
+		target := strings.TrimSpace(input.Username)
+		if len(target) > 32 {
+			target = target[:32]
+		}
+		_ = c.audit.Record(ctx, nil, auditEvent{
+			Action: "login_failed",
+			Actor:  "匿名",
+			Target: target,
+			Detail: "账号或密码错误",
+		})
 		return httpx.Result{}, mapMemberError(err)
 	}
 	logging.SetActor(ctx, m.Username)

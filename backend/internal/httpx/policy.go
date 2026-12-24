@@ -26,9 +26,16 @@ type rateProfile struct {
 }
 
 var rateProfiles = map[RatePreset]rateProfile{
-	RateRead:       {perSec: 10, burst: 30},
+	RateRead:       {perSec: 30, burst: 100},
 	RateWrite:      {perSec: 4, burst: 12},
 	RateAuthStrict: {perSec: 2, burst: 10},
+}
+
+// Sensitive classifies a high-risk endpoint for traffic alerting and audit correlation.
+type Sensitive struct {
+	Label       string
+	Tone        string
+	AuditAction string
 }
 
 // Policy declares the security requirements enforced uniformly for an endpoint.
@@ -39,6 +46,7 @@ type Policy struct {
 	RateLimit RatePreset
 	StepUp    bool
 	Captcha   bool
+	Sensitive *Sensitive
 }
 
 // Principal represents the authenticated caller resolved by Authenticator.

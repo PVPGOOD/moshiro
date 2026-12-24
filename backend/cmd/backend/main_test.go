@@ -18,7 +18,7 @@ func TestManagementLifecycle(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { management.Close() })
-	handler := routes("", management)
+	handler := routes("", management, nil)
 
 	request := func(method, path, body string, cookies []*http.Cookie, headers map[string]string, want int, fragment string) []*http.Cookie {
 		t.Helper()
@@ -101,7 +101,8 @@ func TestManagementLifecycle(t *testing.T) {
 	request("PATCH", "/api/v1/admin/members/1", `{"role":"viewer"}`, adminCookies, nil, 409, `"last_administrator"`)
 	request("PATCH", "/api/v1/admin/members/2", `{"role":"admin"}`, adminCookies, nil, 200, `"role":"admin"`)
 	request("PATCH", "/api/v1/admin/members/2", `{"role":"admin"}`, adminCookies, nil, 200, `"role":"admin"`)
-	request("GET", "/api/v1/admin/overview", "", viewerCookies, nil, 200, `"events":5`)
+	request("GET", "/api/v1/admin/overview", "", viewerCookies, nil, 200, `"events":13`)
+	request("GET", "/api/v1/admin/audit", "", adminCookies, nil, 200, `"action":"sensitive_request_blocked"`)
 	request("GET", "/api/v1/admin/audit", "", adminCookies, nil, 200, `"actor":"owner","target":"reader","detail":"admin"`)
 	request("GET", "/api/v1/admin/audit", "", adminCookies, nil, 200, `"request_id":`)
 	request("POST", "/api/v1/admin/members", `{"username":"extra","email":"extra@example.com","password":"extra12345","role":"viewer"}`, adminCookies, nil, 201, `"username":"extra"`)
@@ -121,7 +122,7 @@ func TestChangePassword(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { management.Close() })
-	handler := routes("", management)
+	handler := routes("", management, nil)
 
 	request := func(method, path, body string, cookies []*http.Cookie, want int, fragment string) []*http.Cookie {
 		t.Helper()
@@ -166,7 +167,7 @@ func TestRoutesWithWeb(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { management.Close() })
-	handler := routes(webDir, management)
+	handler := routes(webDir, management, nil)
 	cases := []struct {
 		method, path string
 		status       int

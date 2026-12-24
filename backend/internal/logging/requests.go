@@ -14,6 +14,8 @@ type requestScopeKey struct{}
 type requestScope struct {
 	id    string
 	actor string
+	ip    string
+	ua    string
 	err   error
 }
 
@@ -26,6 +28,20 @@ func SetActor(ctx context.Context, username string) {
 	if scope := scopeFrom(ctx); scope != nil {
 		scope.actor = username
 	}
+}
+
+func SetClient(ctx context.Context, ip, ua string) {
+	if scope := scopeFrom(ctx); scope != nil {
+		scope.ip = ip
+		scope.ua = ua
+	}
+}
+
+func Client(ctx context.Context) (ip, ua string) {
+	if scope := scopeFrom(ctx); scope != nil {
+		return scope.ip, scope.ua
+	}
+	return "", ""
 }
 
 func RequestID(ctx context.Context) string {
@@ -110,6 +126,6 @@ func logRequest(r *http.Request, scope *requestScope, status int, started time.T
 	case status >= 500:
 		logger.ErrorContext(ctx, "API request failed")
 	default:
-		logger.InfoContext(ctx, "API request")
+		logger.DebugContext(ctx, "API request")
 	}
 }
