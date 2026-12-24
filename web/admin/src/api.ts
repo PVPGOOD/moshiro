@@ -145,6 +145,7 @@ export const api = {
     request<{ status: string; state: SystemState; state_label?: string; build?: BuildInfo; runtime?: RuntimeInfo }>('admin/healthz', { signal }),
   updateStatus: (signal?: AbortSignal) => request<UpdateSnapshot>('admin/update', { signal }),
   checkUpdate: () => request<UpdateSnapshot>('admin/update/check', { method: 'POST' }),
+  downloadUpdate: () => request<UpdateSnapshot>('admin/update/download', { method: 'POST' }),
   applyUpdate: () => request<UpdateSnapshot>('admin/update/apply', { method: 'POST' }),
   pauseUpdate: () => request<UpdateSnapshot>('admin/update/pause', { method: 'POST' }),
   resumeUpdate: () => request<UpdateSnapshot>('admin/update/resume', { method: 'POST' }),
