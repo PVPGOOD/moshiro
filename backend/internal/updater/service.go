@@ -30,6 +30,7 @@ type Config struct {
 	BinaryName     string
 	WebDir         string
 	AdminWebDir    string
+	DBPath         string
 	ReleaseAPI     string
 	Workers        int
 	Client         *http.Client
@@ -394,6 +395,11 @@ func (s *Service) installArchive(ctx context.Context, archivePath, webURL, admin
 	if err := extractBinary(archivePath, s.cfg.BinaryName, newBin); err != nil {
 		return s.fail(err)
 	}
+	if s.cfg.DBPath != "" {
+		if err := BackupSQLite(ctx, s.cfg.DBPath); err != nil {
+			return s.fail(fmt.Errorf("backup database: %w", err))
+		}
+	}
 	if err := ReplaceBinary(s.cfg.BinaryPath, newBin); err != nil {
 		return s.fail(err)
 	}
@@ -525,6 +531,12 @@ func (s *Service) Rollback() (update.Snapshot, error) {
 	}
 	if err := RollbackDir(s.cfg.WebDir); err != nil {
 		return s.fail(err)
+	}
+	if err := RollbackDir(s.cfg.AdminWebDir); err != nil {
+		return s.fail(err)
+	}
+	if err := RollbackSQLite(s.cfg.DBPath); err != nil {
+		return s.fail(fmt.Errorf("rollback database: %w", err))
 	}
 
 	s.mu.Lock()
