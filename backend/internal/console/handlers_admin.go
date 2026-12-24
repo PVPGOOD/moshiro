@@ -1,0 +1,50 @@
+package console
+
+import (
+	"net/http"
+	"strconv"
+
+	"moshiro/backend/internal/httpx"
+	"moshiro/backend/internal/system"
+)
+
+func (c *Console) adminHealth(_ *http.Request) (httpx.Result, error) {
+	return httpx.OK(map[string]string{"status": "ok", "state": c.system.State()}), nil
+}
+
+func (c *Console) overview(r *http.Request) (httpx.Result, error) {
+	ctx := r.Context()
+	users, err := c.members.Counts(ctx)
+	if err != nil {
+		return httpx.Result{}, err
+	}
+	events, err := c.audit.Count(ctx)
+	if err != nil {
+		return httpx.Result{}, err
+	}
+	sys, err := c.system.Status(ctx)
+	if err != nil {
+		return httpx.Result{}, err
+	}
+	return httpx.OK(struct {
+		memberCounts
+		Events int           `json:"events"`
+		System system.Status `json:"system"`
+	}{users, events, sys}), nil
+}
+
+func (c *Console) auditEvents(r *http.Request) (httpx.Result, error) {
+	var before int64
+	if cursor := r.URL.Query().Get("before"); cursor != "" {
+		id, err := strconv.ParseInt(cursor, 10, 64)
+		if err != nil || id < 1 {
+			return httpx.Result{}, httpx.ErrBadRequest
+		}
+		before = id
+	}
+	events, err := c.audit.List(r.Context(), before)
+	if err != nil {
+		return httpx.Result{}, err
+	}
+	return httpx.OK(events), nil
+}

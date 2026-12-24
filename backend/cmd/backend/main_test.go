@@ -1,7 +1,6 @@
 package main
 
 import (
-	"context"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -21,13 +20,14 @@ func TestManagementLifecycle(t *testing.T) {
 	t.Cleanup(func() { management.Close() })
 	handler := routes("", management)
 
-	const admin = `{"username":"owner","password":"owner test password"}`
-	const viewer = `{"username":"reader","password":"reader test password"}`
-	request := func(method, path, body string, cookies []*http.Cookie, want int, fragment string) []*http.Cookie {
+	request := func(method, path, body string, cookies []*http.Cookie, headers map[string]string, want int, fragment string) []*http.Cookie {
 		t.Helper()
 		req := httptest.NewRequest(method, path, strings.NewReader(body))
 		if body != "" {
 			req.Header.Set("Content-Type", "application/json")
+		}
+		for k, v := range headers {
+			req.Header.Set(k, v)
 		}
 		for _, cookie := range cookies {
 			req.AddCookie(cookie)
@@ -42,27 +42,118 @@ func TestManagementLifecycle(t *testing.T) {
 		}
 		return res.Result().Cookies()
 	}
-	request("POST", "/api/v1/auth/register", admin, nil, 201, `"role":"viewer"`)
-	request("POST", "/api/v1/auth/register", viewer, nil, 201, `"id":2`)
-	if err := console.BootstrapAdmin(context.Background(), path, "owner"); err != nil {
+
+	claimCode := management.ClaimCode()
+	if claimCode == "" {
+		t.Fatal("expected non-empty claim code while initializing")
+	}
+	request("GET", "/api/v1/auth/status", "", nil, nil, 200, `"state":"initializing"`)
+	request("POST", "/api/v1/auth/initialize", `{"claim_code":"WRONG-CODE","username":"owner","email":"owner@example.com","password":"owner12345","admin_origin":"","display_origin":""}`, nil, nil, 403, `"invalid_claim_code"`)
+	request("POST", "/api/v1/auth/initialize", `{"claim_code":"`+claimCode+`","username":"owner","email":"owner@example.com","password":"onlyletters","admin_origin":"","display_origin":""}`, nil, nil, 400, `"invalid_credentials_format"`)
+	request("POST", "/api/v1/auth/initialize", `{"claim_code":"`+claimCode+`","username":"owner","email":"not-an-email","password":"owner12345","admin_origin":"","display_origin":""}`, nil, nil, 400, `"invalid_email"`)
+	request("POST", "/api/v1/auth/initialize", `{"claim_code":"`+claimCode+`","username":"owner","email":"owner@example.com","password":"owner12345","admin_origin":"https://*.example.com","display_origin":""}`, nil, nil, 400, `"invalid_origin"`)
+
+	adminCookies := request("POST", "/api/v1/auth/initialize",
+		`{"claim_code":"`+claimCode+`","username":"owner","email":"Owner@Example.com","password":"owner12345","admin_origin":"https://admin.example.com","display_origin":"https://status.example.com"}`,
+		nil, nil, 201, `"role":"admin"`)
+	if management.ClaimCode() != "" {
+		t.Fatal("claim code was not cleared after initialization")
+	}
+	request("GET", "/api/v1/auth/status", "", nil, nil, 200, `"state":"healthy"`)
+	request("POST", "/api/v1/auth/initialize", `{"claim_code":"`+claimCode+`","username":"other","email":"other@example.com","password":"other12345","admin_origin":"","display_origin":""}`, nil, nil, 409, `"already_initialized"`)
+
+	// OriginGuard: local dev origins allowed when secureCookies=false; configured origins allowed; untrusted blocked.
+	request("POST", "/api/v1/auth/register", `{"username":"reader","password":"reader12345"}`, nil,
+		map[string]string{"Origin": "https://evil.example", "Sec-Fetch-Site": "cross-site"}, 403, `"cross_origin_request"`)
+	request("POST", "/api/v1/auth/register", `{"username":"reader","password":"reader12345"}`, nil,
+		map[string]string{"Origin": "http://localhost:5174", "Sec-Fetch-Site": "cross-site"}, 201, `"id":2`)
+	request("POST", "/api/v1/auth/login", `{"username":"unknown","password":"invalid12345"}`, nil,
+		map[string]string{"Origin": "https://admin.example.com", "Sec-Fetch-Site": "cross-site"}, 401, `"invalid_credentials"`)
+
+	const viewer = `{"username":"reader","password":"reader12345"}`
+	viewerCookies := request("POST", "/api/v1/auth/login", viewer, nil, nil, 200, `"role":"viewer"`)
+	if len(viewerCookies) == 0 || !viewerCookies[0].Expires.IsZero() {
+		t.Fatalf("non-remembered login should set a session cookie, got %+v", viewerCookies)
+	}
+	rememberedCookies := request("POST", "/api/v1/auth/login", `{"username":"owner","password":"owner12345","remember":true}`, nil, nil, 200, `"role":"admin"`)
+	if len(rememberedCookies) == 0 || rememberedCookies[0].Expires.IsZero() {
+		t.Fatalf("remembered login should set a persistent cookie, got %+v", rememberedCookies)
+	}
+
+	// Verify public and unauthorized/viewer responses never leak sensitive internal data.
+	for _, pub := range []string{"/api/healthz", "/api/v1/display/healthz", "/api/v1/auth/status"} {
+		res := httptest.NewRecorder()
+		handler.ServeHTTP(res, httptest.NewRequest(http.MethodGet, pub, nil))
+		body := res.Body.String()
+		for _, secret := range []string{"owner", "example.com", "members", "admins", "admin_origin", "display_origin"} {
+			if strings.Contains(body, secret) {
+				t.Fatalf("public endpoint %s leaked %q: %s", pub, secret, body)
+			}
+		}
+	}
+	for _, priv := range []string{"/api/v1/admin/overview", "/api/v1/admin/members", "/api/v1/admin/audit"} {
+		request("GET", priv, "", nil, nil, 401, `"authentication_required"`)
+		request("GET", priv, "", viewerCookies, nil, 403, `"administrator_required"`)
+	}
+
+	request("GET", "/api/v1/admin/overview", "", adminCookies, nil, 200, `"state":"healthy"`)
+	request("GET", "/api/v1/admin/audit", "", viewerCookies, nil, 403, `"administrator_required"`)
+	request("PATCH", "/api/v1/admin/members/1", `{"role":"viewer"}`, adminCookies, nil, 409, `"last_administrator"`)
+	request("PATCH", "/api/v1/admin/members/2", `{"role":"admin"}`, adminCookies, nil, 200, `"role":"admin"`)
+	request("PATCH", "/api/v1/admin/members/2", `{"role":"admin"}`, adminCookies, nil, 200, `"role":"admin"`)
+	request("GET", "/api/v1/admin/overview", "", viewerCookies, nil, 200, `"events":5`)
+	request("GET", "/api/v1/admin/audit", "", adminCookies, nil, 200, `"actor":"owner","target":"reader","detail":"admin"`)
+	request("GET", "/api/v1/admin/audit", "", adminCookies, nil, 200, `"request_id":`)
+	request("POST", "/api/v1/admin/members", `{"username":"extra","email":"extra@example.com","password":"extra12345","role":"viewer"}`, adminCookies, nil, 201, `"username":"extra"`)
+	extraCookies := request("POST", "/api/v1/auth/login", `{"username":"extra","password":"extra12345"}`, nil, nil, 200, `"role":"viewer"`)
+	request("POST", "/api/v1/admin/members", `{"username":"baduser","email":"","password":"baduser12345","role":"admin"}`, extraCookies, nil, 403, `"administrator_required"`)
+	request("DELETE", "/api/v1/admin/members/1", "", extraCookies, nil, 403, `"administrator_required"`)
+	request("DELETE", "/api/v1/admin/members/1", "", adminCookies, nil, 409, `"cannot_delete_self"`)
+	request("DELETE", "/api/v1/admin/members/3", "", adminCookies, nil, 200, `"deleted"`)
+	request("GET", "/api/v1/auth/me", "", extraCookies, nil, 401, `"authentication_required"`)
+	request("POST", "/api/v1/auth/logout", "", adminCookies, nil, 200, `"ok"`)
+	request("GET", "/api/v1/admin/members", "", adminCookies, nil, 401, `"authentication_required"`)
+}
+
+func TestChangePassword(t *testing.T) {
+	management, err := console.Open(filepath.Join(t.TempDir(), "moshiro.db"), false)
+	if err != nil {
 		t.Fatal(err)
 	}
-	if err := console.BootstrapAdmin(context.Background(), path, "reader"); err == nil {
-		t.Fatal("bootstrap accepted a second administrator")
+	t.Cleanup(func() { management.Close() })
+	handler := routes("", management)
+
+	request := func(method, path, body string, cookies []*http.Cookie, want int, fragment string) []*http.Cookie {
+		t.Helper()
+		req := httptest.NewRequest(method, path, strings.NewReader(body))
+		if body != "" {
+			req.Header.Set("Content-Type", "application/json")
+		}
+		for _, cookie := range cookies {
+			req.AddCookie(cookie)
+		}
+		res := httptest.NewRecorder()
+		handler.ServeHTTP(res, req)
+		if res.Code != want || !strings.Contains(res.Body.String(), fragment) {
+			t.Fatalf("%s %s returned %d %q, want %d with %q", method, path, res.Code, res.Body.String(), want, fragment)
+		}
+		return res.Result().Cookies()
 	}
-	request("POST", "/api/v1/auth/login", `{"username":"unknown","password":"invalid test password"}`, nil, 401, `"invalid_credentials"`)
-	adminCookies := request("POST", "/api/v1/auth/login", admin, nil, 200, `"role":"admin"`)
-	viewerCookies := request("POST", "/api/v1/auth/login", viewer, nil, 200, `"role":"viewer"`)
-	request("GET", "/api/v1/admin/overview", "", adminCookies, 200, `"admins":1`)
-	request("GET", "/api/v1/admin/audit", "", viewerCookies, 403, `"administrator_required"`)
-	request("PATCH", "/api/v1/admin/members/1", `{"role":"viewer"}`, adminCookies, 409, `"last_administrator"`)
-	request("PATCH", "/api/v1/admin/members/2", `{"role":"admin"}`, adminCookies, 200, `"role":"admin"`)
-	request("PATCH", "/api/v1/admin/members/2", `{"role":"admin"}`, adminCookies, 200, `"role":"admin"`)
-	request("GET", "/api/v1/admin/overview", "", viewerCookies, 200, `"events":6`)
-	request("GET", "/api/v1/admin/audit", "", adminCookies, 200, `"actor":"owner","target":"reader","detail":"admin"`)
-	request("GET", "/api/v1/admin/audit", "", adminCookies, 200, `"request_id":`)
-	request("POST", "/api/v1/auth/logout", "", adminCookies, 200, `"ok"`)
-	request("GET", "/api/v1/admin/members", "", adminCookies, 401, `"authentication_required"`)
+
+	claim := management.ClaimCode()
+	cookies := request("POST", "/api/v1/auth/initialize",
+		`{"claim_code":"`+claim+`","username":"owner","email":"owner@example.com","password":"owner12345","admin_origin":"","display_origin":""}`,
+		nil, 201, `"role":"admin"`)
+	request("PATCH", "/api/v1/auth/profile", `{"username":"owner_new","email":"new@example.com"}`, nil, 401, `"authentication_required"`)
+	request("PATCH", "/api/v1/auth/profile", `{"username":"bad!","email":"new@example.com"}`, cookies, 400, `"invalid_credentials_format"`)
+	request("PATCH", "/api/v1/auth/profile", `{"username":"owner_new","email":"not-email"}`, cookies, 400, `"invalid_email"`)
+	request("PATCH", "/api/v1/auth/profile", `{"username":"owner_new","email":"new@example.com"}`, cookies, 200, `"username":"owner_new"`)
+	request("PATCH", "/api/v1/auth/password", `{"current_password":"owner12345","new_password":"owner67890"}`, nil, 401, `"authentication_required"`)
+	request("PATCH", "/api/v1/auth/password", `{"current_password":"wrongpassword1","new_password":"owner67890"}`, cookies, 401, `"invalid_current_password"`)
+	request("PATCH", "/api/v1/auth/password", `{"current_password":"owner12345","new_password":"short"}`, cookies, 400, `"invalid_credentials_format"`)
+	request("PATCH", "/api/v1/auth/password", `{"current_password":"owner12345","new_password":"owner67890"}`, cookies, 200, `"ok"`)
+	request("POST", "/api/v1/auth/login", `{"username":"owner_new","password":"owner12345"}`, nil, 401, `"invalid_credentials"`)
+	request("POST", "/api/v1/auth/login", `{"username":"owner_new","password":"owner67890"}`, nil, 200, `"role":"admin"`)
 }
 
 func TestRoutesWithWeb(t *testing.T) {
@@ -83,9 +174,9 @@ func TestRoutesWithWeb(t *testing.T) {
 	}{
 		{http.MethodGet, "/", http.StatusOK, "<title>Moshiro</title>"},
 		{http.MethodGet, "/admin/", http.StatusNotFound, ""},
-		{http.MethodGet, "/api/healthz", http.StatusOK, `{"status":"ok"}`},
+		{http.MethodGet, "/api/healthz", http.StatusOK, `"status":"ok"`},
 		{http.MethodPost, "/api/healthz", http.StatusMethodNotAllowed, ""},
-		{http.MethodGet, "/api/v1/display/healthz", http.StatusOK, `{"status":"ok"}`},
+		{http.MethodGet, "/api/v1/display/healthz", http.StatusOK, `"status":"ok"`},
 		{http.MethodPost, "/api/v1/display/healthz", http.StatusMethodNotAllowed, ""},
 		{http.MethodGet, "/api/v1/display/agents", http.StatusNotFound, ""},
 		{http.MethodGet, "/api/v1/admin/healthz", http.StatusUnauthorized, `{"status":"authentication_required"}`},
