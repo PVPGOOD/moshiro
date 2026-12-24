@@ -1,5 +1,7 @@
-/* 90-day 1h draggable Time Window Scrubber */
+/* 48-hour 1h draggable Time Window Scrubber */
 .scrubber-card {
+  position: relative;
+  z-index: 20;
   display: grid;
   gap: 0.62rem;
   padding: 0.95rem 1.1rem;
@@ -58,7 +60,7 @@
 
 .cal-popover {
   position: absolute;
-  z-index: 40;
+  z-index: 100;
   inset-block-start: calc(100% + 0.5rem);
   inset-inline-start: 0;
   inline-size: 18.5rem;
@@ -68,6 +70,13 @@
   box-shadow: var(--md-sys-elevation-2), 0 0 0 1px var(--md-sys-border-subtle);
   display: grid;
   gap: 0.65rem;
+}
+.cal-presets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.3rem;
+  padding-block-end: 0.55rem;
+  border-block-end: 1px solid var(--md-sys-border-subtle);
 }
 .cal-head {
   display: flex;
@@ -160,6 +169,24 @@
   user-select: none;
   touch-action: none;
 }
+.scrubber-empty-band {
+  position: absolute;
+  inset-block: 0;
+  background: repeating-linear-gradient(
+    -45deg,
+    transparent,
+    transparent 4px,
+    color-mix(in srgb, var(--md-sys-color-on-surface) 9%, transparent) 4px,
+    color-mix(in srgb, var(--md-sys-color-on-surface) 9%, transparent) 5.5px
+  );
+  pointer-events: none;
+}
+.scrubber-peak-band {
+  position: absolute;
+  inset-block: 0;
+  background: color-mix(in srgb, #f59e0b 12%, transparent);
+  pointer-events: none;
+}
 .scrubber-dot {
   position: absolute;
   inset-block: 6px;
@@ -245,6 +272,17 @@
   fill: var(--md-sys-color-on-surface-variant);
   font-size: 10.5px;
   font-family: var(--md-sys-typescale-mono);
+}
+.chart-foot-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.4rem 1rem;
+}
+.chart-sep {
+  margin-inline: 0.38rem;
+  opacity: 0.5;
 }
 .chart-footnote {
   margin: 0;

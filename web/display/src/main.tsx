@@ -42,8 +42,8 @@ function App() {
   const [selection, setSelection] = useState<Selection>(null)
   const [refreshing, setRefreshing] = useState(false)
 
-  const [timeRange, setTimeRange] = useState<TimeRange>(() => makePresetRange(30))
-  const [chartMode, setChartMode] = useState<ChartMode>('both')
+  const [timeRange, setTimeRange] = useState<TimeRange>(() => makePresetRange(1 / 24))
+  const [chartMode, setChartMode] = useState<ChartMode>('line')
   const [nodeCategory, setNodeCategory] = useState<NodeMetricCategory>('cpu')
   const [probeMetric, setProbeMetric] = useState<ProbeMetricKind>('rtt')
   const [probeDir, setProbeDir] = useState('')
