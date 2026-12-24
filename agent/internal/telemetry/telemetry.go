@@ -35,6 +35,8 @@ type Snapshot struct {
 	AgentUptimeSec   uint64  `json:"agent_uptime_sec,omitempty"`
 	HasIPv4          bool    `json:"has_ipv4,omitempty"`
 	HasIPv6          bool    `json:"has_ipv6,omitempty"`
+	PublicIPv4       string  `json:"public_ipv4,omitempty"`
+	PublicIPv6       string  `json:"public_ipv6,omitempty"`
 	CollectedAt      string  `json:"collected_at,omitempty"`
 }
 
@@ -57,10 +59,14 @@ type Collector struct {
 	startedAt time.Time
 	prevCPU   cpuSample
 	prevNet   netSample
+	pubIP     *publicIPCache
 }
 
 func NewCollector() *Collector {
-	c := &Collector{startedAt: time.Now()}
+	c := &Collector{
+		startedAt: time.Now(),
+		pubIP:     newPublicIPCache(),
+	}
 	if s, ok := readCPUSample(); ok {
 		c.prevCPU = s
 	}
@@ -139,6 +145,16 @@ func (c *Collector) Collect() Snapshot {
 	}
 
 	hasV4, hasV6 := detectIPFamilies()
+	var pubV4, pubV6 string
+	if c.pubIP != nil {
+		pubV4, pubV6 = c.pubIP.Get()
+	}
+	if pubV4 != "" {
+		hasV4 = true
+	}
+	if pubV6 != "" {
+		hasV6 = true
+	}
 	return Snapshot{
 		CPUCores:         runtime.NumCPU(),
 		CPUPercent:       cpuPct,
@@ -164,6 +180,8 @@ func (c *Collector) Collect() Snapshot {
 		AgentUptimeSec:   uint64(time.Since(c.startedAt).Seconds()),
 		HasIPv4:          hasV4,
 		HasIPv6:          hasV6,
+		PublicIPv4:       pubV4,
+		PublicIPv6:       pubV6,
 		CollectedAt:      now.UTC().Format(time.RFC3339),
 	}
 }

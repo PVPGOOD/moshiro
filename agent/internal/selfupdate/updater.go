@@ -64,6 +64,23 @@ func New(cfg Config) *Updater {
 	return &Updater{cfg: cfg}
 }
 
+func (u *Updater) SetAPIBase(base string) {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	trimmed := strings.TrimRight(strings.TrimSpace(base), "/")
+	if trimmed == "" {
+		u.cfg.APIBase = DefaultAPIBase
+	} else {
+		u.cfg.APIBase = trimmed
+	}
+}
+
+func (u *Updater) apiBase() string {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	return u.cfg.APIBase
+}
+
 func (u *Updater) emit(st Status) {
 	if u.cfg.OnStatus != nil {
 		u.cfg.OnStatus(st)
@@ -170,7 +187,7 @@ func (u *Updater) CheckAndApply(ctx context.Context, force bool, targetVersion s
 }
 
 func (u *Updater) fetchRelease(ctx context.Context, targetVersion string) (releaseInfo, error) {
-	base := strings.TrimRight(u.cfg.APIBase, "/")
+	base := strings.TrimRight(u.apiBase(), "/")
 	endpoint := base + "/releases/latest"
 	if v := strings.TrimSpace(targetVersion); v != "" {
 		endpoint = base + "/releases/tags/" + v

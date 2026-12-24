@@ -21,6 +21,13 @@ type Snapshot struct {
 	WorkState       string              `json:"work_state"`
 	ProbePort       int                 `json:"probe_port"`
 	ProbeReady      bool                `json:"probe_ready"`
+	TCPReady        bool                `json:"tcp_ready"`
+	QUICReady       bool                `json:"quic_ready"`
+	QUICALPN        string              `json:"quic_alpn,omitempty"`
+	QUICError       string              `json:"quic_error,omitempty"`
+	PublicIPv4      string              `json:"public_ipv4,omitempty"`
+	PublicIPv6      string              `json:"public_ipv6,omitempty"`
+	ConfigVersion   int                 `json:"config_version,omitempty"`
 	Protocols       []string            `json:"protocols"`
 	UpdateState     string              `json:"update_state,omitempty"`
 	Telemetry       *telemetry.Snapshot `json:"telemetry,omitempty"`
@@ -30,14 +37,19 @@ type Snapshot struct {
 
 // ConfigView is the read-only effective config view (must never carry credentials).
 type ConfigView struct {
-	BackendURL     string   `json:"backend_url"`
-	ProbePort      int      `json:"probe_port"`
-	Protocols      []string `json:"protocols"`
-	HeartbeatSec   int      `json:"heartbeat_sec"`
-	MaxBandwidthMB int      `json:"max_bandwidth_mb"`
-	MaxConcurrency int      `json:"max_concurrency"`
-	AutoUpdate     bool     `json:"auto_update"`
-	Paused         bool     `json:"paused"`
+	BackendURL             string   `json:"backend_url"`
+	ConfigVersion          int      `json:"config_version,omitempty"`
+	ProbePort              int      `json:"probe_port"`
+	Protocols              []string `json:"protocols"`
+	HeartbeatSec           int      `json:"heartbeat_sec"`
+	MaxBandwidthMB         int      `json:"max_bandwidth_mb"`
+	MaxConcurrency         int      `json:"max_concurrency"`
+	AutoUpdate             bool     `json:"auto_update"`
+	UpdateCheckIntervalMin int      `json:"update_check_interval_min,omitempty"`
+	UpdateChannel          string   `json:"update_channel,omitempty"`
+	UpdatePinnedVersion    string   `json:"update_pinned_version,omitempty"`
+	UpdateDownloadBase     string   `json:"update_download_base,omitempty"`
+	Paused                 bool     `json:"paused"`
 }
 
 type Server struct {
@@ -121,6 +133,13 @@ func (s *Server) handleStatus(w http.ResponseWriter, _ *http.Request) {
 		"work_state":        st.WorkState,
 		"probe_port":        st.ProbePort,
 		"probe_ready":       st.ProbeReady,
+		"tcp_ready":         st.TCPReady,
+		"quic_ready":        st.QUICReady,
+		"quic_alpn":         st.QUICALPN,
+		"quic_error":        st.QUICError,
+		"public_ipv4":       st.PublicIPv4,
+		"public_ipv6":       st.PublicIPv6,
+		"config_version":    st.ConfigVersion,
 		"protocols":         st.Protocols,
 		"update_state":      st.UpdateState,
 		"telemetry":         st.Telemetry,

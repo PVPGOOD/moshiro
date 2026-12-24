@@ -141,35 +141,6 @@ func ipFamilyOf(addr string) (family, ip string) {
 	return "ipv6", parsed.String()
 }
 
-type patternReader struct {
-	remaining int64
-	chunk     []byte
-}
-
-func newPatternReader(n int64) *patternReader {
-	c := make([]byte, 32*1024)
-	for i := range c {
-		c[i] = byte(i%251 + 1)
-	}
-	return &patternReader{remaining: n, chunk: c}
-}
-
-func (r *patternReader) Read(p []byte) (int, error) {
-	if r.remaining <= 0 {
-		return 0, io.EOF
-	}
-	want := int64(len(p))
-	if want > r.remaining {
-		want = r.remaining
-	}
-	if want > int64(len(r.chunk)) {
-		want = int64(len(r.chunk))
-	}
-	n := copy(p, r.chunk[:want])
-	r.remaining -= int64(n)
-	return n, nil
-}
-
 func applyTCPInfo(rep *Report, ti tcpInfoResult) {
 	if ti.TCPState != "" {
 		rep.TCPState = ti.TCPState
@@ -293,41 +264,50 @@ func runRawTCP(ctx context.Context, t Target, rep Report) Report {
 	}
 	rep.transition(totalStart, "rtt_probing")
 
-	// Multi-sample RTT sweep.
+	// Multi-sample RTT sweep with peak-hour fail-fast convergence.
 	samples := make([]float64, 0, t.RTTSamples)
 	rttDeadline := time.Now().Add(minDur(t.Duration/3, 4*time.Second))
+	consecFail := 0
 	for i := 0; i < t.RTTSamples && time.Now().Before(rttDeadline) && ctx.Err() == nil; i++ {
 		sStart := time.Now()
 		if _, err := io.WriteString(conn, "PING\n"); err != nil {
-			break
+			consecFail++
+			if consecFail >= 3 {
+				rep.TransportMeta["rtt_early_stop"] = "consecutive_errors"
+				break
+			}
+			continue
 		}
 		line, err := br.ReadString('\n')
 		if err != nil || strings.TrimSpace(line) != "PONG" {
+			consecFail++
+			if consecFail >= 3 {
+				rep.TransportMeta["rtt_early_stop"] = "consecutive_errors"
+				break
+			}
+			continue
+		}
+		consecFail = 0
+		samples = append(samples, ms(time.Since(sStart)))
+		if len(samples) >= 4 && averageFloat(samples) > 1200 {
+			rep.TransportMeta["rtt_early_stop"] = "high_latency"
 			break
 		}
-		samples = append(samples, ms(time.Since(sStart)))
 	}
 	rep.RTTSamplesMS = samples
 	rep.MinRTTMS, rep.RTTMS, rep.RTTP50MS, rep.RTTP95MS, rep.RTTP99MS, rep.RTTMaxMS, rep.RTTVarMS, rep.RTTJitterMS, rep.TailRatio = computeRTTStats(samples)
 
-	// Bounded download transfer.
+	// Adaptive bounded download transfer (converges early when stable; fails fast during peak congestion).
 	rep.transition(totalStart, "downloading")
 	downBytes := minInt64(t.MaxBytes/2, 4*1024*1024)
 	if downBytes < 256*1024 {
 		downBytes = 256 * 1024
 	}
-	if _, err := fmt.Fprintf(conn, "DOWN %d\n", downBytes); err == nil {
-		if hdr, herr := br.ReadString('\n'); herr == nil && strings.HasPrefix(hdr, "OK ") {
-			want, _ := strconv.ParseInt(strings.TrimSpace(strings.TrimPrefix(hdr, "OK ")), 10, 64)
-			dStart := time.Now()
-			n, _ := io.CopyN(io.Discard, br, want)
-			elapsed := time.Since(dStart)
-			rep.BytesReceived = n
-			if n > 0 {
-				rep.ThroughputMbps = calcMbps(n, elapsed)
-			}
-		}
-	}
+	downBudget := maxDur(t.Duration/3, 3*time.Second)
+	downOut := adaptiveRawDown(ctx, conn, br, downBytes, downBudget, t.MaxBandwidthMB)
+	rep.BytesReceived = downOut.Bytes
+	rep.ThroughputMbps = downOut.Mbps
+	rep.TransportMeta["adaptive_down"] = downOut
 
 	// Sample peak cwnd after download.
 	if tc != nil {
@@ -336,24 +316,17 @@ func runRawTCP(ctx context.Context, t Target, rep Report) Report {
 		}
 	}
 
-	// Bounded upload transfer.
-	rep.transition(totalStart, "uploading")
-	upBytes := minInt64(t.MaxBytes/2, 4*1024*1024)
-	if upBytes < 256*1024 {
-		upBytes = 256 * 1024
-	}
-	if _, err := fmt.Fprintf(conn, "UP %d\n", upBytes); err == nil {
-		uStart := time.Now()
-		n, werr := io.Copy(conn, newPatternReader(upBytes))
-		if werr == nil {
-			if ack, aerr := br.ReadString('\n'); aerr == nil && strings.HasPrefix(ack, "OK ") {
-				elapsed := time.Since(uStart)
-				rep.BytesSent = n
-				if n > 0 {
-					rep.UploadMbps = calcMbps(n, elapsed)
-				}
-			}
+	// Skip upload if download completely stalled on a broken/congested peak path.
+	if downOut.EarlyStopReason != "stalled" {
+		rep.transition(totalStart, "uploading")
+		upBytes := minInt64(t.MaxBytes/2, 4*1024*1024)
+		if upBytes < 256*1024 {
+			upBytes = 256 * 1024
 		}
+		upOut := adaptiveRawUp(ctx, conn, br, upBytes, downBudget, t.MaxBandwidthMB)
+		rep.BytesSent = upOut.Bytes
+		rep.UploadMbps = upOut.Mbps
+		rep.TransportMeta["adaptive_up"] = upOut
 	}
 
 	if tc != nil {
@@ -468,61 +441,63 @@ func runRawQUIC(ctx context.Context, t Target, rep Report) Report {
 
 	samples := make([]float64, 0, t.RTTSamples)
 	rttDeadline := time.Now().Add(minDur(t.Duration/3, 4*time.Second))
+	consecFail := 0
 	for i := 0; i < t.RTTSamples && time.Now().Before(rttDeadline) && ctx.Err() == nil; i++ {
 		sStart := time.Now()
 		if _, err := io.WriteString(stream, "PING\n"); err != nil {
-			break
+			consecFail++
+			if consecFail >= 3 {
+				rep.TransportMeta["rtt_early_stop"] = "consecutive_errors"
+				break
+			}
+			continue
 		}
 		line, err := br.ReadString('\n')
 		if err != nil || strings.TrimSpace(line) != "PONG" {
+			consecFail++
+			if consecFail >= 3 {
+				rep.TransportMeta["rtt_early_stop"] = "consecutive_errors"
+				break
+			}
+			continue
+		}
+		consecFail = 0
+		samples = append(samples, ms(time.Since(sStart)))
+		if len(samples) >= 4 && averageFloat(samples) > 1200 {
+			rep.TransportMeta["rtt_early_stop"] = "high_latency"
 			break
 		}
-		samples = append(samples, ms(time.Since(sStart)))
 	}
 	rep.RTTSamplesMS = samples
 	rep.MinRTTMS, rep.RTTMS, rep.RTTP50MS, rep.RTTP95MS, rep.RTTP99MS, rep.RTTMaxMS, rep.RTTVarMS, rep.RTTJitterMS, rep.TailRatio = computeRTTStats(samples)
 	samplePeak()
 
-	// Bounded download transfer.
+	// Adaptive bounded download transfer.
 	rep.transition(totalStart, "downloading")
 	downBytes := minInt64(t.MaxBytes/2, 4*1024*1024)
 	if downBytes < 256*1024 {
 		downBytes = 256 * 1024
 	}
-	if _, err := fmt.Fprintf(stream, "DOWN %d\n", downBytes); err == nil {
-		if hdr, herr := br.ReadString('\n'); herr == nil && strings.HasPrefix(hdr, "OK ") {
-			want, _ := strconv.ParseInt(strings.TrimSpace(strings.TrimPrefix(hdr, "OK ")), 10, 64)
-			dStart := time.Now()
-			n, _ := io.CopyN(io.Discard, br, want)
-			elapsed := time.Since(dStart)
-			rep.BytesReceived = n
-			if n > 0 {
-				rep.ThroughputMbps = calcMbps(n, elapsed)
-			}
-		}
-	}
+	downBudget := maxDur(t.Duration/3, 3*time.Second)
+	downOut := adaptiveRawDown(ctx, stream, br, downBytes, downBudget, t.MaxBandwidthMB)
+	rep.BytesReceived = downOut.Bytes
+	rep.ThroughputMbps = downOut.Mbps
+	rep.TransportMeta["adaptive_down"] = downOut
 	samplePeak()
 
-	// Bounded upload transfer.
-	rep.transition(totalStart, "uploading")
-	upBytes := minInt64(t.MaxBytes/2, 4*1024*1024)
-	if upBytes < 256*1024 {
-		upBytes = 256 * 1024
-	}
-	if _, err := fmt.Fprintf(stream, "UP %d\n", upBytes); err == nil {
-		uStart := time.Now()
-		n, werr := io.Copy(stream, newPatternReader(upBytes))
-		if werr == nil {
-			if ack, aerr := br.ReadString('\n'); aerr == nil && strings.HasPrefix(ack, "OK ") {
-				elapsed := time.Since(uStart)
-				rep.BytesSent = n
-				if n > 0 {
-					rep.UploadMbps = calcMbps(n, elapsed)
-				}
-			}
+	// Adaptive bounded upload transfer (skipped when download completely stalled).
+	if downOut.EarlyStopReason != "stalled" {
+		rep.transition(totalStart, "uploading")
+		upBytes := minInt64(t.MaxBytes/2, 4*1024*1024)
+		if upBytes < 256*1024 {
+			upBytes = 256 * 1024
 		}
+		upOut := adaptiveRawUp(ctx, stream, br, upBytes, downBudget, t.MaxBandwidthMB)
+		rep.BytesSent = upOut.Bytes
+		rep.UploadMbps = upOut.Mbps
+		rep.TransportMeta["adaptive_up"] = upOut
+		samplePeak()
 	}
-	samplePeak()
 
 	// Capture QUIC connection stats before sending explicit CONNECTION_CLOSE (draining).
 	applyQUICStats(&rep, qc, peakCwnd)
@@ -655,63 +630,74 @@ func runTCPHTTP(ctx context.Context, t Target, rep Report) Report {
 	rep.transition(totalStart, "established")
 	rep.transition(totalStart, "rtt_probing")
 
-	// 2. Multi-sample RTT sweep for tail-latency modeling (P50/P95/P99/Max/Jitter).
+	// 2. Multi-sample RTT sweep for tail-latency modeling (with peak-hour fail-fast).
 	samples := make([]float64, 0, t.RTTSamples)
 	rttDeadline := time.Now().Add(minDur(t.Duration/3, 4*time.Second))
+	consecFail := 0
 	for i := 0; i < t.RTTSamples && time.Now().Before(rttDeadline) && ctx.Err() == nil; i++ {
 		sReq, _ := http.NewRequestWithContext(ctx, http.MethodGet, baseURL+"/_probe/ping", nil)
 		sReq.Header.Set(tokenHeader, t.TaskToken)
 		sStart := time.Now()
 		sResp, sErr := client.Do(sReq)
 		if sErr != nil {
-			break
+			consecFail++
+			if consecFail >= 3 {
+				rep.TransportMeta["rtt_early_stop"] = "consecutive_errors"
+				break
+			}
+			continue
 		}
 		_, _ = io.Copy(io.Discard, sResp.Body)
 		sResp.Body.Close()
 		if sResp.StatusCode == http.StatusOK {
+			consecFail = 0
 			samples = append(samples, ms(time.Since(sStart)))
+			if len(samples) >= 4 && averageFloat(samples) > 1200 {
+				rep.TransportMeta["rtt_early_stop"] = "high_latency"
+				break
+			}
 		}
 	}
 	rep.RTTSamplesMS = samples
 	rep.MinRTTMS, rep.RTTMS, rep.RTTP50MS, rep.RTTP95MS, rep.RTTP99MS, rep.RTTMaxMS, rep.RTTVarMS, rep.RTTJitterMS, rep.TailRatio = computeRTTStats(samples)
 
-	// 3. Bounded download throughput transfer.
+	// 3. Adaptive download throughput transfer.
 	streamBytes := minInt64(t.MaxBytes/2, 4*1024*1024)
 	if streamBytes < 256*1024 {
 		streamBytes = 256 * 1024
 	}
-	streamCtx, cancelStream := context.WithTimeout(ctx, maxDur(t.Duration/3, 3*time.Second))
+	budget := maxDur(t.Duration/3, 3*time.Second)
+	streamCtx, cancelStream := context.WithTimeout(ctx, budget+time.Second)
 	defer cancelStream()
 	stReq, _ := http.NewRequestWithContext(streamCtx, http.MethodGet, fmt.Sprintf("%s/_probe/stream?bytes=%d", baseURL, streamBytes), nil)
 	stReq.Header.Set(tokenHeader, t.TaskToken)
-	stStart := time.Now()
+	var downOut AdaptiveOutcome
 	stResp, stErr := client.Do(stReq)
 	if stErr == nil {
-		n, _ := io.Copy(io.Discard, stResp.Body)
+		downOut = adaptiveConsume(streamCtx, stResp.Body, streamBytes, budget, t.MaxBandwidthMB)
+		cancelStream()
 		stResp.Body.Close()
-		elapsed := time.Since(stStart)
-		rep.BytesReceived = n
-		if elapsed > 0 && n > 0 {
-			rep.ThroughputMbps = round2(float64(n*8) / elapsed.Seconds() / 1_000_000)
-		}
+		rep.BytesReceived = downOut.Bytes
+		rep.ThroughputMbps = downOut.Mbps
+		rep.TransportMeta["adaptive_down"] = downOut
 	}
 
-	// 4. Bounded upload throughput transfer.
-	upCtx, cancelUp := context.WithTimeout(ctx, maxDur(t.Duration/3, 3*time.Second))
-	defer cancelUp()
-	upReq, _ := http.NewRequestWithContext(upCtx, http.MethodPost, baseURL+"/_probe/upload", newPatternReader(streamBytes))
-	upReq.Header.Set(tokenHeader, t.TaskToken)
-	upReq.ContentLength = streamBytes
-	upStart := time.Now()
-	upResp, upErr := client.Do(upReq)
-	if upErr == nil {
-		_, _ = io.Copy(io.Discard, upResp.Body)
-		upResp.Body.Close()
-		if upResp.StatusCode == http.StatusOK {
-			elapsed := time.Since(upStart)
-			rep.BytesSent = streamBytes
-			if streamBytes > 0 {
-				rep.UploadMbps = calcMbps(streamBytes, elapsed)
+	// 4. Adaptive upload throughput transfer (skipped when download completely stalled).
+	if stErr == nil && downOut.EarlyStopReason != "stalled" {
+		upCtx, cancelUp := context.WithTimeout(ctx, budget+time.Second)
+		defer cancelUp()
+		upReader := newAdaptivePayloadReader(upCtx, streamBytes, budget, t.MaxBandwidthMB)
+		upReq, _ := http.NewRequestWithContext(upCtx, http.MethodPost, baseURL+"/_probe/upload", upReader)
+		upReq.Header.Set(tokenHeader, t.TaskToken)
+		upResp, upErr := client.Do(upReq)
+		if upErr == nil {
+			_, _ = io.Copy(io.Discard, upResp.Body)
+			upResp.Body.Close()
+			if upResp.StatusCode == http.StatusOK {
+				upOut := upReader.Outcome()
+				rep.BytesSent = upOut.Bytes
+				rep.UploadMbps = upOut.Mbps
+				rep.TransportMeta["adaptive_up"] = upOut
 			}
 		}
 	}
@@ -843,69 +829,80 @@ func runH3(ctx context.Context, t Target, rep Report) Report {
 		}
 	}
 
-	// 2. Multi-sample H3 RTT sweep.
+	// 2. Multi-sample H3 RTT sweep with peak-hour fail-fast.
 	samples := make([]float64, 0, t.RTTSamples)
 	rttDeadline := time.Now().Add(minDur(t.Duration/3, 4*time.Second))
+	consecFail := 0
 	for i := 0; i < t.RTTSamples && time.Now().Before(rttDeadline) && ctx.Err() == nil; i++ {
 		sReq, _ := http.NewRequestWithContext(ctx, http.MethodGet, baseURL+"/_probe/ping", nil)
 		sReq.Header.Set(tokenHeader, t.TaskToken)
 		sStart := time.Now()
 		sResp, sErr := client.Do(sReq)
 		if sErr != nil {
-			break
+			consecFail++
+			if consecFail >= 3 {
+				rep.TransportMeta["rtt_early_stop"] = "consecutive_errors"
+				break
+			}
+			continue
 		}
 		_, _ = io.Copy(io.Discard, sResp.Body)
 		sResp.Body.Close()
 		if sResp.StatusCode == http.StatusOK {
+			consecFail = 0
 			samples = append(samples, ms(time.Since(sStart)))
+			if len(samples) >= 4 && averageFloat(samples) > 1200 {
+				rep.TransportMeta["rtt_early_stop"] = "high_latency"
+				break
+			}
 		}
 	}
 	rep.RTTSamplesMS = samples
 	rep.MinRTTMS, rep.RTTMS, rep.RTTP50MS, rep.RTTP95MS, rep.RTTP99MS, rep.RTTMaxMS, rep.RTTVarMS, rep.RTTJitterMS, rep.TailRatio = computeRTTStats(samples)
 	samplePeak()
 
-	// 3. Bounded H3 download transfer.
+	// 3. Adaptive H3 download transfer.
 	streamBytes := minInt64(t.MaxBytes/2, 4*1024*1024)
 	if streamBytes < 256*1024 {
 		streamBytes = 256 * 1024
 	}
-	streamCtx, cancelStream := context.WithTimeout(ctx, maxDur(t.Duration/3, 3*time.Second))
+	budget := maxDur(t.Duration/3, 3*time.Second)
+	streamCtx, cancelStream := context.WithTimeout(ctx, budget+time.Second)
 	defer cancelStream()
 	stReq, _ := http.NewRequestWithContext(streamCtx, http.MethodGet, fmt.Sprintf("%s/_probe/stream?bytes=%d", baseURL, streamBytes), nil)
 	stReq.Header.Set(tokenHeader, t.TaskToken)
-	stStart := time.Now()
+	var downOut AdaptiveOutcome
 	stResp, stErr := client.Do(stReq)
 	if stErr == nil {
-		n, _ := io.Copy(io.Discard, stResp.Body)
+		downOut = adaptiveConsume(streamCtx, stResp.Body, streamBytes, budget, t.MaxBandwidthMB)
+		cancelStream()
 		stResp.Body.Close()
-		elapsed := time.Since(stStart)
-		rep.BytesReceived = n
-		if elapsed > 0 && n > 0 {
-			rep.ThroughputMbps = round2(float64(n*8) / elapsed.Seconds() / 1_000_000)
-		}
+		rep.BytesReceived = downOut.Bytes
+		rep.ThroughputMbps = downOut.Mbps
+		rep.TransportMeta["adaptive_down"] = downOut
 	}
 	samplePeak()
 
-	// 4. Bounded H3 upload transfer.
-	upCtx, cancelUp := context.WithTimeout(ctx, maxDur(t.Duration/3, 3*time.Second))
-	defer cancelUp()
-	upReq, _ := http.NewRequestWithContext(upCtx, http.MethodPost, baseURL+"/_probe/upload", newPatternReader(streamBytes))
-	upReq.Header.Set(tokenHeader, t.TaskToken)
-	upReq.ContentLength = streamBytes
-	upStart := time.Now()
-	upResp, upErr := client.Do(upReq)
-	if upErr == nil {
-		_, _ = io.Copy(io.Discard, upResp.Body)
-		upResp.Body.Close()
-		if upResp.StatusCode == http.StatusOK {
-			elapsed := time.Since(upStart)
-			rep.BytesSent = streamBytes
-			if streamBytes > 0 {
-				rep.UploadMbps = calcMbps(streamBytes, elapsed)
+	// 4. Adaptive H3 upload transfer (skipped when download completely stalled).
+	if stErr == nil && downOut.EarlyStopReason != "stalled" {
+		upCtx, cancelUp := context.WithTimeout(ctx, budget+time.Second)
+		defer cancelUp()
+		upReader := newAdaptivePayloadReader(upCtx, streamBytes, budget, t.MaxBandwidthMB)
+		upReq, _ := http.NewRequestWithContext(upCtx, http.MethodPost, baseURL+"/_probe/upload", upReader)
+		upReq.Header.Set(tokenHeader, t.TaskToken)
+		upResp, upErr := client.Do(upReq)
+		if upErr == nil {
+			_, _ = io.Copy(io.Discard, upResp.Body)
+			upResp.Body.Close()
+			if upResp.StatusCode == http.StatusOK {
+				upOut := upReader.Outcome()
+				rep.BytesSent = upOut.Bytes
+				rep.UploadMbps = upOut.Mbps
+				rep.TransportMeta["adaptive_up"] = upOut
 			}
 		}
+		samplePeak()
 	}
-	samplePeak()
 
 	// 5. Extract real QUIC ConnectionStats & ConnectionState from quic-go.
 	connMu.Lock()
@@ -953,4 +950,15 @@ func minInt64(a, b int64) int64 {
 		return a
 	}
 	return b
+}
+
+func averageFloat(vs []float64) float64 {
+	if len(vs) == 0 {
+		return 0
+	}
+	var sum float64
+	for _, v := range vs {
+		sum += v
+	}
+	return sum / float64(len(vs))
 }

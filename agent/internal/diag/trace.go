@@ -2,11 +2,17 @@ package diag
 
 import (
 	"context"
+	"fmt"
 	"net"
 	"strings"
 	"sync"
 	"time"
 )
+
+type hopSample struct {
+	IP  string
+	RTT float64
+}
 
 func runTrace(ctx context.Context, req Request, res Result) Result {
 	totalStart := time.Now()
@@ -17,8 +23,21 @@ func runTrace(ctx context.Context, req Request, res Result) Result {
 		return res
 	}
 	host := target
-	if h, _, err := net.SplitHostPort(target); err == nil && h != "" {
+	port := req.Port
+	if h, p, err := net.SplitHostPort(target); err == nil && h != "" {
 		host = h
+		if port <= 0 && p != "" {
+			_, _ = fmt.Sscanf(p, "%d", &port)
+		}
+	}
+	if port <= 0 {
+		port = 443
+	}
+	proto := strings.ToLower(strings.TrimSpace(req.Protocol))
+	switch proto {
+	case "icmp", "udp", "tcp":
+	default:
+		proto = "auto"
 	}
 	maxHops := req.MaxHops
 	if maxHops <= 0 {
@@ -45,7 +64,7 @@ func runTrace(ctx context.Context, req Request, res Result) Result {
 	res.TargetIP = ip.String()
 	res.IPFamily = fam
 
-	trRes, err := executeTrace(ctx, ip, maxHops, queries)
+	trRes, err := executeTrace(ctx, ip, proto, port, maxHops, queries)
 	if err != nil {
 		res.ErrorKind = classifyErr(err)
 		res.Error = err.Error()
@@ -67,8 +86,9 @@ func runTrace(ctx context.Context, req Request, res Result) Result {
 	}
 	trRes.TotalHops = len(trRes.Hops)
 
-	// Concurrently enrich unique responding hop IPs with rDNS + ASN + Country + Org.
+	// Concurrently enrich all unique responding hop & ECMP peer IPs with rDNS + ASN + Carrier + Country + Org.
 	enrichTraceHops(ctx, trRes.Hops)
+	trRes.ASPath, trRes.RouteSummary = buildTraceSummary(trRes)
 
 	res.Success = trRes.Reached || lastResp >= 0
 	if res.Success {
@@ -91,6 +111,11 @@ func enrichTraceHops(ctx context.Context, hops []TraceHop) {
 		if h.IP != "" {
 			unique[h.IP] = struct{}{}
 		}
+		for _, p := range h.Peers {
+			if p.IP != "" {
+				unique[p.IP] = struct{}{}
+			}
+		}
 	}
 	results := make(map[string]ipMeta, len(unique))
 	var mu sync.Mutex
@@ -112,34 +137,111 @@ func enrichTraceHops(ctx context.Context, hops []TraceHop) {
 	wg.Wait()
 
 	for i := range hops {
-		if hops[i].IP == "" {
-			continue
+		if hops[i].IP != "" {
+			if m, ok := results[hops[i].IP]; ok {
+				hops[i].RDNS = m.RDNS
+				hops[i].ASN = m.ASN
+				hops[i].Org = m.Org
+				hops[i].Carrier = m.Carrier
+				hops[i].Country = m.Country
+				hops[i].Prefix = m.Prefix
+			}
 		}
-		if m, ok := results[hops[i].IP]; ok {
-			hops[i].RDNS = m.RDNS
-			hops[i].ASN = m.ASN
-			hops[i].Org = m.Org
-			hops[i].Country = m.Country
-			hops[i].Prefix = m.Prefix
+		for j := range hops[i].Peers {
+			if m, ok := results[hops[i].Peers[j].IP]; ok {
+				hops[i].Peers[j].RDNS = m.RDNS
+				hops[i].Peers[j].ASN = m.ASN
+				hops[i].Peers[j].Org = m.Org
+				hops[i].Peers[j].Carrier = m.Carrier
+				hops[i].Peers[j].Country = m.Country
+				hops[i].Peers[j].Prefix = m.Prefix
+			}
 		}
 	}
 }
 
-func finalizeHop(hopNum int, queries int, ip string, rtts []float64) TraceHop {
+func buildTraceSummary(tr *TraceResult) (asPath []string, summary string) {
+	var parts []string
+	var lastASN string
+	for _, h := range tr.Hops {
+		if h.ASN == "" {
+			continue
+		}
+		if h.ASN == lastASN {
+			continue
+		}
+		lastASN = h.ASN
+		asPath = append(asPath, h.ASN)
+		if h.Carrier != "" {
+			parts = append(parts, fmt.Sprintf("%s(%s)", h.ASN, h.Carrier))
+		} else if h.Country != "" {
+			parts = append(parts, fmt.Sprintf("%s[%s]", h.ASN, h.Country))
+		} else {
+			parts = append(parts, h.ASN)
+		}
+	}
+	if len(parts) == 0 {
+		return nil, fmt.Sprintf("%d 跳 (%s)", tr.TotalHops, strings.ToUpper(tr.ProtocolUsed))
+	}
+	return asPath, fmt.Sprintf("%d 跳 · %s", tr.TotalHops, strings.Join(parts, " → "))
+}
+
+// finalizeHopMulti builds a TraceHop from multiple probe replies while preserving ECMP branch IPs.
+func finalizeHopMulti(hopNum int, queries int, samples []hopSample) TraceHop {
+	if len(samples) == 0 {
+		return TraceHop{
+			Hop:      hopNum,
+			Timeout:  true,
+			LossRate: 1,
+		}
+	}
+	var order []string
+	byIP := make(map[string][]float64)
+	allRTTs := make([]float64, 0, len(samples))
+	for _, s := range samples {
+		allRTTs = append(allRTTs, s.RTT)
+		if s.IP == "" {
+			continue
+		}
+		if _, ok := byIP[s.IP]; !ok {
+			order = append(order, s.IP)
+		}
+		byIP[s.IP] = append(byIP[s.IP], s.RTT)
+	}
+	// Primary IP is the one with the most replies (first seen on tie).
+	primaryIP := ""
+	bestCount := -1
+	for _, ip := range order {
+		if len(byIP[ip]) > bestCount {
+			bestCount = len(byIP[ip])
+			primaryIP = ip
+		}
+	}
+	minV, avgV, _, _, _, maxV, _, _ := calcRTTStats(allRTTs)
 	h := TraceHop{
-		Hop:    hopNum,
-		IP:     ip,
-		RTTsMS: rtts,
+		Hop:      hopNum,
+		IP:       primaryIP,
+		RTTsMS:   allRTTs,
+		MinMS:    minV,
+		AvgMS:    avgV,
+		MaxMS:    maxV,
+		LossRate: round4(float64(queries-len(samples)) / float64(queries)),
 	}
-	if len(rtts) == 0 {
-		h.Timeout = true
-		h.LossRate = 1
-		return h
+	if h.LossRate < 0 {
+		h.LossRate = 0
 	}
-	minV, avgV, _, _, _, maxV, _, _ := calcRTTStats(rtts)
-	h.MinMS = minV
-	h.AvgMS = avgV
-	h.MaxMS = maxV
-	h.LossRate = round4(float64(queries-len(rtts)) / float64(queries))
+	if len(order) > 1 {
+		peers := make([]TraceHopPeer, 0, len(order))
+		for _, ip := range order {
+			rtts := byIP[ip]
+			_, pAvg, _, _, _, _, _, _ := calcRTTStats(rtts)
+			peers = append(peers, TraceHopPeer{
+				IP:     ip,
+				RTTsMS: rtts,
+				AvgMS:  pAvg,
+			})
+		}
+		h.Peers = peers
+	}
 	return h
 }
