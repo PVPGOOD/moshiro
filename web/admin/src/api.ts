@@ -193,6 +193,61 @@ export type NotifyConfigView = {
   pending: NotifyPendingEntry[]
 }
 
+export type APIKeyScopeOption = {
+  code: string
+  label: string
+  group: string
+  group_label: string
+  read_only: boolean
+}
+
+export type APIKeyPresetOption = {
+  code: string
+  label: string
+  scopes: string[]
+}
+
+export type APIKey = {
+  id: number
+  name: string
+  prefix: string
+  scopes: string[]
+  status: 'active' | 'expired' | 'revoked'
+  status_label: string
+  status_tone: 'success' | 'info' | 'warning' | 'danger'
+  expires_at?: string
+  last_used_at?: string
+  created_by: string
+  created_at: string
+  revoked_at?: string
+}
+
+export type APIKeyListView = {
+  items: APIKey[]
+  scopes: APIKeyScopeOption[]
+  presets: APIKeyPresetOption[]
+}
+
+export type CreatedAPIKey = {
+  key: APIKey
+  secret_key: string
+}
+
+export type MCPToolInfo = {
+  name: string
+  description: string
+  scope: string
+  group: string
+  group_label: string
+}
+
+export type MCPInfo = {
+  enabled: boolean
+  endpoint: string
+  protocol: string
+  tools: MCPToolInfo[]
+}
+
 export type Overview = { members: number; admins: number; events: number; system: SystemStatus }
 
 export type AuditEvent = {
@@ -298,6 +353,15 @@ export const api = {
     request<NotifyConfigView>('admin/notify', { method: 'PATCH', body }),
   notifyTest: () => request<{ ok: boolean; status: number; message: string }>('admin/notify/test', { method: 'POST' }),
   notifyClearPending: () => request<NotifyConfigView>('admin/notify/clear', { method: 'POST' }),
+  apiKeys: (signal?: AbortSignal) => request<APIKeyListView>('admin/apikeys', { signal }),
+  createAPIKey: (body: { name: string; scopes: string[]; expires_days: number }) =>
+    request<CreatedAPIKey>('admin/apikeys', { method: 'POST', body }),
+  updateAPIKey: (id: number, body: { name: string; scopes: string[] }) =>
+    request<APIKey>(`admin/apikeys/${id}`, { method: 'PATCH', body }),
+  revokeAPIKey: (id: number) => request<APIKey>(`admin/apikeys/${id}`, { method: 'DELETE' }),
+  mcpInfo: (signal?: AbortSignal) => request<MCPInfo>('admin/mcp/info', { signal }),
+  setMCPConfig: (enabled: boolean) =>
+    request<MCPInfo>('admin/mcp/config', { method: 'PATCH', body: { enabled } }),
   overview: (signal: AbortSignal) => request<Overview>('admin/overview', { signal }),
   audit: (signal?: AbortSignal, before?: number) =>
     request<AuditPage>(`admin/audit${before === undefined ? '' : `?before=${before}`}`, { signal }),

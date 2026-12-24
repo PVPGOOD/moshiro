@@ -7,6 +7,7 @@ import { formatLocalTime } from './time'
 import { AuditPage, AuthPage, OverviewPage, SetupPage, pageMotion } from './pages'
 import { SettingsPage } from './settings/SettingsPage'
 import { TrafficPage } from './traffic/TrafficPage'
+import { DevPage } from './dev/DevPage'
 import { UpdateNoticeModal, consumeJustUpdated, isUpdateNoticeMutedToday, type UpdateSummary } from './about/UpdateNoticeModal'
 import { Icon, type IconName } from './components'
 import { initTheme } from './theme'
@@ -26,6 +27,7 @@ const navGroups: readonly { label: string; items: readonly { path: string; label
     label: '安全与运维',
     items: [
       { path: '/audit', label: '审计', icon: 'shield' },
+      { path: '/dev', label: '开发', icon: 'terminal' },
     ],
   },
   {
@@ -223,6 +225,7 @@ function App() {
         <Route path="overview" element={<OverviewPage />} />
         <Route path="traffic" element={isAdmin && <TrafficPage />} />
         <Route path="audit" element={<AuditPage />} />
+        <Route path="dev" element={isAdmin && <DevPage />} />
         <Route path="settings" element={isAdmin && <SettingsPage member={member} onMemberUpdate={setMember} />} />
         <Route path="users" element={<Navigate to="/settings#users" replace />} />
         <Route path="profile" element={<Navigate to="/settings#profile" replace />} />
