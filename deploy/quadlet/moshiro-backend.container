@@ -1,0 +1,18 @@
+[Unit]
+Description=Moshiro Backend
+After=network-online.target
+Wants=network-online.target
+
+[Container]
+Image=ghcr.io/pvpgood/moshiro-backend:latest
+ContainerName=moshiro-backend
+PublishPort=127.0.0.1:8080:8080
+Volume=moshiro-data.volume:/data
+Exec=-listen 0.0.0.0:8080 -db /data/moshiro.db -web-dir /app/web/display
+
+[Service]
+Restart=always
+TimeoutStartSec=300
+
+[Install]
+WantedBy=default.target

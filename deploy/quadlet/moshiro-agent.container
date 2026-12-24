@@ -1,0 +1,16 @@
+[Unit]
+Description=Moshiro Agent
+After=network-online.target
+Wants=network-online.target
+
+[Container]
+Image=ghcr.io/pvpgood/moshiro-agent:latest
+ContainerName=moshiro-agent
+Exec=-backend https://your-backend.example.com
+
+[Service]
+Restart=on-failure
+TimeoutStartSec=300
+
+[Install]
+WantedBy=default.target
