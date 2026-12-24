@@ -30,9 +30,15 @@
 /* Unified two-column sub-navigation layout */
 .ui-subnav-layout {
   display: grid;
-  grid-template-columns: 12.5rem minmax(0, 1fr);
-  gap: 2rem;
+  grid-template-columns: 11.5rem minmax(0, 1fr);
+  gap: 1.5rem;
   align-items: start;
+}
+@media (max-width: 86rem) {
+  .ui-subnav-layout {
+    grid-template-columns: 9.75rem minmax(0, 1fr);
+    gap: 1.15rem;
+  }
 }
 
 .ui-subnav {

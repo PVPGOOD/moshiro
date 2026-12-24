@@ -279,7 +279,20 @@ export type AgentTelemetry = {
   agent_uptime_sec?: number
   has_ipv4?: boolean
   has_ipv6?: boolean
+  public_ipv4?: string
+  public_ipv6?: string
   collected_at?: string
+}
+
+export type QUICHealthSummary = {
+  runs: number
+  success_rate: number
+  avg_handshake_ms?: number
+  avg_rtt_ms?: number
+  avg_loss_rate?: number
+  pmtu_1200_ok?: boolean
+  last_error_kind?: string
+  last_probe_at?: string
 }
 
 export type DisplayTelemetryFields = {
@@ -297,16 +310,39 @@ export type AgentNode = {
   name: string
   region: string
   probe_host: string
+  probe_host_v4?: string
+  probe_host_v6?: string
   probe_port: number
   protocols: string[]
   heartbeat_sec: number
   max_bandwidth_mb: number
   max_concurrency: number
   auto_update: boolean
+  update_check_interval_min: number
+  update_channel: 'stable' | 'pinned' | string
+  update_pinned_version?: string
+  update_download_base?: string
   paused: boolean
   disabled: boolean
   enrolled: boolean
   probe_ready: boolean
+  tcp_ready: boolean
+  quic_ready: boolean
+  quic_alpn?: string
+  quic_error?: string
+  quic_status: string
+  quic_status_label: string
+  quic_status_tone: 'success' | 'info' | 'warning' | 'danger' | 'neutral'
+  quic_summary?: QUICHealthSummary
+  public_ipv4?: string
+  public_ipv6?: string
+  config_version: number
+  config_applied_version: number
+  config_synced_at?: string
+  config_sync_error?: string
+  config_sync_state: string
+  config_sync_label: string
+  config_sync_tone: 'success' | 'info' | 'warning' | 'danger' | 'neutral'
   state: string
   state_label: string
   state_tone: 'success' | 'info' | 'warning' | 'danger' | 'neutral'
@@ -338,7 +374,61 @@ export type AgentNodeListView = {
   state_options: AgentOption[]
   work_state_options: AgentOption[]
   protocol_options: AgentOption[]
+  update_channel_options?: AgentOption[]
   display_defaults: DisplayTelemetryFields
+}
+
+export type AdminAgentOverviewItem = {
+  id: number
+  name: string
+  region: string
+  os?: string
+  arch?: string
+  state: string
+  state_label: string
+  state_tone: 'success' | 'info' | 'warning' | 'danger' | 'neutral'
+  work_state: string
+  work_state_label: string
+  work_state_tone: 'success' | 'info' | 'warning' | 'danger' | 'neutral'
+  version?: string
+  commit?: string
+  update_available: boolean
+  auto_update: boolean
+  update_channel: string
+  update_state: string
+  update_state_label: string
+  update_state_tone: 'success' | 'info' | 'warning' | 'danger' | 'neutral'
+  public_ipv4?: string
+  public_ipv6?: string
+  probe_port: number
+  tcp_ready: boolean
+  quic_ready: boolean
+  quic_alpn?: string
+  quic_error?: string
+  quic_status: string
+  quic_status_label: string
+  quic_status_tone: 'success' | 'info' | 'warning' | 'danger' | 'neutral'
+  quic_summary?: QUICHealthSummary
+  config_version: number
+  config_applied_version: number
+  config_sync_state: string
+  config_sync_label: string
+  config_sync_tone: 'success' | 'info' | 'warning' | 'danger' | 'neutral'
+  config_sync_error?: string
+  last_heartbeat_at?: string
+  last_error?: string
+}
+
+export type AdminAgentOverview = {
+  total: number
+  online: number
+  degraded: number
+  offline: number
+  pending: number
+  quic_ready_count: number
+  dual_stack_count: number
+  latest_release_tag?: string
+  nodes: AdminAgentOverviewItem[]
 }
 
 export type AgentProbeReport = {
@@ -474,8 +564,18 @@ export type DiagParams = {
 export type DiagRunRequest = DiagParams & {
   agent_id: number
   target_agent_id?: number
+  bidirectional?: boolean
   kind: string
   target: string
+}
+
+export type BidirectionalDiagResult = {
+  kind: string
+  ip_family?: string
+  forward?: DiagResult
+  reverse?: DiagResult
+  forward_error?: string
+  reverse_error?: string
 }
 
 export type DiagResult = {
@@ -531,7 +631,13 @@ export type DiagTaskListView = {
   ip_family_options: AgentOption[]
 }
 
-export type Overview = { members: number; admins: number; events: number; system: SystemStatus }
+export type Overview = {
+  members: number
+  admins: number
+  events: number
+  system: SystemStatus
+  agents: AdminAgentOverview
+}
 
 export type AuditEvent = {
   id: number
@@ -648,13 +754,15 @@ export const api = {
   agents: (signal?: AbortSignal) => request<AgentNodeListView>('admin/agents', { signal }),
   saveAgentDisplayConfig: (body: DisplayTelemetryFields) =>
     request<DisplayTelemetryFields>('admin/agents/display-config', { method: 'PATCH', body }),
-  createAgent: (body: { name: string; region: string; probe_host: string; probe_port: number; protocols: string[]; heartbeat_sec: number; max_bandwidth_mb: number; max_concurrency: number; auto_update?: boolean }) =>
+  createAgent: (body: { name: string; region: string; probe_host: string; probe_host_v4?: string; probe_host_v6?: string; probe_port: number; protocols: string[]; heartbeat_sec: number; max_bandwidth_mb: number; max_concurrency: number; auto_update?: boolean; update_check_interval_min?: number; update_channel?: string; update_pinned_version?: string; update_download_base?: string }) =>
     request<CreatedAgentNode>('admin/agents', { method: 'POST', body }),
-  updateAgent: (id: number, body: Partial<{ name: string; region: string; probe_host: string; probe_port: number; protocols: string[]; heartbeat_sec: number; max_bandwidth_mb: number; max_concurrency: number; auto_update: boolean; paused: boolean; disabled: boolean; display_fields: DisplayTelemetryFields; reset_display_fields: boolean }>) =>
+  updateAgent: (id: number, body: Partial<{ name: string; region: string; probe_host: string; probe_host_v4: string; probe_host_v6: string; probe_port: number; protocols: string[]; heartbeat_sec: number; max_bandwidth_mb: number; max_concurrency: number; auto_update: boolean; update_check_interval_min: number; update_channel: string; update_pinned_version: string; update_download_base: string; paused: boolean; disabled: boolean; display_fields: DisplayTelemetryFields; reset_display_fields: boolean }>) =>
     request<AgentNode>(`admin/agents/${id}`, { method: 'PATCH', body }),
   rotateAgentToken: (id: number) => request<CreatedAgentNode>(`admin/agents/${id}/token`, { method: 'POST' }),
   triggerAgentUpdate: (id: number, body: { force?: boolean; target_version?: string } = {}) =>
     request<{ status: string; node_id: number }>(`admin/agents/${id}/update`, { method: 'POST', body }),
+  triggerAllAgentUpdates: (body: { force?: boolean; target_version?: string } = {}) =>
+    request<{ dispatched: string[]; skipped?: string[] }>('admin/agents/update-all', { method: 'POST', body }),
   deleteAgent: (id: number) => request<{ status: string }>(`admin/agents/${id}`, { method: 'DELETE' }),
   agentTasks: (signal?: AbortSignal) => request<AgentTaskListView>('admin/agent-tasks', { signal }),
   createAgentTask: (body: { name: string; source_agent_id: number; target_agent_id: number; protocol: string; ip_family?: string; bidirectional: boolean; interval_sec: number; duration_sec: number; max_bytes_mb: number }) =>
@@ -665,6 +773,7 @@ export const api = {
     request<{ task_id: number; dispatched: number; protocols: string[]; directions: string[]; skipped?: string[] }>(`admin/agent-tasks/${id}/run`, { method: 'POST' }),
   deleteAgentTask: (id: number) => request<{ status: string }>(`admin/agent-tasks/${id}`, { method: 'DELETE' }),
   runAgentDiag: (body: DiagRunRequest) => request<DiagResult>('admin/agent-diag/run', { method: 'POST', body }),
+  runAgentDiagBidirectional: (body: DiagRunRequest) => request<BidirectionalDiagResult>('admin/agent-diag/run', { method: 'POST', body: { ...body, bidirectional: true } }),
   agentDiagTasks: (signal?: AbortSignal) => request<DiagTaskListView>('admin/agent-diag-tasks', { signal }),
   createAgentDiagTask: (body: { name: string; agent_id: number; target_agent_id?: number; kind: string; target: string; params?: DiagParams; interval_sec: number }) =>
     request<DiagTask>('admin/agent-diag-tasks', { method: 'POST', body }),

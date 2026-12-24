@@ -269,22 +269,156 @@ function Page({ title, children }: { title: string; children: ReactNode }) {
 
 export function OverviewPage() {
   const { data, problem, retry } = useData(api.overview)
+  const [busy, setBusy] = useState(false)
+  const [notice, setNotice] = useState('')
+  const [actionErr, setActionErr] = useState('')
   const origins = data ? [data.system.admin_origin, data.system.display_origin].filter(Boolean).join(' · ') : ''
   const stateTone = data?.system.state === 'healthy' ? 'success' : data?.system.state === 'degraded' ? 'danger' : 'warning'
+
+  async function triggerAllUpdates() {
+    setBusy(true)
+    setNotice('')
+    setActionErr('')
+    try {
+      const res = await api.triggerAllAgentUpdates()
+      setNotice(`已向 ${res.dispatched.length} 个在线节点下发更新检查指令${res.skipped?.length ? `，跳过 ${res.skipped.length} 个离线/未就绪节点` : ''}。`)
+      window.setTimeout(() => retry(), 1500)
+    } catch (err) {
+      setActionErr(errorMessage(err))
+    } finally {
+      setBusy(false)
+    }
+  }
+
   return (
     <Page title="概览">
       {data ? (
-        <MetricSummaryCard
-          label="系统状态"
-          value={data.system.state_label ?? data.system.state}
-          badge={<Badge tone={stateTone}>{data.system.state}</Badge>}
-          metrics={[
-            { label: '用户', value: data.members },
-            { label: '管理员', value: data.admins },
-            { label: '审计事件', value: data.events },
-          ]}
-          footnote={origins || '可通过左侧菜单管理流量、审计、API Key 与系统设置。'}
-        />
+        <div className="ui-stack">
+          <MetricSummaryCard
+            label="系统状态"
+            value={data.system.state_label ?? data.system.state}
+            badge={<Badge tone={stateTone}>{data.system.state}</Badge>}
+            metrics={[
+              { label: '在线节点', value: `${data.agents.online} / ${data.agents.total}` },
+              { label: 'QUIC 就绪', value: data.agents.quic_ready_count },
+              { label: '双栈公网', value: data.agents.dual_stack_count },
+              { label: '用户 / 管理员', value: `${data.members} / ${data.admins}` },
+              { label: '审计事件', value: data.events },
+            ]}
+            footnote={origins || '可通过左侧菜单管理节点、流量、审计、API Key 与系统设置。'}
+          />
+
+          <div className="ui-section-head">
+            <div>
+              <h2>节点运行概览</h2>
+              <p className="ui-section-desc">
+                实时汇总各节点上报的公网 IPv4 / IPv6、当前运行 Tag、QUIC 状态与配置同步回执
+                {data.agents.latest_release_tag ? `（当前基准版本 ${data.agents.latest_release_tag}）` : ''}。
+              </p>
+            </div>
+            <div className="row-actions">
+              <button type="button" className="button secondary" disabled={busy || data.agents.online === 0} onClick={() => void triggerAllUpdates()}>
+                {busy ? '下发中…' : '全部检查更新'}
+              </button>
+              <Link className="button secondary" to="/agents#diag">路由追踪 / Ping</Link>
+              <Link className="button primary" to="/agents">管理节点</Link>
+            </div>
+          </div>
+
+          {notice && <p className="notice" role="status">{notice}</p>}
+          {actionErr && <p className="error" role="alert">{actionErr}</p>}
+
+          <div className="ui-table-card">
+            <div className="traffic-table-wrap">
+              <table className="traffic-table node-table" aria-label="节点运行概览">
+                <thead>
+                  <tr>
+                    <th>节点</th>
+                    <th>状态</th>
+                    <th>上报 IPv4 / IPv6</th>
+                    <th>运行 Tag</th>
+                    <th>QUIC 状态</th>
+                    <th>配置同步</th>
+                  </tr>
+                </thead>
+                {data.agents.nodes.length > 0 && (
+                  <tbody>
+                    {data.agents.nodes.map(node => (
+                      <tr key={node.id}>
+                        <td>
+                          <div className="node-cell-title">
+                            <strong>{node.name}</strong>
+                            {node.region && <small className="traffic-muted">{node.region}</small>}
+                          </div>
+                          {(node.os || node.arch) && (
+                            <div className="node-cell-sub">
+                              {[node.os, node.arch, `:${node.probe_port}`].filter(Boolean).join(' · ')}
+                            </div>
+                          )}
+                        </td>
+                        <td>
+                          <div className="node-badge-line">
+                            <Badge tone={node.state_tone}>{node.state_label}</Badge>
+                            <Badge tone={node.work_state_tone}>{node.work_state_label}</Badge>
+                          </div>
+                          {node.last_error && <div className="node-cell-sub">{node.last_error}</div>}
+                        </td>
+                        <td>
+                          <div className="node-ip-stack">
+                            <div className="node-ip-row">
+                              <span className="node-ip-tag">v4</span>
+                              {node.public_ipv4 ? <code className="node-ip-code" title={node.public_ipv4}>{node.public_ipv4}</code> : <span className="traffic-muted">—</span>}
+                            </div>
+                            <div className="node-ip-row">
+                              <span className="node-ip-tag">v6</span>
+                              {node.public_ipv6 ? <code className="node-ip-code" title={node.public_ipv6}>{node.public_ipv6}</code> : <span className="traffic-muted">—</span>}
+                            </div>
+                          </div>
+                        </td>
+                        <td className="traffic-nowrap">
+                          <div className="node-badge-line">
+                            <code>{node.version || '—'}</code>
+                            {node.update_available && <Badge tone="warning">可更新</Badge>}
+                            {node.update_state && node.update_state !== 'idle' && (
+                              <Badge tone={node.update_state_tone}>{node.update_state_label}</Badge>
+                            )}
+                          </div>
+                          <div className="node-cell-sub">
+                            {node.commit ? node.commit.slice(0, 7) : '—'} · {node.auto_update ? (node.update_channel === 'pinned' ? '锁定版本' : '静默更新') : '手动更新'}
+                          </div>
+                        </td>
+                        <td className="traffic-nowrap">
+                          <div className="node-badge-line">
+                            <Badge tone={node.quic_status_tone}>{node.quic_status_label}</Badge>
+                            {node.quic_alpn && <code style={{ fontSize: '0.73rem' }}>{node.quic_alpn}</code>}
+                          </div>
+                          {node.quic_summary && node.quic_summary.runs > 0 ? (
+                            <div className="node-cell-sub">
+                              24h {node.quic_summary.success_rate.toFixed(0)}% · RTT {node.quic_summary.avg_rtt_ms ?? 0}ms
+                              {node.quic_summary.pmtu_1200_ok !== undefined && (node.quic_summary.pmtu_1200_ok ? ' · 1200B✓' : ' · 1200B✗')}
+                            </div>
+                          ) : node.quic_error ? (
+                            <div className="node-cell-sub">{node.quic_error}</div>
+                          ) : null}
+                        </td>
+                        <td className="traffic-nowrap">
+                          <div className="node-badge-line">
+                            <Badge tone={node.config_sync_tone}>{node.config_sync_label}</Badge>
+                            <code style={{ fontSize: '0.73rem' }}>v{node.config_applied_version}/v{node.config_version}</code>
+                          </div>
+                          {node.config_sync_error && <div className="node-cell-sub">{node.config_sync_error}</div>}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                )}
+              </table>
+            </div>
+            {data.agents.nodes.length === 0 && (
+              <EmptyState title="尚未接入节点" description="前往「节点」页面创建节点并使用一键脚本接入后，可在此查看公网 IP、运行 Tag 与 QUIC 状态。" />
+            )}
+          </div>
+        </div>
       ) : <DataState problem={problem} retry={retry} />}
     </Page>
   )

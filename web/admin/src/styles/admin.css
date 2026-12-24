@@ -283,6 +283,90 @@
 .page-header .page-title { margin-block-end: 0; }
 
 .row-actions { display: flex; flex-wrap: nowrap; gap: 0.4rem; }
+.row-actions.is-compact { gap: 0.3rem; }
+.row-actions.is-compact .button {
+  min-block-size: 32px;
+  padding-inline: 0.7rem;
+  font-size: 0.8125rem;
+}
+.row-actions.is-compact .button.is-icon {
+  inline-size: 32px;
+  padding-inline: 0;
+}
+
+/* Compact node table cells to prevent horizontal overflow on desktop */
+.ui-table-card .traffic-table.node-table th,
+.ui-table-card .traffic-table.node-table td {
+  padding: 0.65rem 0.65rem;
+  vertical-align: middle;
+}
+@media (max-width: 86rem) {
+  .ui-table-card .traffic-table.node-table th,
+  .ui-table-card .traffic-table.node-table td {
+    padding: 0.56rem 0.44rem;
+  }
+  .node-ip-code {
+    max-inline-size: 7.5rem;
+  }
+}
+.node-cell-title {
+  display: flex;
+  align-items: baseline;
+  gap: 0.35rem;
+  flex-wrap: nowrap;
+  white-space: nowrap;
+}
+.node-cell-sub {
+  margin-block-start: 0.16rem;
+  font-size: 0.74rem;
+  color: var(--md-sys-color-on-surface-variant);
+  line-height: 1.35;
+  white-space: nowrap;
+}
+.node-badge-line {
+  display: flex;
+  align-items: center;
+  gap: 0.3rem;
+  flex-wrap: nowrap;
+  white-space: nowrap;
+}
+.node-ip-stack {
+  display: grid;
+  gap: 0.12rem;
+  min-inline-size: 0;
+}
+.node-ip-row {
+  display: flex;
+  align-items: center;
+  gap: 0.28rem;
+  font-size: 0.74rem;
+  line-height: 1.35;
+  min-inline-size: 0;
+}
+.node-ip-tag {
+  flex: none;
+  font-size: 0.67rem;
+  font-weight: 500;
+  color: var(--md-sys-color-on-surface-variant);
+  text-transform: uppercase;
+  min-inline-size: 1.1rem;
+}
+.node-ip-code {
+  display: inline-block;
+  max-inline-size: 10.75rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--md-sys-typescale-mono);
+  font-size: 0.74rem;
+  color: var(--md-sys-color-on-surface);
+}
+.node-telemetry-line {
+  margin-block-start: 0.18rem;
+  font-size: 0.72rem;
+  color: var(--md-sys-color-on-surface-variant);
+  white-space: nowrap;
+}
 .button.danger { background: var(--md-sys-color-error); color: var(--md-sys-color-on-primary); border-color: var(--md-sys-color-error); }
 .button.danger-ghost { background: transparent; color: var(--md-sys-color-error); border-color: transparent; }
 .button.danger-ghost:hover:enabled { background: var(--md-sys-color-error-container); }
