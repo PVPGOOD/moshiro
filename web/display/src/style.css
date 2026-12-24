@@ -1,0 +1,84 @@
+:root {
+  color-scheme: light;
+  --background: oklch(100% 0 0);
+  --foreground: oklch(22% 0 0);
+  --text-secondary: oklch(48% 0 0);
+  --border: oklch(88% 0 0);
+  --surface-muted: oklch(96% 0 0);
+  --success: oklch(47% 0.13 153);
+  --danger: oklch(49% 0.19 27);
+  color: var(--foreground);
+  background: var(--background);
+  font: 400 1rem/1.5 Inter, system-ui, sans-serif;
+}
+
+body {
+  margin: 0;
+}
+
+main {
+  max-inline-size: 36rem;
+  margin-inline: auto;
+  padding: clamp(3rem, 10vw, 6rem) 1.25rem 2rem;
+}
+
+h1 {
+  margin: 0 0 1rem;
+  font: 500 2rem/1.2 Geist, Inter, system-ui, sans-serif;
+}
+
+section {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 0.5rem 1rem;
+  padding-block: 0.75rem;
+  border-block-start: 1px solid var(--border);
+}
+
+.connection {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.25rem 1rem;
+}
+
+h2 {
+  margin: 0;
+  font-size: 1rem;
+  font-weight: 500;
+}
+
+.status, .hint {
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: 0.875rem;
+}
+
+.status[data-state='online'] { color: var(--success); }
+.status[data-state='offline'] { color: var(--danger); }
+
+button {
+  min-block-size: 44px;
+  padding-inline: 0.875rem;
+  border: 1px solid var(--border);
+  border-radius: 0.5rem;
+  background: var(--background);
+  color: inherit;
+  font: inherit;
+  font-size: 0.875rem;
+  cursor: pointer;
+}
+
+button:hover:enabled {
+  background: var(--surface-muted);
+}
+
+button:disabled {
+  color: var(--text-secondary);
+  cursor: wait;
+}
+
+.hint {
+  grid-column: 1 / -1;
+}

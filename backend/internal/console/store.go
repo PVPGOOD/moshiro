@@ -1,0 +1,133 @@
+package console
+
+import (
+	"context"
+	"database/sql"
+	"os"
+	"path/filepath"
+
+	"moshiro/backend/internal/logging"
+
+	_ "modernc.org/sqlite"
+)
+
+const auditSchema = `
+CREATE TABLE IF NOT EXISTS audit_events (
+    id INTEGER PRIMARY KEY,
+    action TEXT NOT NULL,
+    actor TEXT NOT NULL,
+    target TEXT NOT NULL DEFAULT '',
+    detail TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+);`
+
+type auditEvent struct {
+	ID        int64  `json:"id"`
+	Action    string `json:"action"`
+	Actor     string `json:"actor"`
+	Target    string `json:"target"`
+	Detail    string `json:"detail"`
+	CreatedAt string `json:"created_at"`
+	RequestID string `json:"request_id,omitempty"`
+}
+
+type auditLog struct{ db *sql.DB }
+
+func (a auditLog) Record(ctx context.Context, tx *sql.Tx, event auditEvent) error {
+	if event.RequestID == "" {
+		event.RequestID = logging.RequestID(ctx)
+	}
+	writer := a.db.ExecContext
+	if tx != nil {
+		writer = tx.ExecContext
+	}
+	_, err := writer(ctx, `INSERT INTO audit_events (action, actor, target, detail, request_id) VALUES (?, ?, ?, ?, ?)`,
+		event.Action, event.Actor, event.Target, event.Detail, event.RequestID)
+	return err
+}
+
+type auditPage struct {
+	Events     []auditEvent `json:"events"`
+	NextBefore int64        `json:"next_before,omitempty"`
+}
+
+func (a auditLog) List(ctx context.Context, before int64) (auditPage, error) {
+	const pageSize = 50
+	rows, err := a.db.QueryContext(ctx, `
+		SELECT id, action, actor, target, detail, created_at, request_id
+		FROM audit_events
+		WHERE ? = 0 OR id < ?
+		ORDER BY id DESC LIMIT ?`, before, before, pageSize+1)
+	if err != nil {
+		return auditPage{}, err
+	}
+	defer rows.Close()
+	events := []auditEvent{}
+	for rows.Next() {
+		var event auditEvent
+		if err := rows.Scan(&event.ID, &event.Action, &event.Actor, &event.Target, &event.Detail, &event.CreatedAt, &event.RequestID); err != nil {
+			return auditPage{}, err
+		}
+		events = append(events, event)
+	}
+	if err := rows.Err(); err != nil {
+		return auditPage{}, err
+	}
+	if len(events) > pageSize {
+		return auditPage{Events: events[:pageSize], NextBefore: events[pageSize-1].ID}, nil
+	}
+	return auditPage{Events: events}, nil
+}
+
+func (a auditLog) Count(ctx context.Context) (int, error) {
+	var count int
+	err := a.db.QueryRowContext(ctx, `SELECT count(*) FROM audit_events`).Scan(&count)
+	return count, err
+}
+
+func openStore(path string) (*sql.DB, error) {
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return nil, err
+	}
+	file, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return nil, err
+	}
+	if err := file.Close(); err != nil {
+		return nil, err
+	}
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		return nil, err
+	}
+	db.SetMaxOpenConns(1)
+	if _, err := db.Exec(`PRAGMA busy_timeout = 5000; PRAGMA journal_mode = WAL;` + memberSchema + auditSchema); err != nil {
+		db.Close()
+		return nil, err
+	}
+	if err := migrateAudit(db); err != nil {
+		db.Close()
+		return nil, err
+	}
+	return db, nil
+}
+
+func migrateAudit(db *sql.DB) error {
+	tx, err := db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	var version int
+	if err := tx.QueryRow(`PRAGMA user_version`).Scan(&version); err != nil {
+		return err
+	}
+	if version == 0 {
+		if _, err := tx.Exec(`
+			ALTER TABLE audit_events ADD COLUMN request_id TEXT NOT NULL DEFAULT '';
+			PRAGMA user_version = 1;`); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
