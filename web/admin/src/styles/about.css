@@ -144,6 +144,82 @@
   font-variant-numeric: tabular-nums;
 }
 
+.update-overlay {
+  position: fixed;
+  z-index: 60;
+  inset: 0;
+  display: grid;
+  justify-items: center;
+  align-content: start;
+  padding: 1.5rem 1.25rem;
+  background: rgba(27, 30, 25, 0.22);
+  backdrop-filter: blur(2px);
+}
+
+.update-banner {
+  display: grid;
+  gap: 0.75rem;
+  inline-size: min(100%, 28rem);
+  padding: 1.25rem 1.5rem;
+  background: var(--md-sys-color-surface);
+  border: 1px solid var(--md-sys-color-outline-variant);
+  border-radius: var(--md-sys-shape-xl);
+}
+.update-banner-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  font-size: 0.9375rem;
+}
+.update-banner-head strong { font-weight: 500; }
+.update-banner-head span { font-family: var(--md-sys-typescale-mono); font-size: 0.8125rem; color: var(--md-sys-color-on-surface-variant); }
+.update-banner-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+}
+.update-banner-bytes {
+  font-family: var(--md-sys-typescale-mono);
+  font-size: 0.75rem;
+  color: var(--md-sys-color-on-surface-variant);
+}
+.update-banner-actions { display: flex; gap: 0.4rem; }
+
+.update-notice { display: grid; gap: 1rem; }
+.update-version-flow {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.65rem;
+  padding: 0.75rem 1rem;
+  border-radius: var(--md-sys-shape-md);
+  background: var(--md-sys-color-surface-container-low);
+  font-family: var(--md-sys-typescale-mono);
+  font-size: 0.9375rem;
+}
+.update-version-new { color: var(--md-sys-color-success); font-weight: 600; }
+.update-notes-box { display: grid; gap: 0.4rem; }
+.update-notes-box h3 { margin: 0; font-size: 0.875rem; font-weight: 500; color: var(--md-sys-color-on-surface-variant); }
+.update-notes-box p {
+  margin: 0;
+  max-block-size: 12rem;
+  overflow: auto;
+  white-space: pre-wrap;
+  font-size: 0.875rem;
+  line-height: 1.6;
+  color: var(--md-sys-color-on-surface);
+}
+.update-notice-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding-block-start: 0.75rem;
+  border-block-start: 1px solid var(--md-sys-color-outline-variant);
+}
+
 @media (max-width: 56rem) {
   .about-top-grid { grid-template-columns: 1fr; }
 }
