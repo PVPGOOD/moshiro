@@ -16,6 +16,7 @@ import (
 
 	"github.com/coder/websocket"
 	"moshiro-agent/internal/buildinfo"
+	"moshiro-agent/internal/diag"
 	"moshiro-agent/internal/enroll"
 	"moshiro-agent/internal/localapi"
 	"moshiro-agent/internal/probe"
@@ -94,6 +95,7 @@ type ProbeStartPayload struct {
 	TargetHost    string   `json:"target_host"`
 	TargetPort    int      `json:"target_port"`
 	Protocols     []string `json:"protocols"`
+	IPFamily      string   `json:"ip_family,omitempty"`
 	TaskToken     string   `json:"task_token"`
 	DurationSec   int      `json:"duration_sec"`
 	MaxBytesMB    int      `json:"max_bytes_mb"`
@@ -270,29 +272,46 @@ func (rs *runtimeState) handleProbeStart(ctx context.Context, p ProbeStartPayloa
 		protocols = []string{probe.ProtocolH1, probe.ProtocolH2, probe.ProtocolH3}
 	}
 
-	for _, proto := range protocols {
-		if ctx.Err() != nil {
-			return
+	families := probe.ResolveFamilies(ctx, p.TargetHost, p.IPFamily)
+	for _, fam := range families {
+		for _, proto := range protocols {
+			if ctx.Err() != nil {
+				return
+			}
+			pctx, cancel := context.WithTimeout(ctx, dur+15*time.Second)
+			rep := probe.Run(pctx, probe.Target{
+				AttemptID:     p.AttemptID,
+				TaskID:        p.TaskID,
+				SourceAgentID: p.SourceAgentID,
+				TargetAgentID: p.TargetAgentID,
+				Direction:     p.Direction,
+				Host:          p.TargetHost,
+				Port:          p.TargetPort,
+				Protocol:      proto,
+				IPFamily:      fam,
+				TaskToken:     p.TaskToken,
+				Duration:      dur,
+				MaxBytes:      maxBytes,
+			})
+			cancel()
+			if err := rs.send(ctx, "probe.report", rep); err != nil {
+				log.Printf("send probe.report (%s/%s) failed: %v", proto, fam, err)
+			}
 		}
-		pctx, cancel := context.WithTimeout(ctx, dur+15*time.Second)
-		rep := probe.Run(pctx, probe.Target{
-			AttemptID:     p.AttemptID,
-			TaskID:        p.TaskID,
-			SourceAgentID: p.SourceAgentID,
-			TargetAgentID: p.TargetAgentID,
-			Direction:     p.Direction,
-			Host:          p.TargetHost,
-			Port:          p.TargetPort,
-			Protocol:      proto,
-			IPFamily:      "auto",
-			TaskToken:     p.TaskToken,
-			Duration:      dur,
-			MaxBytes:      maxBytes,
-		})
-		cancel()
-		if err := rs.send(ctx, "probe.report", rep); err != nil {
-			log.Printf("send probe.report (%s) failed: %v", proto, err)
-		}
+	}
+}
+
+func (rs *runtimeState) handleDiagRun(ctx context.Context, req diag.Request) {
+	rs.activeProbes.Add(1)
+	rs.api.UpdateStatus(func(s *localapi.Snapshot) { s.WorkState = rs.currentWorkState() })
+	defer func() {
+		rs.activeProbes.Add(-1)
+		rs.api.UpdateStatus(func(s *localapi.Snapshot) { s.WorkState = rs.currentWorkState() })
+	}()
+
+	res := diag.Run(ctx, req)
+	if err := rs.send(ctx, "diag.result", res); err != nil {
+		log.Printf("send diag.result (%s) failed: %v", req.Kind, err)
 	}
 }
 
@@ -521,6 +540,11 @@ func (rs *runtimeState) connectOnce(ctx context.Context, endpoint string) error 
 			var st ProbeStartPayload
 			if json.Unmarshal(env.Payload, &st) == nil && st.AttemptID != "" {
 				go rs.handleProbeStart(ctx, st)
+			}
+		case "diag.run":
+			var req diag.Request
+			if json.Unmarshal(env.Payload, &req) == nil && req.Kind != "" {
+				go rs.handleDiagRun(ctx, req)
 			}
 		}
 	}
