@@ -26,6 +26,7 @@ type releaseAsset struct {
 type githubRelease struct {
 	TagName     string         `json:"tag_name"`
 	HTMLURL     string         `json:"html_url"`
+	Body        string         `json:"body"`
 	PublishedAt string         `json:"published_at"`
 	Assets      []releaseAsset `json:"assets"`
 }

@@ -159,6 +159,7 @@ func (s *Service) Check(ctx context.Context) (update.Snapshot, error) {
 	s.snapshot.CheckedAt = now
 	s.snapshot.TargetVersion = rel.TagName
 	s.snapshot.ReleaseURL = rel.HTMLURL
+	s.snapshot.ReleaseNotes = strings.TrimSpace(rel.Body)
 	s.snapshot.AssetName = asset
 	s.snapshot.HasBackup = HasBackup(s.cfg.BinaryPath)
 	s.snapshot.Progress = 0
