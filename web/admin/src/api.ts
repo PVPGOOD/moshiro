@@ -78,15 +78,133 @@ export type UpdateSnapshot = {
   updated_at?: string
 }
 
+export type TrafficOption = { code: string; label: string }
+export type TrafficRangeOption = { code: string; label: string; seconds: number }
+export type TrafficStatusBucket = { code: string; label: string; tone: 'success' | 'info' | 'warning' | 'danger'; count: number }
+export type TrafficTrendPoint = { ts: number; count: number; errors: number }
+
+export type TrafficAlert = {
+  ip: string
+  country?: string
+  method: string
+  path: string
+  sensitive_label: string
+  tone: 'success' | 'info' | 'warning' | 'danger'
+  count: number
+  errors: number
+  last_seen: string
+}
+
+export type TrafficSummary = {
+  range: string
+  ranges: TrafficRangeOption[]
+  kinds: TrafficOption[]
+  total_requests: number
+  rpm: number
+  error_count: number
+  error_rate: number
+  avg_latency_ms: number
+  p95_latency_ms: number
+  unique_ips: number
+  sensitive_count: number
+  sensitive_hint?: string
+  total_bytes: number
+  statuses: TrafficStatusBucket[]
+  trend: TrafficTrendPoint[]
+  alerts: TrafficAlert[]
+}
+
+export type TrafficPathStat = {
+  method: string
+  path: string
+  kind: string
+  kind_label: string
+  sensitive?: boolean
+  sensitive_label?: string
+  sensitive_tone?: 'success' | 'info' | 'warning' | 'danger'
+  count: number
+  errors: number
+  error_rate: number
+  avg_ms: number
+  p95_ms: number
+  share: number
+}
+
+export type TrafficIPStat = {
+  ip: string
+  country?: string
+  count: number
+  errors: number
+  last_seen: string
+}
+
+export type TrafficUAStat = {
+  ua: string
+  count: number
+  share: number
+}
+
+export type TrafficClients = {
+  ips: TrafficIPStat[]
+  uas: TrafficUAStat[]
+}
+
+export type TrafficEventLog = {
+  id: number
+  time: string
+  method: string
+  path: string
+  kind: string
+  kind_label: string
+  sensitive?: boolean
+  sensitive_label?: string
+  sensitive_tone?: 'success' | 'info' | 'warning' | 'danger'
+  status: number
+  status_tone: 'success' | 'info' | 'warning' | 'danger'
+  latency_ms: number
+  bytes: number
+  ip: string
+  country?: string
+  ua?: string
+  request_id?: string
+}
+
+export type NotifyOption = { code: string; label: string; group?: string; group_label?: string }
+
+export type NotifyPendingEntry = {
+  event: string
+  ip?: string
+  target?: string
+  suppressed: number
+  total_5m: number
+  last_sent: string
+}
+
+export type NotifyConfigView = {
+  enabled: boolean
+  provider: string
+  url: string
+  has_secret: boolean
+  events: string[]
+  updated_at?: string
+  providers: NotifyOption[]
+  event_options: NotifyOption[]
+  pending_count: number
+  pending: NotifyPendingEntry[]
+}
+
 export type Overview = { members: number; admins: number; events: number; system: SystemStatus }
 
 export type AuditEvent = {
   id: number
   action: string
   action_label?: string
+  action_tone?: 'success' | 'info' | 'warning' | 'danger'
   actor: string
   target: string
   detail: string
+  ip?: string
+  ua?: string
   created_at: string
   request_id?: string
 }
@@ -161,6 +279,25 @@ export const api = {
   setAgentsPaused: (paused: boolean) =>
     request<UpdateSnapshot>('admin/update/agents-pause', { method: 'POST', body: { paused } }),
   rollbackUpdate: () => request<UpdateSnapshot>('admin/update/rollback', { method: 'POST' }),
+  trafficSummary: (range: string, kind: string, signal?: AbortSignal) =>
+    request<TrafficSummary>(`admin/traffic/summary?range=${encodeURIComponent(range)}&kind=${encodeURIComponent(kind)}`, { signal }),
+  trafficPaths: (range: string, kind: string, signal?: AbortSignal) =>
+    request<{ total: number; items: TrafficPathStat[] }>(`admin/traffic/paths?range=${encodeURIComponent(range)}&kind=${encodeURIComponent(kind)}`, { signal }),
+  trafficClients: (range: string, kind: string, signal?: AbortSignal) =>
+    request<TrafficClients>(`admin/traffic/clients?range=${encodeURIComponent(range)}&kind=${encodeURIComponent(kind)}`, { signal }),
+  trafficLogs: (params: { range: string; kind: string; status?: string; path?: string; ip?: string; sensitive?: boolean }, signal?: AbortSignal) => {
+    const q = new URLSearchParams({ range: params.range, kind: params.kind })
+    if (params.status) q.set('status', params.status)
+    if (params.path) q.set('path', params.path)
+    if (params.ip) q.set('ip', params.ip)
+    if (params.sensitive) q.set('sensitive', '1')
+    return request<{ items: TrafficEventLog[] }>(`admin/traffic/logs?${q.toString()}`, { signal })
+  },
+  notifyGet: (signal?: AbortSignal) => request<NotifyConfigView>('admin/notify', { signal }),
+  notifySave: (body: { enabled: boolean; provider: string; url: string; secret?: string; clear_secret?: boolean; events: string[] }) =>
+    request<NotifyConfigView>('admin/notify', { method: 'PATCH', body }),
+  notifyTest: () => request<{ ok: boolean; status: number; message: string }>('admin/notify/test', { method: 'POST' }),
+  notifyClearPending: () => request<NotifyConfigView>('admin/notify/clear', { method: 'POST' }),
   overview: (signal: AbortSignal) => request<Overview>('admin/overview', { signal }),
   audit: (signal?: AbortSignal, before?: number) =>
     request<AuditPage>(`admin/audit${before === undefined ? '' : `?before=${before}`}`, { signal }),
