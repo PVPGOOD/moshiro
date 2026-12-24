@@ -36,6 +36,11 @@ type Server struct {
 	boundPort int
 	protocols []string
 	ready     bool
+	tcpReady  bool
+	quicReady bool
+	quicALPN  string
+	tcpErr    string
+	quicErr   string
 	lastErr   string
 
 	rawTCPLn  net.Listener
@@ -49,6 +54,18 @@ type Server struct {
 	udpCancel context.CancelFunc
 
 	grants map[string]authGrant
+}
+
+// ListenerStatus exposes fine-grained TCP and QUIC listener health.
+type ListenerStatus struct {
+	Ready     bool
+	TCPReady  bool
+	QUICReady bool
+	QUICALPN  string
+	BoundPort int
+	TCPError  string
+	QUICError string
+	LastError string
 }
 
 func NewServer() *Server {
@@ -105,6 +122,21 @@ func (s *Server) Ready() (ready bool, boundPort int, lastErr string) {
 	return s.ready, s.boundPort, s.lastErr
 }
 
+func (s *Server) Status() ListenerStatus {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return ListenerStatus{
+		Ready:     s.ready,
+		TCPReady:  s.tcpReady,
+		QUICReady: s.quicReady,
+		QUICALPN:  s.quicALPN,
+		BoundPort: s.boundPort,
+		TCPError:  s.tcpErr,
+		QUICError: s.quicErr,
+		LastError: s.lastErr,
+	}
+}
+
 // Reconfigure binds or rebinds dual-stack TCP (Raw TCP + H1/H2) and UDP
 // (H3 + Raw QUIC + PMTU echo) listeners on port.
 // Passing port == 0 lets the OS assign an ephemeral port (useful for unit tests).
@@ -145,6 +177,11 @@ func (s *Server) Reconfigure(port int, protocols []string) error {
 	s.port = port
 	s.protocols = append([]string(nil), protocols...)
 	s.ready = false
+	s.tcpReady = false
+	s.quicReady = false
+	s.quicALPN = ""
+	s.tcpErr = ""
+	s.quicErr = ""
 	s.lastErr = ""
 
 	handler := s.buildHandler()
@@ -162,11 +199,13 @@ func (s *Server) Reconfigure(port int, protocols []string) error {
 		}
 		tlsCfg, err := GenerateSelfSignedTLS(alpn)
 		if err != nil {
-			errs = append(errs, fmt.Sprintf("tls: %v", err))
+			s.tcpErr = fmt.Sprintf("tls: %v", err)
+			errs = append(errs, s.tcpErr)
 		} else {
 			ln, err := net.Listen("tcp", addr)
 			if err != nil {
-				errs = append(errs, fmt.Sprintf("tcp listen %s: %v", addr, err))
+				s.tcpErr = fmt.Sprintf("tcp listen %s: %v", addr, err)
+				errs = append(errs, s.tcpErr)
 			} else {
 				if ta, ok := ln.Addr().(*net.TCPAddr); ok {
 					boundPort = ta.Port
@@ -184,6 +223,7 @@ func (s *Server) Reconfigure(port int, protocols []string) error {
 				s.rawTCPLn = ln
 				s.tlsChanLn = chanLn
 				s.httpS = srv
+				s.tcpReady = true
 				go func() { _ = srv.Serve(chanLn) }()
 				go s.acceptTCPMux(ln, chanLn, tlsCfg)
 			}
@@ -194,11 +234,13 @@ func (s *Server) Reconfigure(port int, protocols []string) error {
 		udpAddr := fmt.Sprintf(":%d", boundPort)
 		qTLS, err := GenerateSelfSignedTLS([]string{http3.NextProtoH3})
 		if err != nil {
-			errs = append(errs, fmt.Sprintf("quic tls: %v", err))
+			s.quicErr = fmt.Sprintf("quic tls: %v", err)
+			errs = append(errs, s.quicErr)
 		} else {
 			pc, err := net.ListenPacket("udp", udpAddr)
 			if err != nil {
-				errs = append(errs, fmt.Sprintf("udp listen %s: %v", udpAddr, err))
+				s.quicErr = fmt.Sprintf("udp listen %s: %v", udpAddr, err)
+				errs = append(errs, s.quicErr)
 			} else {
 				if ua, ok := pc.LocalAddr().(*net.UDPAddr); ok && boundPort == 0 {
 					boundPort = ua.Port
@@ -213,7 +255,8 @@ func (s *Server) Reconfigure(port int, protocols []string) error {
 				if err != nil {
 					_ = tr.Close()
 					_ = pc.Close()
-					errs = append(errs, fmt.Sprintf("quic listen %s: %v", udpAddr, err))
+					s.quicErr = fmt.Sprintf("quic listen %s: %v", udpAddr, err)
+					errs = append(errs, s.quicErr)
 				} else {
 					h3Srv := &http3.Server{
 						Handler:   handler,
@@ -225,6 +268,8 @@ func (s *Server) Reconfigure(port int, protocols []string) error {
 					s.quicLn = qLn
 					s.h3S = h3Srv
 					s.udpCancel = ucancel
+					s.quicReady = true
+					s.quicALPN = http3.NextProtoH3
 					go s.acceptQUICMux(uctx, qLn, h3Srv)
 					go s.servePMTUEcho(uctx, tr)
 				}
@@ -360,14 +405,13 @@ func (s *Server) closeLocked() {
 		s.udpPC = nil
 	}
 	s.ready = false
+	s.tcpReady = false
+	s.quicReady = false
 }
 
 func (s *Server) buildHandler() http.Handler {
 	mux := http.NewServeMux()
-	chunk := make([]byte, 32*1024)
-	for i := range chunk {
-		chunk[i] = byte(i%251 + 1)
-	}
+	chunk := sharedProbePayload()
 
 	mux.HandleFunc("GET /_probe/ping", func(w http.ResponseWriter, r *http.Request) {
 		if _, ok := s.checkToken(r.Header.Get(tokenHeader)); !ok {

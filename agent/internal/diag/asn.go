@@ -10,17 +10,87 @@ import (
 )
 
 type ipMeta struct {
-	RDNS    string
-	ASN     string
-	Org     string
-	Country string
-	Prefix  string
+	RDNS     string
+	ASN      string
+	Org      string
+	Carrier  string
+	Country  string
+	Prefix   string
+	cachedAt time.Time
 }
+
+const ipMetaTTL = 24 * time.Hour
 
 var (
 	ipMetaMu    sync.RWMutex
 	ipMetaCache = make(map[string]ipMeta)
 )
+
+// knownCarriers maps well-known backbone & cloud ASNs to concise route labels.
+var knownCarriers = map[string]string{
+	"AS4134":   "中国电信 163",
+	"AS4809":   "中国电信 CN2",
+	"AS4812":   "上海电信",
+	"AS4837":   "中国联通 4837",
+	"AS9929":   "中国联通 9929",
+	"AS10099":  "中国联通国际 CUG",
+	"AS9808":   "中国移动",
+	"AS58453":  "中国移动 CMI",
+	"AS58807":  "中国移动 CMIN2",
+	"AS4538":   "教育网 CERNET",
+	"AS7497":   "科技网 CSTNET",
+	"AS2914":   "NTT",
+	"AS2497":   "IIJ",
+	"AS2516":   "KDDI",
+	"AS17676":  "SoftBank",
+	"AS4766":   "KT",
+	"AS9318":   "SK Broadband",
+	"AS3462":   "HiNet",
+	"AS4637":   "Telstra",
+	"AS7473":   "Singtel",
+	"AS3491":   "PCCW",
+	"AS1299":   "Arelion",
+	"AS174":    "Cogent",
+	"AS3356":   "Lumen",
+	"AS3257":   "GTT",
+	"AS6939":   "Hurricane Electric",
+	"AS6453":   "TATA",
+	"AS13335":  "Cloudflare",
+	"AS15169":  "Google",
+	"AS16509":  "Amazon AWS",
+	"AS8075":   "Microsoft",
+	"AS20940":  "Akamai",
+	"AS54113":  "Fastly",
+	"AS31898":  "Oracle Cloud",
+	"AS45102":  "Alibaba Cloud",
+	"AS132203": "Tencent Cloud",
+}
+
+func detectCarrier(asn string, ip net.IP, org string) string {
+	// 59.43.0.0/16 is China Telecom CN2 backbone even when Cymru reports AS4809 or omits ASN.
+	if v4 := ip.To4(); v4 != nil && v4[0] == 59 && v4[1] == 43 {
+		return "中国电信 CN2"
+	}
+	if asn != "" {
+		if label, ok := knownCarriers[strings.ToUpper(asn)]; ok {
+			return label
+		}
+	}
+	lowerOrg := strings.ToLower(org)
+	switch {
+	case strings.Contains(lowerOrg, "cn2"):
+		return "中国电信 CN2"
+	case strings.Contains(lowerOrg, "chinanet"):
+		return "中国电信 163"
+	case strings.Contains(lowerOrg, "china169"):
+		return "中国联通 4837"
+	case strings.Contains(lowerOrg, "cmi") || strings.Contains(lowerOrg, "china mobile international"):
+		return "中国移动 CMI"
+	case strings.Contains(lowerOrg, "cloudflare"):
+		return "Cloudflare"
+	}
+	return ""
+}
 
 func classifySpecialIP(ip net.IP) (org string, ok bool) {
 	if ip == nil {
@@ -67,7 +137,7 @@ func enrichIP(ctx context.Context, rawIP string) ipMeta {
 	}
 	key := ip.String()
 	ipMetaMu.RLock()
-	if cached, ok := ipMetaCache[key]; ok {
+	if cached, ok := ipMetaCache[key]; ok && time.Since(cached.cachedAt) < ipMetaTTL {
 		ipMetaMu.RUnlock()
 		return cached
 	}
@@ -101,7 +171,7 @@ func enrichIP(ctx context.Context, rawIP string) ipMeta {
 		if !ok {
 			return
 		}
-		lctx, cancel := context.WithTimeout(ctx, 1200*time.Millisecond)
+		lctx, cancel := context.WithTimeout(ctx, 1300*time.Millisecond)
 		defer cancel()
 		txts, err := net.DefaultResolver.LookupTXT(lctx, qname)
 		if err != nil || len(txts) == 0 {
@@ -132,11 +202,13 @@ func enrichIP(ctx context.Context, rawIP string) ipMeta {
 	}()
 
 	wg.Wait()
+	m.Carrier = detectCarrier(m.ASN, ip, m.Org)
 	cacheIPMeta(key, m)
 	return m
 }
 
 func cacheIPMeta(key string, m ipMeta) {
+	m.cachedAt = time.Now()
 	ipMetaMu.Lock()
 	defer ipMetaMu.Unlock()
 	if len(ipMetaCache) > 2048 {

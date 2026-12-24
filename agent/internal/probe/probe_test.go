@@ -101,4 +101,42 @@ func TestProbeServerAndAllProtocols(t *testing.T) {
 			}
 		}
 	})
+
+	t.Run("listener_status_reports_tcp_and_quic", func(t *testing.T) {
+		st := srv.Status()
+		if !st.Ready || !st.TCPReady || !st.QUICReady || st.QUICALPN != "h3" {
+			t.Fatalf("unexpected listener status: %+v", st)
+		}
+	})
+}
+
+type slowReader struct {
+	chunkBytes int
+	delay      time.Duration
+}
+
+func (s *slowReader) Read(p []byte) (int, error) {
+	time.Sleep(s.delay)
+	n := s.chunkBytes
+	if n > len(p) {
+		n = len(p)
+	}
+	for i := 0; i < n; i++ {
+		p[i] = byte(i)
+	}
+	return n, nil
+}
+
+func TestAdaptiveConsumeDegradedEarlyStop(t *testing.T) {
+	// ~16 KB/s (~0.13 Mbps) simulates severe peak-hour congestion; should fail-fast around ~1s instead of reading 4 MB.
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	sr := &slowReader{chunkBytes: 4096, delay: 260 * time.Millisecond}
+	out := adaptiveConsume(ctx, sr, 4*1024*1024, 4*time.Second, 0)
+	if out.EarlyStopReason != "degraded_rate" {
+		t.Fatalf("expected degraded_rate early stop, got %+v", out)
+	}
+	if out.SavedBytes <= 3*1024*1024 {
+		t.Fatalf("expected >3MB saved on degraded peak link, got %+v", out)
+	}
 }

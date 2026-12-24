@@ -10,8 +10,8 @@ import (
 )
 
 // executeTrace probes TTL 1..maxHops concurrently in waves using Windows iphlpapi.dll
-// (no Administrator privileges required).
-func executeTrace(ctx context.Context, targetIP net.IP, maxHops, queries int) (*TraceResult, error) {
+// (no Administrator privileges required) while recording ECMP multi-path replies.
+func executeTrace(ctx context.Context, targetIP net.IP, _ string, _ int, maxHops, queries int) (*TraceResult, error) {
 	hops := make([]TraceHop, maxHops)
 	reachedHop := 0
 	var mu sync.Mutex
@@ -29,8 +29,7 @@ func executeTrace(ctx context.Context, targetIP net.IP, maxHops, queries int) (*
 			wg.Add(1)
 			go func() {
 				defer wg.Done()
-				var hopIP string
-				var rtts []float64
+				var samples []hopSample
 				reached := false
 				for q := 0; q < queries && ctx.Err() == nil; q++ {
 					rep, err := sendICMPEcho(ctx, targetIP, curTTL*10+q, curTTL, 1200*time.Millisecond)
@@ -38,17 +37,14 @@ func executeTrace(ctx context.Context, targetIP net.IP, maxHops, queries int) (*
 						continue
 					}
 					if rep.Status == "ok" || rep.Status == "ttl_exceeded" {
-						if hopIP == "" && rep.PeerIP != "" {
-							hopIP = rep.PeerIP
-						}
-						rtts = append(rtts, rep.RTTMS)
+						samples = append(samples, hopSample{IP: rep.PeerIP, RTT: rep.RTTMS})
 						if rep.Status == "ok" || rep.PeerIP == targetIP.String() {
 							reached = true
 						}
 					}
 				}
 				mu.Lock()
-				hops[curTTL-1] = finalizeHop(curTTL, queries, hopIP, rtts)
+				hops[curTTL-1] = finalizeHopMulti(curTTL, queries, samples)
 				if reached && (reachedHop == 0 || curTTL < reachedHop) {
 					reachedHop = curTTL
 				}

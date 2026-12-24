@@ -70,14 +70,19 @@ func main() {
 			ProbeReady: false,
 			Protocols:  cfg.Protocols,
 		}, localapi.ConfigView{
-			BackendURL:     cfg.BackendURL,
-			ProbePort:      cfg.ProbePort,
-			Protocols:      cfg.Protocols,
-			HeartbeatSec:   cfg.HeartbeatSec,
-			MaxBandwidthMB: cfg.MaxBandwidthMB,
-			MaxConcurrency: cfg.MaxConcurrency,
-			AutoUpdate:     cfg.AutoUpdate,
-			Paused:         cfg.Paused,
+			BackendURL:             cfg.BackendURL,
+			ConfigVersion:          cfg.ConfigVersion,
+			ProbePort:              cfg.ProbePort,
+			Protocols:              cfg.Protocols,
+			HeartbeatSec:           cfg.HeartbeatSec,
+			MaxBandwidthMB:         cfg.MaxBandwidthMB,
+			MaxConcurrency:         cfg.MaxConcurrency,
+			AutoUpdate:             cfg.AutoUpdate,
+			UpdateCheckIntervalMin: cfg.UpdateCheckIntervalMin,
+			UpdateChannel:          cfg.UpdateChannel,
+			UpdatePinnedVersion:    cfg.UpdatePinnedVersion,
+			UpdateDownloadBase:     cfg.UpdateDownloadBase,
+			Paused:                 cfg.Paused,
 		})
 
 		srv := &http.Server{Addr: *listen, Handler: api}

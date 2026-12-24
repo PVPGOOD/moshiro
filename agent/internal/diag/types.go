@@ -151,20 +151,34 @@ type PingResult struct {
 	SamplesMS []float64 `json:"samples_ms,omitempty"`
 }
 
+type TraceHopPeer struct {
+	IP      string    `json:"ip"`
+	RDNS    string    `json:"rdns,omitempty"`
+	ASN     string    `json:"asn,omitempty"`
+	Org     string    `json:"org,omitempty"`
+	Carrier string    `json:"carrier,omitempty"`
+	Country string    `json:"country,omitempty"`
+	Prefix  string    `json:"prefix,omitempty"`
+	RTTsMS  []float64 `json:"rtts_ms,omitempty"`
+	AvgMS   float64   `json:"avg_ms,omitempty"`
+}
+
 type TraceHop struct {
-	Hop      int       `json:"hop"`
-	IP       string    `json:"ip,omitempty"`
-	RDNS     string    `json:"rdns,omitempty"`
-	ASN      string    `json:"asn,omitempty"`
-	Org      string    `json:"org,omitempty"`
-	Country  string    `json:"country,omitempty"`
-	Prefix   string    `json:"prefix,omitempty"`
-	RTTsMS   []float64 `json:"rtts_ms,omitempty"`
-	AvgMS    float64   `json:"avg_ms,omitempty"`
-	MinMS    float64   `json:"min_ms,omitempty"`
-	MaxMS    float64   `json:"max_ms,omitempty"`
-	LossRate float64   `json:"loss_rate"`
-	Timeout  bool      `json:"timeout,omitempty"`
+	Hop      int            `json:"hop"`
+	IP       string         `json:"ip,omitempty"`
+	RDNS     string         `json:"rdns,omitempty"`
+	ASN      string         `json:"asn,omitempty"`
+	Org      string         `json:"org,omitempty"`
+	Carrier  string         `json:"carrier,omitempty"`
+	Country  string         `json:"country,omitempty"`
+	Prefix   string         `json:"prefix,omitempty"`
+	RTTsMS   []float64      `json:"rtts_ms,omitempty"`
+	AvgMS    float64        `json:"avg_ms,omitempty"`
+	MinMS    float64        `json:"min_ms,omitempty"`
+	MaxMS    float64        `json:"max_ms,omitempty"`
+	LossRate float64        `json:"loss_rate"`
+	Timeout  bool           `json:"timeout,omitempty"`
+	Peers    []TraceHopPeer `json:"peers,omitempty"`
 }
 
 type TraceResult struct {
@@ -172,6 +186,8 @@ type TraceResult struct {
 	Reached      bool       `json:"reached"`
 	TotalHops    int        `json:"total_hops"`
 	MaxHops      int        `json:"max_hops"`
+	ASPath       []string   `json:"as_path,omitempty"`
+	RouteSummary string     `json:"route_summary,omitempty"`
 	Hops         []TraceHop `json:"hops"`
 }
 

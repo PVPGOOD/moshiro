@@ -82,3 +82,32 @@ func TestDiagHTTPAndPMTUAndPingLoopback(t *testing.T) {
 		t.Fatalf("Trace diag failed: %+v (trace=%+v)", trRes, trRes.Trace)
 	}
 }
+
+func TestTraceECMPAndCarrierDetection(t *testing.T) {
+	hop := finalizeHopMulti(3, 3, []hopSample{
+		{IP: "59.43.1.1", RTT: 12.1},
+		{IP: "59.43.1.2", RTT: 14.5},
+		{IP: "59.43.1.1", RTT: 13.0},
+	})
+	if hop.IP != "59.43.1.1" || len(hop.Peers) != 2 || hop.LossRate != 0 {
+		t.Fatalf("unexpected ECMP hop result: %+v", hop)
+	}
+	if c := detectCarrier("", net.ParseIP("59.43.1.1"), ""); c != "中国电信 CN2" {
+		t.Fatalf("expected CN2 carrier label for 59.43.1.1, got %q", c)
+	}
+	if c := detectCarrier("AS9929", net.ParseIP("218.105.1.1"), ""); c != "中国联通 9929" {
+		t.Fatalf("expected 9929 carrier label, got %q", c)
+	}
+	asPath, summary := buildTraceSummary(&TraceResult{
+		ProtocolUsed: "icmp",
+		TotalHops:    3,
+		Hops: []TraceHop{
+			{Hop: 1, ASN: "AS4809", Carrier: "中国电信 CN2"},
+			{Hop: 2, ASN: "AS4809", Carrier: "中国电信 CN2"},
+			{Hop: 3, ASN: "AS13335", Carrier: "Cloudflare"},
+		},
+	})
+	if len(asPath) != 2 || asPath[0] != "AS4809" || asPath[1] != "AS13335" || summary == "" {
+		t.Fatalf("unexpected trace summary: asPath=%v summary=%q", asPath, summary)
+	}
+}

@@ -105,10 +105,7 @@ func (s *Server) handleRawStream(rw io.ReadWriter, setDeadline func(time.Time) e
 		return
 	}
 
-	chunk := make([]byte, 32*1024)
-	for i := range chunk {
-		chunk[i] = byte(i%251 + 1)
-	}
+	chunk := sharedProbePayload()
 
 	for {
 		if setDeadline != nil {

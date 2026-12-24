@@ -127,21 +127,22 @@ func tlsVersionName(v uint16) string {
 	}
 }
 
-// Target describes a single H1/H2/H3 probe run against a peer Agent.
+// Target describes a single protocol probe run against a peer Agent.
 type Target struct {
-	AttemptID     string
-	TaskID        int64
-	SourceAgentID int64
-	TargetAgentID int64
-	Direction     string
-	Host          string
-	Port          int
-	Protocol      string // h1 / h2 / h3
-	IPFamily      string // auto / ipv4 / ipv6
-	TaskToken     string
-	Duration      time.Duration
-	MaxBytes      int64
-	RTTSamples    int
+	AttemptID      string
+	TaskID         int64
+	SourceAgentID  int64
+	TargetAgentID  int64
+	Direction      string
+	Host           string
+	Port           int
+	Protocol       string // h1 / h2 / h3 / tcp / quic
+	IPFamily       string // auto / ipv4 / ipv6
+	TaskToken      string
+	Duration       time.Duration
+	MaxBytes       int64
+	MaxBandwidthMB int // MB/s pacing cap (0 = unlimited)
+	RTTSamples     int
 }
 
 // GenerateSelfSignedTLS creates an ephemeral TLS 1.3 certificate for probe listeners.

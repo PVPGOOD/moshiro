@@ -24,17 +24,22 @@ type Request struct {
 
 // Config is the persisted agent config received from POST /api/v1/agent/enroll.
 type Config struct {
-	BackendURL     string   `json:"backend_url,omitempty"`
-	NodeID         int64    `json:"node_id"`
-	Name           string   `json:"name"`
-	Credential     string   `json:"credential"`
-	ProbePort      int      `json:"probe_port"`
-	Protocols      []string `json:"protocols"`
-	HeartbeatSec   int      `json:"heartbeat_sec"`
-	MaxBandwidthMB int      `json:"max_bandwidth_mb"`
-	MaxConcurrency int      `json:"max_concurrency"`
-	AutoUpdate     bool     `json:"auto_update"`
-	Paused         bool     `json:"paused"`
+	BackendURL             string   `json:"backend_url,omitempty"`
+	NodeID                 int64    `json:"node_id"`
+	Name                   string   `json:"name"`
+	Credential             string   `json:"credential"`
+	ConfigVersion          int      `json:"config_version,omitempty"`
+	ProbePort              int      `json:"probe_port"`
+	Protocols              []string `json:"protocols"`
+	HeartbeatSec           int      `json:"heartbeat_sec"`
+	MaxBandwidthMB         int      `json:"max_bandwidth_mb"`
+	MaxConcurrency         int      `json:"max_concurrency"`
+	AutoUpdate             bool     `json:"auto_update"`
+	UpdateCheckIntervalMin int      `json:"update_check_interval_min,omitempty"`
+	UpdateChannel          string   `json:"update_channel,omitempty"`
+	UpdatePinnedVersion    string   `json:"update_pinned_version,omitempty"`
+	UpdateDownloadBase     string   `json:"update_download_base,omitempty"`
+	Paused                 bool     `json:"paused"`
 }
 
 func Run(ctx context.Context, client *http.Client, backendURL, token, version, commit string) (Config, error) {
@@ -77,14 +82,25 @@ func Run(ctx context.Context, client *http.Client, backendURL, token, version, c
 	return cfg, nil
 }
 
-// Save writes the enrolled config with restrictive 0600 permissions.
+// Save atomically writes the enrolled config with restrictive 0600 permissions.
 func Save(path string, cfg Config) error {
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
 	}
 	data, err := json.MarshalIndent(cfg, "", "  ")
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(path, append(data, '\n'), 0o600)
+	payload := append(data, '\n')
+	tmp := path + ".tmp"
+	if err := os.WriteFile(tmp, payload, 0o600); err != nil {
+		return err
+	}
+	if err := os.Rename(tmp, path); err != nil {
+		// Windows fallback when destination exists and Rename fails on certain filesystems.
+		_ = os.Remove(tmp)
+		return os.WriteFile(path, payload, 0o600)
+	}
+	return nil
 }
