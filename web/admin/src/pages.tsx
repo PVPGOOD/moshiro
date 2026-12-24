@@ -1,6 +1,7 @@
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react'
 import { Link, useLocation, useNavigate } from 'react-router'
 import { AnimatePresence, motion } from 'motion/react'
+import { formatLocalTime } from './time'
 import { api, errorMessage, type Member, type Role } from './api'
 import { Modal } from './components/Modal'
 
@@ -284,12 +285,61 @@ export function OverviewPage() {
 }
 
 const dateTime = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'medium', timeStyle: 'short', hourCycle: 'h23' })
-const auditTime = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'short', timeStyle: 'medium', hourCycle: 'h23' })
+
+type AuditSection = 'all' | 'sensitive' | 'members' | 'system'
+
+const auditSections: { id: AuditSection; label: string }[] = [
+  { id: 'all', label: '全部记录' },
+  { id: 'sensitive', label: '敏感拦截' },
+  { id: 'members', label: '成员与权限' },
+  { id: 'system', label: '系统与更新' },
+]
+
+function initialAuditSection(): AuditSection {
+  const hash = window.location.hash.replace('#', '')
+  if (hash === 'sensitive' || hash === 'members' || hash === 'system') return hash
+  return 'all'
+}
+
+function shortTime(iso: string) {
+  const d = new Date(iso)
+  if (Number.isNaN(d.getTime())) return iso
+  const mm = String(d.getMonth() + 1).padStart(2, '0')
+  const dd = String(d.getDate()).padStart(2, '0')
+  const hh = String(d.getHours()).padStart(2, '0')
+  const mi = String(d.getMinutes()).padStart(2, '0')
+  const ss = String(d.getSeconds()).padStart(2, '0')
+  return `${mm}-${dd} ${hh}:${mi}:${ss}`
+}
+
+function matchAuditSection(action: string, section: AuditSection) {
+  if (section === 'all') return true
+  if (section === 'sensitive') return action === 'sensitive_request_blocked' || action === 'login_failed' || action === 'register_failed'
+  if (section === 'members') return action.includes('member') || action.includes('role') || action.includes('password') || action.includes('profile') || action === 'login' || action === 'login_failed' || action === 'registered' || action === 'register_failed'
+  if (section === 'system') return action.includes('update') || action.includes('agent') || action.includes('init') || action.includes('notify')
+  return true
+}
+
+const auditRanges: { code: string; label: string; ms: number }[] = [
+  { code: '', label: '全部', ms: 0 },
+  { code: '1h', label: '1 小时', ms: 3600 * 1000 },
+  { code: '24h', label: '24 小时', ms: 86400 * 1000 },
+  { code: '7d', label: '7 天', ms: 7 * 86400 * 1000 },
+  { code: '30d', label: '30 天', ms: 30 * 86400 * 1000 },
+]
 
 export function AuditPage() {
   const { data, setData, problem, retry } = useData(api.audit)
+  const [section, setSection] = useState<AuditSection>(initialAuditSection)
+  const [range, setRange] = useState('')
   const [pending, setPending] = useState(false)
   const [nextError, setNextError] = useState('')
+
+  function selectSection(next: AuditSection) {
+    setSection(next)
+    const target = next === 'all' ? window.location.pathname : `${window.location.pathname}#${next}`
+    window.history.replaceState(null, '', target)
+  }
 
   async function loadMore(before: number) {
     setPending(true)
@@ -304,31 +354,94 @@ export function AuditPage() {
     }
   }
 
+  const activeRange = auditRanges.find(item => item.code === range)
+  const cutoff = activeRange && activeRange.ms > 0 ? Date.now() - activeRange.ms : 0
+  const events = data ? data.events.filter(event => {
+    if (!matchAuditSection(event.action, section)) return false
+    if (cutoff > 0 && new Date(event.created_at).getTime() < cutoff) return false
+    return true
+  }) : []
   const before = data?.next_before
   return (
-    <Page title="审计">
-      {!data ? <DataState problem={problem} retry={retry} /> : data.events.length ? (
-        <div className="table-box">
-          <table aria-label="审计记录">
-            <thead><tr><th>操作</th><th>操作者</th><th>目标</th><th>时间</th><th>请求 ID</th></tr></thead>
-            <tbody>{data.events.map(event => (
-              <tr key={event.id}>
-                <td>{event.action_label ?? event.action}</td>
-                <td>{event.actor || '系统'}</td>
-                <td>{event.target || '—'}</td>
-                <td><time dateTime={event.created_at}>{auditTime.format(new Date(event.created_at))}</time></td>
-                <td>{event.request_id ? <code>{event.request_id}</code> : '—'}</td>
-              </tr>
-            ))}</tbody>
-          </table>
+    <>
+      <div className="traffic-head">
+        <h1 className="page-title">审计</h1>
+        <div className="traffic-controls">
+          <div className="traffic-pills" role="group" aria-label="时间范围">
+            {auditRanges.map(item => (
+              <button
+                key={item.code || 'all'}
+                type="button"
+                className={range === item.code ? 'traffic-pill is-active' : 'traffic-pill'}
+                onClick={() => setRange(item.code)}
+              >
+                {item.label}
+              </button>
+            ))}
+          </div>
+          {data && <span className="traffic-muted">{events.length} 条记录</span>}
+          <button type="button" className="button secondary" onClick={retry}>刷新</button>
         </div>
-      ) : <p className="data-state">暂无审计记录。</p>}
-      {before !== undefined && <div className="audit-pagination">
-        {nextError && <p className="error" role="alert">{nextError}</p>}
-        <button className="button secondary" type="button" disabled={pending}
-          onClick={() => void loadMore(before)}>{pending ? '加载中…' : '加载更早记录'}</button>
-      </div>}
-    </Page>
+      </div>
+      <div className="traffic-layout">
+        <nav className="traffic-nav" aria-label="审计导航">
+          {auditSections.map(item => (
+            <button
+              key={item.id}
+              type="button"
+              className="traffic-nav-item"
+              aria-current={section === item.id ? 'page' : undefined}
+              onClick={() => selectSection(item.id)}
+            >
+              {item.label}
+            </button>
+          ))}
+        </nav>
+        <div className="traffic-content">
+          {!data ? <DataState problem={problem} retry={retry} /> : events.length ? (
+            <section className="traffic-card">
+              <div className="traffic-table-wrap">
+                <table className="traffic-table" aria-label="审计记录">
+                  <thead>
+                    <tr>
+                      <th>时间</th>
+                      <th>操作</th>
+                      <th>操作者</th>
+                      <th>目标</th>
+                      <th>详情</th>
+                      <th>IP</th>
+                      <th>UA</th>
+                      <th className="is-num">请求 ID</th>
+                    </tr>
+                  </thead>
+                  <tbody>{events.map(event => (
+                    <tr key={event.id}>
+                      <td className="traffic-nowrap"><time dateTime={event.created_at} title={formatLocalTime(event.created_at)}>{shortTime(event.created_at)}</time></td>
+                      <td className="traffic-nowrap">
+                        <span className="traffic-tone-pill is-text" data-tone={event.action_tone ?? 'info'}>
+                          {event.action_label ?? event.action}
+                        </span>
+                      </td>
+                      <td className="traffic-nowrap">{event.actor || '系统'}</td>
+                      <td className="traffic-nowrap">{event.target ? <code>{event.target}</code> : '—'}</td>
+                      <td className="traffic-muted">{event.detail || '—'}</td>
+                      <td className="traffic-nowrap">{event.ip ? <code>{event.ip}</code> : '—'}</td>
+                      <td className="traffic-ua-cell" title={event.ua || undefined}>{event.ua || '—'}</td>
+                      <td className="is-num traffic-nowrap">{event.request_id ? <code>{event.request_id.slice(0, 8)}</code> : '—'}</td>
+                    </tr>
+                  ))}</tbody>
+                </table>
+              </div>
+            </section>
+          ) : <p className="data-state">当前分类暂无审计记录。</p>}
+          {before !== undefined && <div className="audit-pagination">
+            {nextError && <p className="error" role="alert">{nextError}</p>}
+            <button className="button secondary" type="button" disabled={pending}
+              onClick={() => void loadMore(before)}>{pending ? '加载中…' : '加载更早记录'}</button>
+          </div>}
+        </div>
+      </div>
+    </>
   )
 }
 
