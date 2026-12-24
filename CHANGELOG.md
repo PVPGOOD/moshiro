@@ -4,6 +4,17 @@
 
 ## [Unreleased]
 
+## [v0.1.7] - 2026-12-23
+
+### 新增
+
+- **更新说明 Markdown 与双栏对比（PR #18、PR #19）**：后端新增 `previous_release_notes` 与 `changelog_categories`（`code` / `label` / `tone` 单一真源下发）；管理端引入 `react-markdown` 与 `remark-gfm`，宽屏弹窗左右双栏对比上一版本与当前/目标版本日志，分类标签使用后端语义高亮。
+- **Release 自动生成下载链接与更新日志（PR #17）**：新增 `.github/scripts/release-notes.sh`，发布标签时自动将平台下载直链、前端与校验文件链接及对应版本 `CHANGELOG.md` 写入 Release 正文。
+
+### 优化
+
+- **文档与硬编码收束（PR #16、PR #19）**：精简 `README.md` 冗余括号并换行 `claim_code` 提示；管理端更新遮罩文案与分类配色选择器全部改为消费后端字段。
+
 ## [v0.1.6] - 2026-12-23
 
 ### 新增
