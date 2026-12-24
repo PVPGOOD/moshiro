@@ -93,6 +93,7 @@ func (s *Service) Status() update.Snapshot {
 	snap := s.snapshot
 	snap.StateLabel = snap.State.Label()
 	snap.HasBackup = HasBackup(s.cfg.BinaryPath)
+	snap.ChangelogCategories = update.DefaultChangelogCategories()
 	return snap
 }
 
@@ -157,6 +158,7 @@ func (s *Service) Check(ctx context.Context) (update.Snapshot, error) {
 	webDisplayURL, _ := findAsset(rel, "moshiro-web-display.tar.gz")
 	webAdminURL, _ := findAsset(rel, "moshiro-web-admin.tar.gz")
 	checksumURL, _ := findAsset(rel, "SHA256SUMS")
+	prevRel, hasPrev := fetchPreviousRelease(ctx, s.client, s.cfg.ReleaseAPI, rel.TagName, s.cfg.CurrentVersion)
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -164,6 +166,10 @@ func (s *Service) Check(ctx context.Context) (update.Snapshot, error) {
 	s.snapshot.TargetVersion = rel.TagName
 	s.snapshot.ReleaseURL = rel.HTMLURL
 	s.snapshot.ReleaseNotes = strings.TrimSpace(rel.Body)
+	if hasPrev {
+		s.snapshot.PreviousVersion = prevRel.TagName
+		s.snapshot.PreviousReleaseNotes = strings.TrimSpace(prevRel.Body)
+	}
 	s.snapshot.AssetName = asset
 	s.snapshot.HasBackup = HasBackup(s.cfg.BinaryPath)
 	s.snapshot.Progress = 0
