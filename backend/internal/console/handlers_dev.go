@@ -1,0 +1,615 @@
+package console
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+
+	"moshiro/backend/internal/apikey"
+	"moshiro/backend/internal/httpx"
+	"moshiro/backend/internal/mcp"
+	"moshiro/backend/internal/notify"
+	"moshiro/backend/internal/system"
+	"moshiro/internal/buildinfo"
+)
+
+func matchAuditCategory(action, category string) bool {
+	switch category {
+	case "", "all":
+		return true
+	case "sensitive":
+		return action == "sensitive_request_blocked" || action == "login_failed" || action == "register_failed"
+	case "members":
+		return strings.Contains(action, "member") || strings.Contains(action, "role") || strings.Contains(action, "password") || strings.Contains(action, "profile") || action == "login" || action == "login_failed" || action == "registered" || action == "register_failed"
+	case "system":
+		return strings.Contains(action, "update") || strings.Contains(action, "agent") || strings.Contains(action, "init") || strings.Contains(action, "notify") || strings.Contains(action, "api_key") || strings.Contains(action, "mcp")
+	default:
+		return action == category
+	}
+}
+
+func (c *Console) buildMCPServer() *mcp.Server {
+	srv := mcp.NewServer(c.apikeys, func(ctx context.Context, key apikey.Key, tool mcp.Tool, err error) {
+		detail := tool.Name
+		if err != nil {
+			detail += " (error: " + err.Error() + ")"
+		}
+		_ = c.audit.Record(ctx, nil, auditEvent{
+			Action: "mcp_tool_called",
+			Actor:  "key:" + key.Name,
+			Target: tool.Scope,
+			Detail: detail,
+		})
+	})
+
+	objSchema := func(props map[string]any) map[string]any {
+		return map[string]any{"type": "object", "properties": props}
+	}
+	strArg := func(args map[string]any, k, def string) string {
+		if args == nil {
+			return def
+		}
+		if v, ok := args[k].(string); ok && v != "" {
+			return v
+		}
+		return def
+	}
+	intArg := func(args map[string]any, k string, def int) int {
+		if args == nil {
+			return def
+		}
+		if v, ok := args[k].(float64); ok && int(v) > 0 {
+			return int(v)
+		}
+		return def
+	}
+	boolArg := func(args map[string]any, k string) bool {
+		if args == nil {
+			return false
+		}
+		v, _ := args[k].(bool)
+		return v
+	}
+
+	srv.Register(
+		// 安全与风险面
+		mcp.Tool{
+			Name:        "system_status",
+			Description: "读取系统健康状态、版本、构建时间与运行环境",
+			Scope:       apikey.ScopeOverviewRead,
+			Group:       "ops",
+			GroupLabel:  "安全与风险面",
+			InputSchema: objSchema(map[string]any{}),
+			Call: func(ctx context.Context, _ apikey.Key, _ map[string]any) (any, error) {
+				st, err := c.system.Status(ctx)
+				if err != nil {
+					return nil, err
+				}
+				return map[string]any{"system": st, "build": buildinfo.Get(), "runtime": system.DetectRuntime()}, nil
+			},
+		},
+		mcp.Tool{
+			Name:        "traffic_summary",
+			Description: "读取全站流量统计、状态分布、敏感请求计数与异常告警",
+			Scope:       apikey.ScopeTrafficRead,
+			Group:       "ops",
+			GroupLabel:  "安全与风险面",
+			InputSchema: objSchema(map[string]any{
+				"range": map[string]any{"type": "string", "description": "1h / 24h / 7d / 30d"},
+				"kind":  map[string]any{"type": "string", "description": "空 / api / page / asset"},
+			}),
+			Call: func(ctx context.Context, _ apikey.Key, args map[string]any) (any, error) {
+				if c.traffic == nil {
+					return map[string]any{"error": "traffic store unavailable"}, nil
+				}
+				return c.traffic.Summary(ctx, strArg(args, "range", "24h"), strArg(args, "kind", ""))
+			},
+		},
+		mcp.Tool{
+			Name:        "traffic_alerts",
+			Description: "读取敏感接口高频或连续失败（疑似爆破）告警列表",
+			Scope:       apikey.ScopeTrafficRead,
+			Group:       "ops",
+			GroupLabel:  "安全与风险面",
+			InputSchema: objSchema(map[string]any{
+				"range": map[string]any{"type": "string", "description": "1h / 24h / 7d / 30d"},
+			}),
+			Call: func(ctx context.Context, _ apikey.Key, args map[string]any) (any, error) {
+				if c.traffic == nil {
+					return map[string]any{"alerts": []any{}}, nil
+				}
+				sum, err := c.traffic.Summary(ctx, strArg(args, "range", "24h"), "")
+				if err != nil {
+					return nil, err
+				}
+				return map[string]any{"range": sum.Range, "alerts": sum.Alerts}, nil
+			},
+		},
+		mcp.Tool{
+			Name:        "traffic_paths",
+			Description: "按请求次数聚合 API / 页面路径排行（含错误率、耗时与敏感标签）",
+			Scope:       apikey.ScopeTrafficRead,
+			Group:       "ops",
+			GroupLabel:  "安全与风险面",
+			InputSchema: objSchema(map[string]any{
+				"range": map[string]any{"type": "string", "description": "1h / 24h / 7d / 30d"},
+				"kind":  map[string]any{"type": "string", "description": "空 / api / page / asset"},
+				"limit": map[string]any{"type": "number", "description": "返回条数，默认 20"},
+			}),
+			Call: func(ctx context.Context, _ apikey.Key, args map[string]any) (any, error) {
+				if c.traffic == nil {
+					return map[string]any{"items": []any{}}, nil
+				}
+				return c.traffic.Paths(ctx, strArg(args, "range", "24h"), strArg(args, "kind", "api"), intArg(args, "limit", 20))
+			},
+		},
+		mcp.Tool{
+			Name:        "traffic_clients",
+			Description: "读取来源 IP（含 CF 国家/地区）与 User-Agent 排行",
+			Scope:       apikey.ScopeTrafficRead,
+			Group:       "ops",
+			GroupLabel:  "安全与风险面",
+			InputSchema: objSchema(map[string]any{
+				"range": map[string]any{"type": "string", "description": "1h / 24h / 7d / 30d"},
+				"kind":  map[string]any{"type": "string", "description": "空 / api / page / asset"},
+				"limit": map[string]any{"type": "number", "description": "返回条数，默认 20"},
+			}),
+			Call: func(ctx context.Context, _ apikey.Key, args map[string]any) (any, error) {
+				if c.traffic == nil {
+					return map[string]any{"ips": []any{}, "uas": []any{}}, nil
+				}
+				return c.traffic.Clients(ctx, strArg(args, "range", "24h"), strArg(args, "kind", ""), intArg(args, "limit", 20))
+			},
+		},
+		mcp.Tool{
+			Name:        "traffic_logs",
+			Description: "按 IP、路径、状态码或敏感标记检索最近请求明细",
+			Scope:       apikey.ScopeTrafficRead,
+			Group:       "ops",
+			GroupLabel:  "安全与风险面",
+			InputSchema: objSchema(map[string]any{
+				"range":          map[string]any{"type": "string", "description": "1h / 24h / 7d / 30d"},
+				"ip":             map[string]any{"type": "string", "description": "来源 IP 筛选"},
+				"path":           map[string]any{"type": "string", "description": "路径包含筛选"},
+				"status":         map[string]any{"type": "string", "description": "2xx / 3xx / 4xx / 5xx"},
+				"sensitive_only": map[string]any{"type": "boolean", "description": "是否仅返回敏感请求"},
+				"limit":          map[string]any{"type": "number", "description": "返回条数，默认 50"},
+			}),
+			Call: func(ctx context.Context, _ apikey.Key, args map[string]any) (any, error) {
+				if c.traffic == nil {
+					return map[string]any{"items": []any{}}, nil
+				}
+				return c.traffic.Logs(ctx, c.buildTrafficLogFilter(args))
+			},
+		},
+
+		// 审计分析
+		mcp.Tool{
+			Name:        "audit_list",
+			Description: "按分类（sensitive / members / system）、IP、操作者与时间筛选审计记录",
+			Scope:       apikey.ScopeAuditRead,
+			Group:       "audit",
+			GroupLabel:  "审计分析",
+			InputSchema: objSchema(map[string]any{
+				"category":    map[string]any{"type": "string", "description": "all / sensitive / members / system 或具体 action"},
+				"ip":          map[string]any{"type": "string", "description": "来源 IP 过滤"},
+				"actor":       map[string]any{"type": "string", "description": "操作者用户名过滤"},
+				"since_hours": map[string]any{"type": "number", "description": "仅返回最近 N 小时内记录"},
+			}),
+			Call: func(ctx context.Context, _ apikey.Key, args map[string]any) (any, error) {
+				page, err := c.audit.List(ctx, 0)
+				if err != nil {
+					return nil, err
+				}
+				cat := strArg(args, "category", "all")
+				ipFilter := strings.TrimSpace(strArg(args, "ip", ""))
+				actorFilter := strings.TrimSpace(strArg(args, "actor", ""))
+				sinceHours := intArg(args, "since_hours", 0)
+				var cutoff time.Time
+				if sinceHours > 0 {
+					cutoff = time.Now().Add(-time.Duration(sinceHours) * time.Hour)
+				}
+				filtered := make([]auditEvent, 0, len(page.Events))
+				for _, ev := range page.Events {
+					if !matchAuditCategory(ev.Action, cat) {
+						continue
+					}
+					if ipFilter != "" && !strings.Contains(ev.IP, ipFilter) {
+						continue
+					}
+					if actorFilter != "" && !strings.Contains(ev.Actor, actorFilter) {
+						continue
+					}
+					if !cutoff.IsZero() {
+						if t, err := time.Parse(time.RFC3339Nano, ev.CreatedAt); err == nil && t.Before(cutoff) {
+							continue
+						}
+					}
+					filtered = append(filtered, ev)
+				}
+				return map[string]any{"count": len(filtered), "events": filtered}, nil
+			},
+		},
+		mcp.Tool{
+			Name:        "audit_summary",
+			Description: "汇总审计风险画像（按动作、来源 IP、失败账户聚合计数）",
+			Scope:       apikey.ScopeAuditRead,
+			Group:       "audit",
+			GroupLabel:  "审计分析",
+			InputSchema: objSchema(map[string]any{}),
+			Call: func(ctx context.Context, _ apikey.Key, _ map[string]any) (any, error) {
+				page, err := c.audit.List(ctx, 0)
+				if err != nil {
+					return nil, err
+				}
+				byAction := make(map[string]int)
+				byIP := make(map[string]int)
+				failedAccounts := make(map[string]int)
+				for _, ev := range page.Events {
+					key := ev.ActionLabel
+					if key == "" {
+						key = ev.Action
+					}
+					byAction[key]++
+					if ev.IP != "" {
+						byIP[ev.IP]++
+					}
+					if (ev.Action == "login_failed" || ev.Action == "register_failed") && ev.Target != "" {
+						failedAccounts[ev.Target]++
+					}
+				}
+				top := func(m map[string]int) []map[string]any {
+					type kv struct {
+						k string
+						v int
+					}
+					var items []kv
+					for k, v := range m {
+						items = append(items, kv{k, v})
+					}
+					sort.Slice(items, func(i, j int) bool { return items[i].v > items[j].v })
+					out := make([]map[string]any, 0, len(items))
+					for _, it := range items {
+						out = append(out, map[string]any{"name": it.k, "count": it.v})
+						if len(out) >= 10 {
+							break
+						}
+					}
+					return out
+				}
+				return map[string]any{
+					"sampled_events":  len(page.Events),
+					"by_action":       top(byAction),
+					"top_ips":         top(byIP),
+					"failed_accounts": top(failedAccounts),
+				}, nil
+			},
+		},
+
+		// 更新与回滚
+		mcp.Tool{
+			Name:        "update_status",
+			Description: "查看当前更新状态、下载进度、回滚备份与 Agent 建议开关",
+			Scope:       apikey.ScopeUpdateRead,
+			Group:       "update",
+			GroupLabel:  "更新与回滚",
+			InputSchema: objSchema(map[string]any{}),
+			Call: func(_ context.Context, _ apikey.Key, _ map[string]any) (any, error) {
+				return c.updater.Status(), nil
+			},
+		},
+		mcp.Tool{
+			Name:        "update_check",
+			Description: "检查 GitHub Releases 最新版本与更新说明",
+			Scope:       apikey.ScopeUpdateRead,
+			Group:       "update",
+			GroupLabel:  "更新与回滚",
+			InputSchema: objSchema(map[string]any{}),
+			Call: func(ctx context.Context, _ apikey.Key, _ map[string]any) (any, error) {
+				return c.updater.Check(ctx)
+			},
+		},
+		mcp.Tool{
+			Name:        "update_download",
+			Description: "在后台开始下载并校验目标版本发行包",
+			Scope:       apikey.ScopeUpdateWrite,
+			Group:       "update",
+			GroupLabel:  "更新与回滚",
+			InputSchema: objSchema(map[string]any{}),
+			Call: func(_ context.Context, _ apikey.Key, _ map[string]any) (any, error) {
+				return c.updater.StartDownload()
+			},
+		},
+		mcp.Tool{
+			Name:        "update_apply",
+			Description: "在后台安装已校验的新版本并触发自动重启",
+			Scope:       apikey.ScopeUpdateWrite,
+			Group:       "update",
+			GroupLabel:  "更新与回滚",
+			InputSchema: objSchema(map[string]any{}),
+			Call: func(_ context.Context, _ apikey.Key, _ map[string]any) (any, error) {
+				return c.updater.StartApply()
+			},
+		},
+		mcp.Tool{
+			Name:        "update_rollback",
+			Description: "回滚到上一版本（含二进制、双端前端与数据库快照）",
+			Scope:       apikey.ScopeUpdateWrite,
+			Group:       "update",
+			GroupLabel:  "更新与回滚",
+			InputSchema: objSchema(map[string]any{}),
+			Call: func(_ context.Context, _ apikey.Key, _ map[string]any) (any, error) {
+				return c.updater.Rollback()
+			},
+		},
+		mcp.Tool{
+			Name:        "update_agents_pause",
+			Description: "暂停或恢复向在线 Agent 推送更新建议",
+			Scope:       apikey.ScopeUpdateWrite,
+			Group:       "update",
+			GroupLabel:  "更新与回滚",
+			InputSchema: objSchema(map[string]any{
+				"paused": map[string]any{"type": "boolean", "description": "true 暂停，false 恢复"},
+			}),
+			Call: func(_ context.Context, _ apikey.Key, args map[string]any) (any, error) {
+				return c.updater.SetAgentsPaused(boolArg(args, "paused")), nil
+			},
+		},
+
+		// 通知联动
+		mcp.Tool{
+			Name:        "notify_status",
+			Description: "查看 Webhook 通知启用状态、订阅事件与防刷合并队列（不含明文密钥）",
+			Scope:       apikey.ScopeNotifyRead,
+			Group:       "notify",
+			GroupLabel:  "通知联动",
+			InputSchema: objSchema(map[string]any{}),
+			Call: func(_ context.Context, _ apikey.Key, _ map[string]any) (any, error) {
+				return c.notify.View(), nil
+			},
+		},
+		mcp.Tool{
+			Name:        "notify_update",
+			Description: "更新 Webhook 通知配置（启用状态、渠道、地址、密钥或订阅事件，未传字段保持不变）",
+			Scope:       apikey.ScopeNotifyWrite,
+			Group:       "notify",
+			GroupLabel:  "通知联动",
+			InputSchema: objSchema(map[string]any{
+				"enabled":      map[string]any{"type": "boolean", "description": "是否启用通知"},
+				"provider":     map[string]any{"type": "string", "description": "generic / shirobot"},
+				"url":          map[string]any{"type": "string", "description": "Webhook URL"},
+				"secret":       map[string]any{"type": "string", "description": "可选：更新签名密钥或访问令牌"},
+				"clear_secret": map[string]any{"type": "boolean", "description": "是否清空已保存密钥"},
+				"events":       map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "订阅事件 code 列表"},
+			}),
+			Call: func(ctx context.Context, key apikey.Key, args map[string]any) (any, error) {
+				cur := c.notify.Get()
+				input := notify.UpdateInput{
+					Enabled:  cur.Enabled,
+					Provider: cur.Provider,
+					URL:      cur.URL,
+					Events:   cur.Events,
+				}
+				if v, ok := args["enabled"].(bool); ok {
+					input.Enabled = v
+				}
+				if v, ok := args["provider"].(string); ok && strings.TrimSpace(v) != "" {
+					input.Provider = strings.TrimSpace(v)
+				}
+				if v, ok := args["url"].(string); ok {
+					input.URL = strings.TrimSpace(v)
+				}
+				if v, ok := args["secret"].(string); ok && strings.TrimSpace(v) != "" {
+					s := strings.TrimSpace(v)
+					input.Secret = &s
+				}
+				if v, ok := args["clear_secret"].(bool); ok {
+					input.ClearSecret = v
+				}
+				if rawEvents, ok := args["events"].([]any); ok {
+					evList := make([]string, 0, len(rawEvents))
+					for _, item := range rawEvents {
+						if code, ok := item.(string); ok {
+							evList = append(evList, code)
+						}
+					}
+					input.Events = evList
+				}
+				return c.applyNotifyUpdate(ctx, "key:"+key.Name, input, input.Provider, "mcp")
+			},
+		},
+		mcp.Tool{
+			Name:        "notify_subscriptions",
+			Description: "仅更新通知订阅事件列表，保持现有渠道地址与密钥不变",
+			Scope:       apikey.ScopeNotifyWrite,
+			Group:       "notify",
+			GroupLabel:  "通知联动",
+			InputSchema: objSchema(map[string]any{
+				"events": map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "订阅事件 code 列表"},
+			}),
+			Call: func(ctx context.Context, key apikey.Key, args map[string]any) (any, error) {
+				cur := c.notify.Get()
+				rawEvents, ok := args["events"].([]any)
+				if !ok {
+					return nil, errors.New("events array is required")
+				}
+				evList := make([]string, 0, len(rawEvents))
+				for _, item := range rawEvents {
+					if code, ok := item.(string); ok {
+						evList = append(evList, code)
+					}
+				}
+				return c.applyNotifyUpdate(ctx, "key:"+key.Name, notify.UpdateInput{
+					Enabled:  cur.Enabled,
+					Provider: cur.Provider,
+					URL:      cur.URL,
+					Events:   evList,
+				}, "subscriptions", strconv.Itoa(len(evList))+" events")
+			},
+		},
+		mcp.Tool{
+			Name:        "notify_test",
+			Description: "向当前配置的 Webhook 渠道发送测试通知",
+			Scope:       apikey.ScopeNotifyWrite,
+			Group:       "notify",
+			GroupLabel:  "通知联动",
+			InputSchema: objSchema(map[string]any{}),
+			Call: func(ctx context.Context, key apikey.Key, _ map[string]any) (any, error) {
+				status, err := c.notify.SendTest(ctx, "key:"+key.Name)
+				if err != nil {
+					return map[string]any{"ok": false, "status": status, "message": err.Error()}, nil
+				}
+				return map[string]any{"ok": true, "status": status, "message": "测试通知已发送"}, nil
+			},
+		},
+		mcp.Tool{
+			Name:        "notify_clear_pending",
+			Description: "清空防刷合并与 5 分钟累计队列",
+			Scope:       apikey.ScopeNotifyWrite,
+			Group:       "notify",
+			GroupLabel:  "通知联动",
+			InputSchema: objSchema(map[string]any{}),
+			Call: func(_ context.Context, _ apikey.Key, _ map[string]any) (any, error) {
+				return c.notify.ClearPending(), nil
+			},
+		},
+	)
+	return srv
+}
+
+func (c *Console) listAPIKeys(r *http.Request) (httpx.Result, error) {
+	view, err := c.apikeys.List(r.Context())
+	if err != nil {
+		return httpx.Result{}, err
+	}
+	return httpx.OK(view), nil
+}
+
+func (c *Console) createAPIKey(r *http.Request) (httpx.Result, error) {
+	actor, err := c.requireAdminActor(r.Context())
+	if err != nil {
+		return httpx.Result{}, err
+	}
+	var input apikey.CreateInput
+	if err := httpx.DecodeJSON(r, &input, 4096); err != nil {
+		return httpx.Result{}, err
+	}
+	created, err := c.apikeys.Create(r.Context(), actor.Username, input)
+	if err != nil {
+		if errors.Is(err, apikey.ErrBadInput) {
+			return httpx.Result{}, httpx.NewError(http.StatusBadRequest, "invalid_request")
+		}
+		return httpx.Result{}, err
+	}
+	_ = c.audit.Record(r.Context(), nil, auditEvent{
+		Action: "api_key_created",
+		Actor:  actor.Username,
+		Target: created.Key.Name,
+		Detail: created.Key.Prefix,
+	})
+	return httpx.Created(created), nil
+}
+
+func (c *Console) updateAPIKey(r *http.Request) (httpx.Result, error) {
+	actor, err := c.requireAdminActor(r.Context())
+	if err != nil {
+		return httpx.Result{}, err
+	}
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil || id <= 0 {
+		return httpx.Result{}, httpx.NewError(http.StatusBadRequest, "invalid_request")
+	}
+	var input apikey.UpdateInput
+	if err := httpx.DecodeJSON(r, &input, 4096); err != nil {
+		return httpx.Result{}, err
+	}
+	updated, err := c.apikeys.Update(r.Context(), id, input)
+	if err != nil {
+		switch {
+		case errors.Is(err, apikey.ErrBadInput):
+			return httpx.Result{}, httpx.NewError(http.StatusBadRequest, "invalid_request")
+		case errors.Is(err, apikey.ErrNotFound):
+			return httpx.Result{}, httpx.NewError(http.StatusNotFound, "not_found")
+		default:
+			return httpx.Result{}, err
+		}
+	}
+	_ = c.audit.Record(r.Context(), nil, auditEvent{
+		Action: "api_key_updated",
+		Actor:  actor.Username,
+		Target: updated.Name,
+		Detail: strconv.Itoa(len(updated.Scopes)) + " scopes",
+	})
+	return httpx.OK(updated), nil
+}
+
+func (c *Console) revokeAPIKey(r *http.Request) (httpx.Result, error) {
+	actor, err := c.requireAdminActor(r.Context())
+	if err != nil {
+		return httpx.Result{}, err
+	}
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil || id <= 0 {
+		return httpx.Result{}, httpx.NewError(http.StatusBadRequest, "invalid_request")
+	}
+	revoked, err := c.apikeys.Revoke(r.Context(), id)
+	if err != nil {
+		if errors.Is(err, apikey.ErrNotFound) {
+			return httpx.Result{}, httpx.NewError(http.StatusNotFound, "not_found")
+		}
+		return httpx.Result{}, err
+	}
+	_ = c.audit.Record(r.Context(), nil, auditEvent{
+		Action: "api_key_revoked",
+		Actor:  actor.Username,
+		Target: revoked.Name,
+		Detail: revoked.Prefix,
+	})
+	return httpx.OK(revoked), nil
+}
+
+func (c *Console) mcpInfo(_ *http.Request) (httpx.Result, error) {
+	return httpx.OK(map[string]any{
+		"enabled":  c.mcpEnabled.Load(),
+		"endpoint": "/api/v1/mcp",
+		"protocol": "2025-03-26",
+		"tools":    c.mcp.ToolDescriptors(),
+	}), nil
+}
+
+func (c *Console) setMCPConfig(r *http.Request) (httpx.Result, error) {
+	actor, err := c.requireAdminActor(r.Context())
+	if err != nil {
+		return httpx.Result{}, err
+	}
+	var body struct {
+		Enabled bool `json:"enabled"`
+	}
+	if err := httpx.DecodeJSON(r, &body, 256); err != nil {
+		return httpx.Result{}, err
+	}
+	val := "0"
+	detail := "disabled"
+	if body.Enabled {
+		val = "1"
+		detail = "enabled"
+	}
+	if _, err := c.db.ExecContext(r.Context(), `
+		INSERT INTO feature_flags (key, value) VALUES ('mcp_enabled', ?)
+		ON CONFLICT(key) DO UPDATE SET value = excluded.value
+	`, val); err != nil {
+		return httpx.Result{}, err
+	}
+	c.mcpEnabled.Store(body.Enabled)
+	_ = c.audit.Record(r.Context(), nil, auditEvent{
+		Action: "mcp_config_updated",
+		Actor:  actor.Username,
+		Target: "mcp",
+		Detail: detail,
+	})
+	return c.mcpInfo(r)
+}

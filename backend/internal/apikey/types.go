@@ -1,0 +1,94 @@
+package apikey
+
+const (
+	ScopeOverviewRead = "overview:read"
+	ScopeTrafficRead  = "traffic:read"
+	ScopeAuditRead    = "audit:read"
+	ScopeUpdateRead   = "update:read"
+	ScopeUpdateWrite  = "update:write"
+	ScopeNotifyRead   = "notify:read"
+	ScopeNotifyWrite  = "notify:write"
+
+	PresetReadonly = "readonly"
+	PresetAll      = "all"
+	PresetCustom   = "custom"
+)
+
+type ScopeOption struct {
+	Code       string `json:"code"`
+	Label      string `json:"label"`
+	Group      string `json:"group"`
+	GroupLabel string `json:"group_label"`
+	ReadOnly   bool   `json:"read_only"`
+}
+
+type PresetOption struct {
+	Code   string   `json:"code"`
+	Label  string   `json:"label"`
+	Scopes []string `json:"scopes"`
+}
+
+func ScopeOptions() []ScopeOption {
+	return []ScopeOption{
+		{Code: ScopeOverviewRead, Label: "系统概览与环境", Group: "ops", GroupLabel: "运维观测", ReadOnly: true},
+		{Code: ScopeTrafficRead, Label: "流量统计与告警", Group: "ops", GroupLabel: "运维观测", ReadOnly: true},
+		{Code: ScopeAuditRead, Label: "审计记录查询", Group: "ops", GroupLabel: "运维观测", ReadOnly: true},
+		{Code: ScopeUpdateRead, Label: "查看与检查更新", Group: "update", GroupLabel: "更新与回滚", ReadOnly: true},
+		{Code: ScopeUpdateWrite, Label: "执行更新与回滚", Group: "update", GroupLabel: "更新与回滚", ReadOnly: false},
+		{Code: ScopeNotifyRead, Label: "查看通知配置", Group: "notify", GroupLabel: "通知渠道", ReadOnly: true},
+		{Code: ScopeNotifyWrite, Label: "测试通知与清队列", Group: "notify", GroupLabel: "通知渠道", ReadOnly: false},
+	}
+}
+
+func PresetOptions() []PresetOption {
+	var readonly, all []string
+	for _, s := range ScopeOptions() {
+		all = append(all, s.Code)
+		if s.ReadOnly {
+			readonly = append(readonly, s.Code)
+		}
+	}
+	return []PresetOption{
+		{Code: PresetReadonly, Label: "只读运维", Scopes: readonly},
+		{Code: PresetAll, Label: "全部权限", Scopes: all},
+		{Code: PresetCustom, Label: "自定义", Scopes: []string{}},
+	}
+}
+
+type Key struct {
+	ID          int64    `json:"id"`
+	Name        string   `json:"name"`
+	Prefix      string   `json:"prefix"`
+	Scopes      []string `json:"scopes"`
+	Status      string   `json:"status"`
+	StatusLabel string   `json:"status_label"`
+	StatusTone  string   `json:"status_tone"`
+	ExpiresAt   string   `json:"expires_at,omitempty"`
+	LastUsedAt  string   `json:"last_used_at,omitempty"`
+	CreatedBy   string   `json:"created_by"`
+	CreatedAt   string   `json:"created_at"`
+	RevokedAt   string   `json:"revoked_at,omitempty"`
+}
+
+func (k Key) HasScope(scope string) bool {
+	if scope == "" {
+		return true
+	}
+	for _, s := range k.Scopes {
+		if s == scope || s == "*" {
+			return true
+		}
+	}
+	return false
+}
+
+type CreatedKey struct {
+	Key       Key    `json:"key"`
+	SecretKey string `json:"secret_key"`
+}
+
+type ListView struct {
+	Items   []Key          `json:"items"`
+	Scopes  []ScopeOption  `json:"scopes"`
+	Presets []PresetOption `json:"presets"`
+}

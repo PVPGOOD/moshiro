@@ -51,6 +51,28 @@ func (c *Console) trafficClients(r *http.Request) (httpx.Result, error) {
 	return httpx.OK(resp), nil
 }
 
+func (c *Console) buildTrafficLogFilter(args map[string]any) traffic.LogFilter {
+	str := func(k, def string) string {
+		if v, ok := args[k].(string); ok {
+			return v
+		}
+		return def
+	}
+	limit := 50
+	if v, ok := args["limit"].(float64); ok && int(v) > 0 {
+		limit = int(v)
+	}
+	sens, _ := args["sensitive_only"].(bool)
+	return traffic.LogFilter{
+		Range:         str("range", "24h"),
+		IP:            str("ip", ""),
+		Path:          str("path", ""),
+		Status:        str("status", ""),
+		SensitiveOnly: sens,
+		Limit:         limit,
+	}
+}
+
 func (c *Console) trafficLogs(r *http.Request) (httpx.Result, error) {
 	if c.traffic == nil {
 		return httpx.OK(traffic.LogsResponse{Items: []traffic.EventLog{}}), nil

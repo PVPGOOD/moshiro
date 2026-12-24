@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 
+	"moshiro/backend/internal/apikey"
 	"moshiro/backend/internal/logging"
 	"moshiro/backend/internal/notify"
 	"moshiro/backend/internal/system"
@@ -39,6 +40,11 @@ var auditActionLabels = map[string]string{
 	"agent_updates_paused":      "暂停 Agent 更新",
 	"agent_updates_resumed":     "恢复 Agent 更新",
 	"notify_updated":            "更新通知配置",
+	"api_key_created":           "创建 API Key",
+	"api_key_updated":           "更新 API Key",
+	"api_key_revoked":           "吊销 API Key",
+	"mcp_config_updated":        "更新 MCP 开关",
+	"mcp_tool_called":           "MCP 调用",
 	"role_changed":              "变更角色",
 }
 
@@ -46,9 +52,9 @@ func actionTone(action string) string {
 	switch action {
 	case "login", "registered", "system_initialized":
 		return "success"
-	case "login_failed", "sensitive_request_blocked", "member_deleted", "update_rolled_back":
+	case "login_failed", "sensitive_request_blocked", "member_deleted", "update_rolled_back", "api_key_revoked":
 		return "danger"
-	case "register_failed", "update_applied", "password_changed", "notify_updated":
+	case "register_failed", "update_applied", "password_changed", "notify_updated", "api_key_created", "api_key_updated", "mcp_config_updated":
 		return "warning"
 	default:
 		return "info"
@@ -168,7 +174,7 @@ func openStore(path string) (*sql.DB, error) {
 		return nil, err
 	}
 	db.SetMaxOpenConns(1)
-	if _, err := db.Exec(`PRAGMA busy_timeout = 5000; PRAGMA journal_mode = WAL;` + memberSchema + auditSchema + system.Schema + sessionSchema + notify.Schema); err != nil {
+	if _, err := db.Exec(`PRAGMA busy_timeout = 5000; PRAGMA journal_mode = WAL;` + memberSchema + auditSchema + system.Schema + sessionSchema + notify.Schema + apikey.Schema); err != nil {
 		db.Close()
 		return nil, err
 	}
@@ -221,6 +227,11 @@ func migrateStore(db *sql.DB) error {
 	}
 	if version < 5 {
 		if _, err := tx.Exec(notify.Schema + `PRAGMA user_version = 5;`); err != nil {
+			return err
+		}
+	}
+	if version < 6 {
+		if _, err := tx.Exec(apikey.Schema + `PRAGMA user_version = 6;`); err != nil {
 			return err
 		}
 	}
