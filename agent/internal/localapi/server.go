@@ -5,23 +5,27 @@ import (
 	"net/http"
 	"sync"
 	"time"
+
+	"moshiro-agent/internal/telemetry"
 )
 
 // Snapshot contains the safe, credential-free runtime state exposed by the local REST API.
 type Snapshot struct {
-	NodeID          int64    `json:"node_id"`
-	Name            string   `json:"name"`
-	Version         string   `json:"version"`
-	Commit          string   `json:"commit"`
-	OS              string   `json:"os"`
-	Arch            string   `json:"arch"`
-	Connected       bool     `json:"connected"`
-	WorkState       string   `json:"work_state"`
-	ProbePort       int      `json:"probe_port"`
-	ProbeReady      bool     `json:"probe_ready"`
-	Protocols       []string `json:"protocols"`
-	LastHeartbeatAt string   `json:"last_heartbeat_at,omitempty"`
-	LastError       string   `json:"last_error,omitempty"`
+	NodeID          int64               `json:"node_id"`
+	Name            string              `json:"name"`
+	Version         string              `json:"version"`
+	Commit          string              `json:"commit"`
+	OS              string              `json:"os"`
+	Arch            string              `json:"arch"`
+	Connected       bool                `json:"connected"`
+	WorkState       string              `json:"work_state"`
+	ProbePort       int                 `json:"probe_port"`
+	ProbeReady      bool                `json:"probe_ready"`
+	Protocols       []string            `json:"protocols"`
+	UpdateState     string              `json:"update_state,omitempty"`
+	Telemetry       *telemetry.Snapshot `json:"telemetry,omitempty"`
+	LastHeartbeatAt string              `json:"last_heartbeat_at,omitempty"`
+	LastError       string              `json:"last_error,omitempty"`
 }
 
 // ConfigView is the read-only effective config view (must never carry credentials).
@@ -32,6 +36,7 @@ type ConfigView struct {
 	HeartbeatSec   int      `json:"heartbeat_sec"`
 	MaxBandwidthMB int      `json:"max_bandwidth_mb"`
 	MaxConcurrency int      `json:"max_concurrency"`
+	AutoUpdate     bool     `json:"auto_update"`
 	Paused         bool     `json:"paused"`
 }
 
@@ -87,15 +92,16 @@ func (s *Server) handleHealthz(w http.ResponseWriter, _ *http.Request) {
 	s.mu.RUnlock()
 	code := http.StatusOK
 	health := "ok"
-	if !st.Connected {
+	if !st.Connected || !st.ProbeReady {
 		code = http.StatusServiceUnavailable
 		health = "degraded"
 	}
 	writeJSON(w, code, map[string]any{
-		"status":     health,
-		"version":    st.Version,
-		"connected":  st.Connected,
-		"work_state": st.WorkState,
+		"status":      health,
+		"version":     st.Version,
+		"connected":   st.Connected,
+		"probe_ready": st.ProbeReady,
+		"work_state":  st.WorkState,
 	})
 }
 
@@ -116,6 +122,8 @@ func (s *Server) handleStatus(w http.ResponseWriter, _ *http.Request) {
 		"probe_port":        st.ProbePort,
 		"probe_ready":       st.ProbeReady,
 		"protocols":         st.Protocols,
+		"update_state":      st.UpdateState,
+		"telemetry":         st.Telemetry,
 		"uptime_sec":        int64(time.Since(started).Seconds()),
 		"last_heartbeat_at": st.LastHeartbeatAt,
 		"last_error":        st.LastError,
