@@ -1,17 +1,19 @@
 import { useEffect, useState } from 'react'
 import { SubNavLayout, type SubNavGroup } from '../components'
+import { DiagSection } from './DiagSection'
 import { NodesSection } from './NodesSection'
 import { TasksSection } from './TasksSection'
 
-type Tab = 'nodes' | 'tasks'
+type Tab = 'nodes' | 'tasks' | 'diag'
 
-const VALID_TABS = new Set<Tab>(['nodes', 'tasks'])
+const VALID_TABS = new Set<Tab>(['nodes', 'tasks', 'diag'])
 
 const AGENT_NAV: readonly SubNavGroup<Tab>[] = [
   {
     items: [
       { id: 'nodes', label: '节点管理' },
       { id: 'tasks', label: '互测任务' },
+      { id: 'diag', label: '单测与诊断' },
     ],
   },
 ]
@@ -47,7 +49,7 @@ export function AgentsPage() {
         activeId={tab}
         onSelect={selectTab}
       >
-        {tab === 'nodes' ? <NodesSection /> : <TasksSection />}
+        {tab === 'nodes' ? <NodesSection /> : tab === 'tasks' ? <TasksSection /> : <DiagSection />}
       </SubNavLayout>
     </>
   )

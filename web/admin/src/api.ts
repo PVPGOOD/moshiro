@@ -368,8 +368,15 @@ export type AgentProbeReport = {
   rtt_jitter_ms?: number
   tail_ratio?: number
   throughput_mbps: number
+  upload_mbps?: number
   bytes_received: number
   cwnd_bytes?: number
+  pmtu_bytes?: number
+  congestion_algo?: string
+  tls_version?: string
+  final_state?: string
+  tcp_state?: string
+  ca_state?: string
   loss_rate?: number
   retransmits?: number
   created_at?: string
@@ -431,6 +438,7 @@ export type AgentTask = {
   target_agent_name: string
   protocol: string
   protocol_label: string
+  ip_family?: string
   bidirectional: boolean
   interval_sec: number
   duration_sec: number
@@ -447,6 +455,80 @@ export type AgentTask = {
 export type AgentTaskListView = {
   items: AgentTask[]
   protocol_options: AgentOption[]
+  ip_family_options?: AgentOption[]
+}
+
+export type DiagParams = {
+  ip_family?: string
+  protocol?: string
+  port?: number
+  record_type?: string
+  server?: string
+  sni?: string
+  count?: number
+  max_hops?: number
+  queries?: number
+  timeout_sec?: number
+}
+
+export type DiagRunRequest = DiagParams & {
+  agent_id: number
+  target_agent_id?: number
+  kind: string
+  target: string
+}
+
+export type DiagResult = {
+  id?: number
+  request_id?: string
+  task_id?: number
+  agent_id?: number
+  agent_name?: string
+  kind: string
+  kind_label?: string
+  target: string
+  target_ip?: string
+  ip_family?: string
+  success: boolean
+  error_kind?: string
+  error?: string
+  latency_ms?: number
+  total_ms?: number
+  http?: Record<string, unknown>
+  dns?: Record<string, unknown>
+  pmtu?: Record<string, unknown>
+  ping?: Record<string, unknown>
+  trace?: Record<string, unknown>
+  collected_at?: string
+  created_at?: string
+}
+
+export type DiagTask = {
+  id: number
+  name: string
+  agent_id: number
+  agent_name: string
+  target_agent_id?: number
+  target_agent_name?: string
+  kind: string
+  kind_label: string
+  target: string
+  params: DiagParams
+  interval_sec: number
+  enabled: boolean
+  status: string
+  status_label: string
+  status_tone: 'success' | 'info' | 'warning' | 'danger' | 'neutral'
+  last_run_at?: string
+  latest?: DiagResult
+  created_at: string
+  updated_at: string
+}
+
+export type DiagTaskListView = {
+  items: DiagTask[]
+  kind_options: AgentOption[]
+  ip_family_options: AgentOption[]
 }
 
 export type Overview = { members: number; admins: number; events: number; system: SystemStatus }
@@ -575,13 +657,29 @@ export const api = {
     request<{ status: string; node_id: number }>(`admin/agents/${id}/update`, { method: 'POST', body }),
   deleteAgent: (id: number) => request<{ status: string }>(`admin/agents/${id}`, { method: 'DELETE' }),
   agentTasks: (signal?: AbortSignal) => request<AgentTaskListView>('admin/agent-tasks', { signal }),
-  createAgentTask: (body: { name: string; source_agent_id: number; target_agent_id: number; protocol: string; bidirectional: boolean; interval_sec: number; duration_sec: number; max_bytes_mb: number }) =>
+  createAgentTask: (body: { name: string; source_agent_id: number; target_agent_id: number; protocol: string; ip_family?: string; bidirectional: boolean; interval_sec: number; duration_sec: number; max_bytes_mb: number }) =>
     request<AgentTask>('admin/agent-tasks', { method: 'POST', body }),
-  updateAgentTask: (id: number, body: Partial<{ name: string; protocol: string; bidirectional: boolean; interval_sec: number; duration_sec: number; max_bytes_mb: number; enabled: boolean }>) =>
+  updateAgentTask: (id: number, body: Partial<{ name: string; protocol: string; ip_family: string; bidirectional: boolean; interval_sec: number; duration_sec: number; max_bytes_mb: number; enabled: boolean }>) =>
     request<AgentTask>(`admin/agent-tasks/${id}`, { method: 'PATCH', body }),
   runAgentTask: (id: number) =>
     request<{ task_id: number; dispatched: number; protocols: string[]; directions: string[]; skipped?: string[] }>(`admin/agent-tasks/${id}/run`, { method: 'POST' }),
   deleteAgentTask: (id: number) => request<{ status: string }>(`admin/agent-tasks/${id}`, { method: 'DELETE' }),
+  runAgentDiag: (body: DiagRunRequest) => request<DiagResult>('admin/agent-diag/run', { method: 'POST', body }),
+  agentDiagTasks: (signal?: AbortSignal) => request<DiagTaskListView>('admin/agent-diag-tasks', { signal }),
+  createAgentDiagTask: (body: { name: string; agent_id: number; target_agent_id?: number; kind: string; target: string; params?: DiagParams; interval_sec: number }) =>
+    request<DiagTask>('admin/agent-diag-tasks', { method: 'POST', body }),
+  updateAgentDiagTask: (id: number, body: Partial<{ name: string; target: string; params: DiagParams; interval_sec: number; enabled: boolean }>) =>
+    request<DiagTask>(`admin/agent-diag-tasks/${id}`, { method: 'PATCH', body }),
+  runAgentDiagTask: (id: number) => request<DiagResult>(`admin/agent-diag-tasks/${id}/run`, { method: 'POST' }),
+  deleteAgentDiagTask: (id: number) => request<{ status: string }>(`admin/agent-diag-tasks/${id}`, { method: 'DELETE' }),
+  agentDiagResults: (params: { task_id?: number; agent_id?: number; kind?: string; limit?: number } = {}, signal?: AbortSignal) => {
+    const q = new URLSearchParams()
+    if (params.task_id) q.set('task_id', String(params.task_id))
+    if (params.agent_id) q.set('agent_id', String(params.agent_id))
+    if (params.kind) q.set('kind', params.kind)
+    if (params.limit) q.set('limit', String(params.limit))
+    return request<{ items: DiagResult[] }>(`admin/agent-diag-results?${q.toString()}`, { signal })
+  },
   agentResults: (taskId?: number, limit = 30, signal?: AbortSignal) => {
     const q = new URLSearchParams({ limit: String(limit) })
     if (taskId) q.set('task_id', String(taskId))
