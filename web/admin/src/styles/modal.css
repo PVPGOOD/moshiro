@@ -1,4 +1,4 @@
-/* Reusable modal dialog (Arc UI hairline + M3 rounded geometry) */
+/* Reusable modal dialog */
 .modal-backdrop {
   position: fixed;
   z-index: 50;
@@ -7,7 +7,8 @@
   align-items: center;
   justify-items: center;
   padding: 1.25rem;
-  background: rgba(27, 30, 25, 0.28);
+  background: var(--md-sys-color-scrim);
+  backdrop-filter: blur(2px);
 }
 
 .modal-dialog {
@@ -18,6 +19,7 @@
   background: var(--md-sys-color-surface);
   border: 1px solid var(--md-sys-color-outline-variant);
   border-radius: var(--md-sys-shape-xl);
+  box-shadow: var(--md-sys-elevation-2);
 }
 .modal-dialog.modal-wide {
   inline-size: min(100%, 56rem);

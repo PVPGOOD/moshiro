@@ -1,14 +1,15 @@
 import { useEffect, useState, type FormEvent } from 'react'
 import { AnimatePresence, motion } from 'motion/react'
 import { api, errorMessage, type Member } from './api'
+import { Badge, Card, SegmentedControl } from './components'
 
 type Section = 'account' | 'security'
 
 const dateTime = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'medium', timeStyle: 'short', hourCycle: 'h23' })
 
-const sections: { id: Section; label: string }[] = [
-  { id: 'account', label: '账号资料' },
-  { id: 'security', label: '安全与密码' },
+const sections: readonly { value: Section; label: string }[] = [
+  { value: 'account', label: '账号资料' },
+  { value: 'security', label: '安全与密码' },
 ]
 
 export function ProfilePage({ member, onMemberUpdate }: {
@@ -71,98 +72,91 @@ export function ProfilePage({ member, onMemberUpdate }: {
   }
 
   return (
-    <>
-      <h1 className="page-title">个人</h1>
-      <div className="profile-layout">
-        <nav className="profile-nav" aria-label="个人设置">
-          {sections.map(item => (
-            <button
-              key={item.id}
-              type="button"
-              className="profile-nav-item"
-              aria-current={section === item.id ? 'page' : undefined}
-              onClick={() => setSection(item.id)}
-            >
-              {item.label}
-            </button>
-          ))}
-        </nav>
-
-        <div className="profile-panel">
-          <AnimatePresence mode="wait">
-            {section === 'account' ? (
-              <motion.section
-                key="account"
-                initial={{ opacity: 0, y: 4 }}
-                animate={{ opacity: 1, y: 0 }}
-                exit={{ opacity: 0, y: -4 }}
-                aria-labelledby="profile-identity"
-              >
-                <div className="profile-head">
-                  <h2 id="profile-identity">账号资料</h2>
-                  <span className="role">{member.role_label ?? member.role}</span>
-                </div>
-                <p className="profile-meta">
-                  注册于 <time dateTime={member.created_at}>{dateTime.format(new Date(member.created_at))}</time>
-                  {member.email && !member.email_verified && ' · 邮箱待验证'}
-                </p>
-                <form className="profile-form" onSubmit={saveProfile}>
-                  <label>
-                    <span>用户名</span>
-                    <input value={username} onChange={event => setUsername(event.target.value)}
-                      required maxLength={32} pattern="[A-Za-z0-9_]{3,32}" autoComplete="username" />
-                  </label>
-                  <label>
-                    <span>绑定邮箱</span>
-                    <input type="email" value={email} onChange={event => setEmail(event.target.value)}
-                      maxLength={254} placeholder="可选，修改后需重新验证" autoComplete="email" />
-                  </label>
-                  {profileNotice && <p className="notice" role="status">{profileNotice}</p>}
-                  {profileError && <p className="error" role="alert">{profileError}</p>}
-                  <div className="profile-actions">
-                    <button type="submit" className="button primary" disabled={profileSaving || !profileDirty}>
-                      {profileSaving ? '保存中…' : '保存资料'}
-                    </button>
-                  </div>
-                </form>
-              </motion.section>
-            ) : (
-              <motion.section
-                key="security"
-                initial={{ opacity: 0, y: 4 }}
-                animate={{ opacity: 1, y: 0 }}
-                exit={{ opacity: 0, y: -4 }}
-                aria-labelledby="profile-security"
-              >
-                <h2 id="profile-security">安全与密码</h2>
-                <p className="profile-meta">修改密码后会自动刷新当前会话令牌。</p>
-                <form className="profile-form" onSubmit={savePassword}>
-                  <label>
-                    <span>当前密码</span>
-                    <input type="password" value={currentPassword} onChange={event => setCurrentPassword(event.target.value)}
-                      required autoComplete="current-password" />
-                  </label>
-                  <label>
-                    <span>新密码</span>
-                    <input type="password" value={newPassword} onChange={event => setNewPassword(event.target.value)}
-                      required minLength={8} maxLength={128} autoComplete="new-password" />
-                  </label>
-                  <p className="field-hint" data-ok={newPassword.length > 0 && passwordValid}>
-                    {passwordValid ? '密码符合要求。' : '至少 8 位，需包含字母和数字。'}
-                  </p>
-                  {passwordNotice && <p className="notice" role="status">{passwordNotice}</p>}
-                  {passwordError && <p className="error" role="alert">{passwordError}</p>}
-                  <div className="profile-actions">
-                    <button type="submit" className="button primary" disabled={passwordSaving}>
-                      {passwordSaving ? '更新中…' : '更新密码'}
-                    </button>
-                  </div>
-                </form>
-              </motion.section>
-            )}
-          </AnimatePresence>
+    <div className="ui-stack">
+      <div className="ui-section-head">
+        <div>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '0.55rem' }}>
+            <h2>个人资料</h2>
+            <Badge tone={member.role === 'admin' ? 'neutral' : 'info'}>{member.role_label ?? member.role}</Badge>
+          </div>
+          <p className="ui-section-desc">
+            注册于 <time dateTime={member.created_at}>{dateTime.format(new Date(member.created_at))}</time>
+            {member.email && !member.email_verified && ' · 邮箱待验证'}
+          </p>
         </div>
+        <SegmentedControl
+          ariaLabel="个人资料分区"
+          options={sections}
+          value={section}
+          onChange={setSection}
+        />
       </div>
-    </>
+
+      <Card>
+        <AnimatePresence mode="wait">
+          {section === 'account' ? (
+            <motion.section
+              key="account"
+              initial={{ opacity: 0, y: 4 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -4 }}
+              aria-label="账号资料"
+            >
+              <form className="profile-form" onSubmit={saveProfile}>
+                <label>
+                  <span>用户名</span>
+                  <input value={username} onChange={event => setUsername(event.target.value)}
+                    required maxLength={32} pattern="[A-Za-z0-9_]{3,32}" autoComplete="username" />
+                </label>
+                <label>
+                  <span>绑定邮箱</span>
+                  <input type="email" value={email} onChange={event => setEmail(event.target.value)}
+                    maxLength={254} placeholder="可选，修改后需重新验证" autoComplete="email" />
+                </label>
+                {profileNotice && <p className="notice" role="status">{profileNotice}</p>}
+                {profileError && <p className="error" role="alert">{profileError}</p>}
+                <div className="profile-actions">
+                  <button type="submit" className="button primary" disabled={profileSaving || !profileDirty}>
+                    {profileSaving ? '保存中…' : '保存资料'}
+                  </button>
+                </div>
+              </form>
+            </motion.section>
+          ) : (
+            <motion.section
+              key="security"
+              initial={{ opacity: 0, y: 4 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -4 }}
+              aria-label="安全与密码"
+            >
+              <p className="about-hint" style={{ marginBlockEnd: '1rem' }}>修改密码后会自动刷新当前会话令牌。</p>
+              <form className="profile-form" onSubmit={savePassword}>
+                <label>
+                  <span>当前密码</span>
+                  <input type="password" value={currentPassword} onChange={event => setCurrentPassword(event.target.value)}
+                    required autoComplete="current-password" />
+                </label>
+                <label>
+                  <span>新密码</span>
+                  <input type="password" value={newPassword} onChange={event => setNewPassword(event.target.value)}
+                    required minLength={8} maxLength={128} autoComplete="new-password" />
+                </label>
+                <p className="field-hint" data-ok={newPassword.length > 0 && passwordValid}>
+                  {passwordValid ? '密码符合要求。' : '至少 8 位，需包含字母和数字。'}
+                </p>
+                {passwordNotice && <p className="notice" role="status">{passwordNotice}</p>}
+                {passwordError && <p className="error" role="alert">{passwordError}</p>}
+                <div className="profile-actions">
+                  <button type="submit" className="button primary" disabled={passwordSaving}>
+                    {passwordSaving ? '更新中…' : '更新密码'}
+                  </button>
+                </div>
+              </form>
+            </motion.section>
+          )}
+        </AnimatePresence>
+      </Card>
+    </div>
   )
 }

@@ -1,23 +1,41 @@
 import { useEffect, useState } from 'react'
-import { Link } from 'react-router'
 import { api, type TrafficAlert, type TrafficEventLog, type TrafficPathStat, type TrafficSummary } from '../api'
-import { Modal } from '../components/Modal'
+import { Badge, Card, CardHeader, EmptyState, MetricSummaryCard, Modal, SegmentedControl } from '../components'
 import { formatLocalTime } from '../time'
 import { TrendChart } from './TrendChart'
+import { Link } from 'react-router'
+
+type TopPathCategory = 'all' | 'sensitive' | 'errors'
+
+const TOP_PATH_TABS: readonly { value: TopPathCategory; label: string }[] = [
+  { value: 'all', label: '全部' },
+  { value: 'sensitive', label: '敏感接口' },
+  { value: 'errors', label: '异常最多' },
+]
 
 export function OverviewSection({ summary }: { summary: TrafficSummary }) {
   const [selected, setSelected] = useState<TrafficAlert | null>(null)
   const [detailLogs, setDetailLogs] = useState<TrafficEventLog[]>([])
-  const [topPaths, setTopPaths] = useState<TrafficPathStat[]>([])
+  const [allPaths, setAllPaths] = useState<TrafficPathStat[]>([])
+  const [pathCategory, setPathCategory] = useState<TopPathCategory>('all')
   const [loading, setLoading] = useState(false)
 
   useEffect(() => {
     const controller = new AbortController()
     api.trafficPaths(summary.range, 'api', controller.signal)
-      .then(res => setTopPaths(res.items.slice(0, 10)))
+      .then(res => setAllPaths(res.items))
       .catch(() => {})
     return () => controller.abort()
   }, [summary.range, summary.total_requests])
+
+  const topPaths = allPaths
+    .filter(item => {
+      if (pathCategory === 'sensitive') return item.sensitive
+      if (pathCategory === 'errors') return item.errors > 0
+      return true
+    })
+    .sort((a, b) => (pathCategory === 'errors' ? b.errors - a.errors : b.count - a.count))
+    .slice(0, 10)
 
   useEffect(() => {
     if (!selected) {
@@ -38,12 +56,17 @@ export function OverviewSection({ summary }: { summary: TrafficSummary }) {
 
   return (
     <div className="traffic-stack">
-      <div className="traffic-kpi-grid traffic-kpi-compact">
-        <div className="traffic-kpi"><span>全站请求</span><strong>{summary.total_requests}</strong><small>{summary.rpm} RPM</small></div>
-        <div className="traffic-kpi"><span>敏感请求</span><strong>{summary.sensitive_count}</strong></div>
-        <div className="traffic-kpi"><span>异常请求</span><strong>{summary.error_count}</strong><small>错误率 {summary.error_rate}%</small></div>
-        <div className="traffic-kpi"><span>独立 IP</span><strong>{summary.unique_ips}</strong><small>平均 {summary.avg_latency_ms} ms</small></div>
-      </div>
+      <MetricSummaryCard
+        label="全站请求"
+        value={summary.total_requests}
+        badge={<Badge tone="neutral">{summary.rpm} RPM</Badge>}
+        metrics={[
+          { label: '敏感请求', value: summary.sensitive_count },
+          { label: '异常请求', value: summary.error_count, hint: `错误率 ${summary.error_rate}%` },
+          { label: '独立 IP', value: summary.unique_ips },
+          { label: '平均耗时', value: `${summary.avg_latency_ms} ms` },
+        ]}
+      />
 
       <section className="traffic-card" aria-labelledby="traffic-alert-head">
         <div className="traffic-card-head">
@@ -77,14 +100,19 @@ export function OverviewSection({ summary }: { summary: TrafficSummary }) {
         )}
       </section>
 
-      <section className="traffic-card" aria-labelledby="traffic-top-paths-head">
-        <div className="traffic-card-head">
-          <h2 id="traffic-top-paths-head">Top 10 API 路径</h2>
-          <span className="traffic-muted">随上方时间窗口同步更新</span>
-        </div>
-        {topPaths.length === 0 ? (
-          <p className="traffic-empty">当前时间窗口暂无 API 请求记录。</p>
-        ) : (
+      <Card>
+        <CardHeader
+          title="Top 10 API 路径"
+          extra={(
+            <SegmentedControl
+              ariaLabel="Top 10 路径分类"
+              options={TOP_PATH_TABS}
+              value={pathCategory}
+              onChange={setPathCategory}
+            />
+          )}
+        />
+        <div className="ui-table-card">
           <div className="traffic-table-wrap">
             <table className="traffic-table">
               <thead>
@@ -92,33 +120,38 @@ export function OverviewSection({ summary }: { summary: TrafficSummary }) {
                   <th>#</th>
                   <th>路径</th>
                   <th className="is-num">请求数</th>
-                  <th className="is-num">占比</th>
+                  <th className="is-num">{pathCategory === 'errors' ? '异常数' : '占比'}</th>
                   <th className="is-num">错误率</th>
                   <th className="is-num">平均耗时</th>
                 </tr>
               </thead>
-              <tbody>
-                {topPaths.map((item, idx) => (
-                  <tr key={`${item.method}-${item.path}`}>
-                    <td className="traffic-muted">{idx + 1}</td>
-                    <td>
-                      <span className="traffic-method">{item.method}</span>
-                      <code>{item.path}</code>
-                      {item.sensitive && item.sensitive_label && (
-                        <> <span className="traffic-tone-pill is-text" data-tone={item.sensitive_tone}>{item.sensitive_label}</span></>
-                      )}
-                    </td>
-                    <td className="is-num">{item.count}</td>
-                    <td className="is-num">{item.share}%</td>
-                    <td className="is-num">{item.error_rate}%</td>
-                    <td className="is-num">{item.avg_ms} ms</td>
-                  </tr>
-                ))}
-              </tbody>
+              {topPaths.length > 0 && (
+                <tbody>
+                  {topPaths.map((item, idx) => (
+                    <tr key={`${item.method}-${item.path}`}>
+                      <td className="traffic-muted">{idx + 1}</td>
+                      <td>
+                        <span className="traffic-method">{item.method}</span>
+                        <code>{item.path}</code>
+                        {item.sensitive && item.sensitive_label && (
+                          <> <Badge tone={item.sensitive_tone}>{item.sensitive_label}</Badge></>
+                        )}
+                      </td>
+                      <td className="is-num">{item.count}</td>
+                      <td className="is-num">{pathCategory === 'errors' ? item.errors : `${item.share}%`}</td>
+                      <td className="is-num">{item.error_rate}%</td>
+                      <td className="is-num">{item.avg_ms} ms</td>
+                    </tr>
+                  ))}
+                </tbody>
+              )}
             </table>
           </div>
-        )}
-      </section>
+          {topPaths.length === 0 && (
+            <EmptyState title="暂无匹配路径" description="当前分类与时间窗口内没有 API 请求记录。" />
+          )}
+        </div>
+      </Card>
 
       <section className="traffic-card" aria-labelledby="traffic-trend-head">
         <div className="traffic-card-head">

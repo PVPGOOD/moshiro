@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { AnimatePresence, motion } from 'motion/react'
 import { api, errorMessage, type TrafficClients, type TrafficEventLog, type TrafficPathStat, type TrafficSummary } from '../api'
+import { SegmentedControl, SubNavLayout, type SubNavGroup } from '../components'
 import { OverviewSection } from './OverviewSection'
 import { PathsSection } from './PathsSection'
 import { ClientsSection } from './ClientsSection'
@@ -13,6 +14,10 @@ const sections: { id: Section; label: string }[] = [
   { id: 'paths', label: '接口与路径' },
   { id: 'clients', label: '来源与客户端' },
   { id: 'logs', label: '请求明细' },
+]
+
+const trafficNavGroups: readonly SubNavGroup<Section>[] = [
+  { items: sections.map(s => ({ id: s.id, label: s.label })) },
 ]
 
 function initialSection(): Section {
@@ -90,78 +95,56 @@ export function TrafficPage() {
         <h1 className="page-title">流量统计</h1>
         {summary && (
           <div className="traffic-controls">
-            <div className="traffic-pills" role="group" aria-label="时间范围">
-              {summary.ranges.map(item => (
-                <button
-                  key={item.code}
-                  type="button"
-                  className={range === item.code ? 'traffic-pill is-active' : 'traffic-pill'}
-                  onClick={() => setRange(item.code)}
-                >
-                  {item.label}
-                </button>
-              ))}
-            </div>
-            <div className="traffic-pills" role="group" aria-label="请求类型">
-              {summary.kinds.map(item => (
-                <button
-                  key={item.code || 'all'}
-                  type="button"
-                  className={kind === item.code ? 'traffic-pill is-active' : 'traffic-pill'}
-                  onClick={() => setKind(item.code)}
-                >
-                  {item.label}
-                </button>
-              ))}
-            </div>
+            <SegmentedControl
+              ariaLabel="时间范围"
+              options={summary.ranges.map(item => ({ value: item.code, label: item.label }))}
+              value={range}
+              onChange={setRange}
+            />
+            <SegmentedControl
+              ariaLabel="请求类型"
+              options={summary.kinds.map(item => ({ value: item.code, label: item.label }))}
+              value={kind}
+              onChange={setKind}
+            />
           </div>
         )}
       </div>
 
       {error && <p className="error" role="alert">{error}</p>}
 
-      <div className="traffic-layout">
-        <nav className="traffic-nav" aria-label="流量统计导航">
-          {sections.map(item => (
-            <button
-              key={item.id}
-              type="button"
-              className="traffic-nav-item"
-              aria-current={section === item.id ? 'page' : undefined}
-              onClick={() => selectSection(item.id)}
-            >
-              {item.label}
-            </button>
-          ))}
-        </nav>
-
-        <div className="traffic-content">
-          <AnimatePresence mode="wait">
-            <motion.div
-              key={section}
-              initial={{ opacity: 0, y: 4 }}
-              animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: -4 }}
-            >
-              {section === 'overview' && summary && <OverviewSection summary={summary} />}
-              {section === 'paths' && <PathsSection items={paths} />}
-              {section === 'clients' && <ClientsSection data={clients} />}
-              {section === 'logs' && (
-                <LogsSection
-                  items={logs}
-                  statuses={summary?.statuses ?? []}
-                  statusFilter={statusFilter}
-                  ipFilter={ipFilter}
-                  pathFilter={pathFilter}
-                  sensitiveOnly={sensitiveOnly}
-                  onFilterChange={handleFilterChange}
-                  onRefresh={() => setReloadTick(v => v + 1)}
-                />
-              )}
-            </motion.div>
-          </AnimatePresence>
-        </div>
-      </div>
+      <SubNavLayout
+        ariaLabel="流量统计导航"
+        groups={trafficNavGroups}
+        activeId={section}
+        onSelect={selectSection}
+      >
+        <AnimatePresence mode="wait">
+          <motion.div
+            key={section}
+            style={{ minInlineSize: 0 }}
+            initial={{ opacity: 0, y: 4 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -4 }}
+          >
+            {section === 'overview' && summary && <OverviewSection summary={summary} />}
+            {section === 'paths' && <PathsSection items={paths} />}
+            {section === 'clients' && <ClientsSection data={clients} />}
+            {section === 'logs' && (
+              <LogsSection
+                items={logs}
+                statuses={summary?.statuses ?? []}
+                statusFilter={statusFilter}
+                ipFilter={ipFilter}
+                pathFilter={pathFilter}
+                sensitiveOnly={sensitiveOnly}
+                onFilterChange={handleFilterChange}
+                onRefresh={() => setReloadTick(v => v + 1)}
+              />
+            )}
+          </motion.div>
+        </AnimatePresence>
+      </SubNavLayout>
     </>
   )
 }

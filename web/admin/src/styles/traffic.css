@@ -1,4 +1,4 @@
-/* Traffic analytics page matching the quiet hairline & M3 rounded tokens */
+/* Traffic analytics page */
 .traffic-head {
   display: flex;
   flex-wrap: wrap;
@@ -12,6 +12,7 @@
 .traffic-controls {
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
   gap: 0.65rem;
 }
 .traffic-pills {
@@ -190,7 +191,7 @@
 }
 .traffic-bar-fill { block-size: 100%; border-radius: var(--md-sys-shape-full); }
 .traffic-bar-fill[data-tone='success'] { background: var(--md-sys-color-success); }
-.traffic-bar-fill[data-tone='info'] { background: var(--md-sys-color-secondary); }
+.traffic-bar-fill[data-tone='info'] { background: var(--md-sys-color-info); }
 .traffic-bar-fill[data-tone='warning'] { background: var(--md-sys-color-warning); }
 .traffic-bar-fill[data-tone='danger'] { background: var(--md-sys-color-error); }
 
@@ -326,8 +327,20 @@
   accent-color: var(--md-sys-color-primary);
   cursor: pointer;
 }
+.mcp-snippet {
+  margin: 0;
+  padding: 0.9rem 1rem;
+  overflow-x: auto;
+  border: 1px solid var(--md-sys-color-outline-variant);
+  border-radius: var(--md-sys-shape-md);
+  background: var(--md-sys-color-surface-container-low);
+  font-family: var(--md-sys-typescale-mono);
+  font-size: 0.8rem;
+  line-height: 1.55;
+  color: var(--md-sys-color-on-surface);
+}
 .traffic-tone-pill[data-tone='success'] { background: var(--md-sys-color-success-container); color: var(--md-sys-color-success); }
-.traffic-tone-pill[data-tone='info'] { background: var(--md-sys-color-secondary-container); color: var(--md-sys-color-on-secondary-container); }
+.traffic-tone-pill[data-tone='info'] { background: var(--md-sys-color-info-container); color: var(--md-sys-color-info); }
 .traffic-tone-pill[data-tone='warning'] { background: var(--md-sys-color-warning-container); color: var(--md-sys-color-warning); }
 .traffic-tone-pill[data-tone='danger'] { background: var(--md-sys-color-error-container); color: var(--md-sys-color-error); }
 
@@ -348,15 +361,16 @@
   font-size: 0.875rem;
 }
 
-.traffic-table-wrap { overflow-x: auto; }
+.traffic-table-wrap { overflow-x: auto; inline-size: 100%; }
 .traffic-table {
   inline-size: 100%;
   border-collapse: collapse;
   font-size: 0.84rem;
+  white-space: normal;
 }
 .traffic-table th,
 .traffic-table td {
-  padding: 0.6rem 0.55rem;
+  padding: 0.58rem 0.5rem;
   border-block-end: 1px solid var(--md-sys-color-outline-variant);
   text-align: left;
   vertical-align: middle;
@@ -365,6 +379,7 @@
   font-size: 0.78rem;
   font-weight: 500;
   color: var(--md-sys-color-on-surface-variant);
+  white-space: nowrap;
 }
 .traffic-table tbody tr:last-child td { border-block-end: 0; }
 .traffic-table .is-num { text-align: right; font-variant-numeric: tabular-nums; }
@@ -381,11 +396,24 @@
 }
 .traffic-nowrap { white-space: nowrap; }
 .traffic-ua-cell {
-  max-inline-size: 18rem;
+  max-inline-size: 12rem;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
   color: var(--md-sys-color-on-surface-variant);
+}
+.audit-row-click {
+  cursor: pointer;
+  transition: background-color 120ms ease;
+}
+.audit-row-click:hover {
+  background: var(--md-sys-color-surface-container-low);
+}
+.audit-summary-cell {
+  max-inline-size: 20rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .traffic-audit-link {
   color: var(--md-sys-color-primary);
@@ -394,13 +422,19 @@
 }
 .traffic-audit-link:hover { text-decoration: underline; }
 
-@media (max-width: 60rem) {
-  .traffic-kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+@media (max-width: 68rem) {
+  .traffic-kpi-grid,
+  .traffic-kpi-grid.traffic-kpi-compact { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 
-@media (max-width: 48rem) {
+@media (max-width: 64rem) {
   .traffic-layout { grid-template-columns: 1fr; gap: 1.25rem; }
   .traffic-nav { display: flex; flex-wrap: wrap; gap: 0.4rem; }
-  .traffic-kpi-grid { grid-template-columns: 1fr; }
-  .traffic-status-row { grid-template-columns: 8.5rem minmax(0, 1fr) 3rem; }
+}
+
+@media (max-width: 36rem) {
+  .traffic-kpi-grid,
+  .traffic-kpi-grid.traffic-kpi-compact { grid-template-columns: 1fr; }
+  .traffic-status-row { grid-template-columns: minmax(0, 1fr) 3rem; }
+  .traffic-status-row .traffic-bar-track { grid-column: 1 / -1; grid-row: 2; }
 }

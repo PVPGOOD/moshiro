@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { type UpdateSnapshot } from '../api'
+import { Badge, Card, CardHeader, Icon } from '../components'
 import { formatLocalTime } from '../time'
 import { UpdateNoticeModal } from './UpdateNoticeModal'
 
@@ -40,11 +41,21 @@ export function UpdateSection({ currentVersion, update, isContainer, busy, onAct
   const hasNewVersion = (update?.state === 'available' || update?.state === 'pending' || update?.state === 'downloading' || update?.state === 'paused') && update.target_version && currentVersion
 
   return (
-    <section className="about-card" aria-labelledby="about-update">
-      <div className="about-card-head">
-        <h2 id="about-update">更新与回滚</h2>
-        {update && <span className="role">{update.state_label ?? update.state}</span>}
+    <div className="ui-stack">
+      <div className="ui-section-head">
+        <div>
+          <h2>更新与回滚</h2>
+          <p className="ui-section-desc">检查新版本、下载安装并支持回滚到上一版本。</p>
+        </div>
+        <button type="button" className="button secondary is-icon" aria-label="检查更新" title="检查更新" disabled={busy !== null || isActive} onClick={() => onAction('check')}>
+          <Icon name="refresh" size={16} />
+        </button>
       </div>
+      <Card>
+        <CardHeader
+          title="版本状态"
+          extra={update ? <Badge tone={update.state === 'succeeded' ? 'success' : update.state === 'failed' ? 'danger' : 'neutral'}>{update.state_label ?? update.state}</Badge> : undefined}
+        />
 
       <dl className="about-list">
         <div><dt>当前版本</dt><dd>{currentVersion ? <code>{currentVersion}</code> : '—'}</dd></div>
@@ -151,6 +162,7 @@ export function UpdateSection({ currentVersion, update, isContainer, busy, onAct
           {update?.agents_paused ? '恢复 Agent 更新' : '暂停 Agent 更新'}
         </button>
       </div>
-    </section>
+      </Card>
+    </div>
   )
 }
