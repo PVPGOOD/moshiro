@@ -1,22 +1,7 @@
-import { type UpdateSnapshot, type UpdateState } from '../api'
+import { type UpdateSnapshot } from '../api'
 import { formatLocalTime } from '../time'
 
 export type UpdateAction = 'check' | 'apply' | 'pause' | 'resume' | 'cancel' | 'rollback' | 'agents'
-
-const updateStateLabels: Record<UpdateState, string> = {
-  idle: '已最新',
-  healthy: '健康',
-  available: '有更新',
-  pending: '待更新',
-  downloading: '下载中',
-  applying: '更新中',
-  running: '运行中',
-  succeeded: '成功',
-  failed: '失败',
-  paused: '已暂停',
-  cancelled: '已取消',
-  rolling_back: '回滚中',
-}
 
 function formatBytes(bytes?: number) {
   if (!bytes || bytes <= 0) return '0 B'
@@ -43,7 +28,7 @@ export function UpdateSection({ update, isContainer, busy, onAction }: {
     <section className="about-card" aria-labelledby="about-update">
       <div className="about-card-head">
         <h2 id="about-update">更新与回滚</h2>
-        {update && <span className="role">{updateStateLabels[update.state] ?? update.state}</span>}
+        {update && <span className="role">{update.state_label ?? update.state}</span>}
       </div>
 
       <dl className="about-list">

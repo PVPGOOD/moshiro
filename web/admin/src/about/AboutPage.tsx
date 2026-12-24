@@ -16,6 +16,7 @@ export function AboutPage() {
   const [build, setBuild] = useState<BuildInfo | null>(null)
   const [runtime, setRuntime] = useState<RuntimeInfo | null>(null)
   const [state, setState] = useState<SystemState | null>(null)
+  const [stateLabel, setStateLabel] = useState<string | undefined>(undefined)
   const [update, setUpdate] = useState<UpdateSnapshot | null>(null)
   const [busy, setBusy] = useState<UpdateAction | null>(null)
   const [error, setError] = useState('')
@@ -27,6 +28,7 @@ export function AboutPage() {
         if (health.build) setBuild(health.build)
         if (health.runtime) setRuntime(health.runtime)
         setState(health.state)
+        setStateLabel(health.state_label)
         setUpdate(snap)
       })
       .catch(err => {
@@ -108,7 +110,7 @@ export function AboutPage() {
                 animate={{ opacity: 1, y: 0 }}
                 exit={{ opacity: 0, y: -4 }}
               >
-                <VersionSection build={build} runtime={runtime} state={state} />
+                <VersionSection build={build} runtime={runtime} state={state} stateLabel={stateLabel} />
               </motion.div>
             ) : (
               <motion.div

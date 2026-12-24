@@ -4,6 +4,7 @@ export type SystemState = 'initializing' | 'healthy' | 'updating' | 'maintenance
 
 export type SystemStatus = {
   state: SystemState
+  state_label?: string
   admin_origin?: string
   display_origin?: string
   initialized_at?: string
@@ -15,6 +16,7 @@ export type Member = {
   email: string
   email_verified: boolean
   role: Role
+  role_label?: string
   created_at: string
 }
 
@@ -26,7 +28,9 @@ export type BuildInfo = {
 
 export type RuntimeInfo = {
   mode: 'direct' | 'managed' | 'container'
+  mode_label?: string
   env: 'development' | 'production'
+  env_label?: string
   os: string
   arch: string
   go: string
@@ -49,6 +53,7 @@ export type UpdateState =
 
 export type UpdateSnapshot = {
   state: UpdateState
+  state_label?: string
   current_version: string
   target_version?: string
   previous_version?: string
@@ -69,6 +74,7 @@ export type Overview = { members: number; admins: number; events: number; system
 export type AuditEvent = {
   id: number
   action: string
+  action_label?: string
   actor: string
   target: string
   detail: string
@@ -78,30 +84,9 @@ export type AuditEvent = {
 
 type AuditPage = { events: AuditEvent[]; next_before?: number }
 
-const messages: Record<string, string> = {
-  authentication_required: '会话已结束，请重新登录。',
-  administrator_required: '此账号没有管理权限。',
-  invalid_credentials: '用户名或密码有误。',
-  invalid_current_password: '当前密码有误。',
-  invalid_credentials_format: '用户名需为 3–32 位字母、数字或下划线，密码至少 8 位且包含字母和数字。',
-  invalid_email: '请输入有效的邮箱地址。',
-  email_taken: '邮箱已被使用。',
-  invalid_origin: '域名需为完整 http(s)://host[:port]，不能包含路径或通配符。',
-  invalid_claim_code: '认领码无效，请核对后端运行日志。',
-  already_initialized: '系统已完成初始化，请直接登录。',
-  username_taken: '用户名已被使用。',
-  last_administrator: '至少需要保留一名管理员。',
-  cannot_delete_self: '不能删除当前登录账号。',
-  container_update_manual: '容器运行请拉取新版本镜像并重建容器。',
-  no_update_available: '当前已是最新版本。',
-  no_backup_available: '没有可回滚的上一版本备份。',
-  try_again: '请求过于频繁，请稍后重试。',
-  cross_origin_request: '跨站请求被拒绝，请检查受信任域名配置。',
-}
-
 class ApiError extends Error {
-  constructor(readonly status: number, code: string) {
-    super(messages[code] ?? '请求失败，请重试。')
+  constructor(readonly status: number, message?: string) {
+    super(message || '请求失败，请重试。')
   }
 }
 
@@ -118,7 +103,7 @@ async function request<T>(path: string, options: { method?: string; body?: unkno
     signal: options.signal ? AbortSignal.any([timeout, options.signal]) : timeout,
   })
   const data = await response.json().catch(() => null)
-  if (!response.ok || data === null) throw new ApiError(response.status, data?.status ?? '')
+  if (!response.ok || data === null) throw new ApiError(response.status, data?.message)
   return data as T
 }
 
@@ -156,7 +141,7 @@ export const api = {
   updateProfile: (username: string, email: string) =>
     request<Member>('auth/profile', { method: 'PATCH', body: { username, email } }),
   adminHealth: (signal?: AbortSignal) =>
-    request<{ status: string; state: SystemState; build?: BuildInfo; runtime?: RuntimeInfo }>('admin/healthz', { signal }),
+    request<{ status: string; state: SystemState; state_label?: string; build?: BuildInfo; runtime?: RuntimeInfo }>('admin/healthz', { signal }),
   updateStatus: (signal?: AbortSignal) => request<UpdateSnapshot>('admin/update', { signal }),
   checkUpdate: () => request<UpdateSnapshot>('admin/update/check', { method: 'POST' }),
   applyUpdate: () => request<UpdateSnapshot>('admin/update/apply', { method: 'POST' }),

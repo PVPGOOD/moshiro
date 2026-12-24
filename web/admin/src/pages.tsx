@@ -1,21 +1,13 @@
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react'
 import { Link, useLocation, useNavigate } from 'react-router'
 import { AnimatePresence, motion } from 'motion/react'
-import { api, errorMessage, type AuditEvent, type Member, type Role, type SystemState } from './api'
+import { api, errorMessage, type Member, type Role } from './api'
 import { Modal } from './components/Modal'
 
 export const pageMotion = {
   initial: { opacity: 0, y: 7 },
   animate: { opacity: 1, y: 0 },
   exit: { opacity: 0, y: -5 },
-}
-
-const systemStateLabels: Record<SystemState, string> = {
-  initializing: '初始化中',
-  healthy: '健康中',
-  updating: '更新中',
-  maintenance: '维护中',
-  degraded: '降级',
 }
 
 const stepMotion = {
@@ -273,7 +265,7 @@ export function OverviewPage() {
           <div className="status-bar" role="status">
             <span className="status-dot" data-state={data.system.state} aria-hidden="true" />
             <span>系统状态</span>
-            <strong>{systemStateLabels[data.system.state] ?? data.system.state}</strong>
+            <strong>{data.system.state_label ?? data.system.state}</strong>
             {(data.system.admin_origin || data.system.display_origin) && (
               <span className="status-origins">
                 {[data.system.admin_origin, data.system.display_origin].filter(Boolean).join(' · ')}
@@ -293,21 +285,6 @@ export function OverviewPage() {
 
 const dateTime = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'medium', timeStyle: 'short', hourCycle: 'h23' })
 const auditTime = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'short', timeStyle: 'medium', hourCycle: 'h23' })
-const roles: Record<Role, string> = { admin: '管理员', viewer: '只读' }
-const actions: Record<string, string> = {
-  system_initialized: '系统初始化',
-  registered: '注册账号',
-  login: '登录',
-  member_created: '新增用户',
-  member_deleted: '删除用户',
-  password_changed: '修改密码',
-  profile_updated: '更新资料',
-  update_applied: '执行更新',
-  update_rolled_back: '回滚版本',
-  agent_updates_paused: '暂停 Agent 更新',
-  agent_updates_resumed: '恢复 Agent 更新',
-  role_changed: '变更角色',
-}
 
 export function AuditPage() {
   const { data, setData, problem, retry } = useData(api.audit)
@@ -336,7 +313,7 @@ export function AuditPage() {
             <thead><tr><th>操作</th><th>操作者</th><th>目标</th><th>时间</th><th>请求 ID</th></tr></thead>
             <tbody>{data.events.map(event => (
               <tr key={event.id}>
-                <td>{auditSummary(event)}</td>
+                <td>{event.action_label ?? event.action}</td>
                 <td>{event.actor || '系统'}</td>
                 <td>{event.target || '—'}</td>
                 <td><time dateTime={event.created_at}>{auditTime.format(new Date(event.created_at))}</time></td>
@@ -353,11 +330,6 @@ export function AuditPage() {
       </div>}
     </Page>
   )
-}
-
-function auditSummary(event: AuditEvent) {
-  if (event.action === 'role_changed') return `设为${roles[event.detail as Role] ?? event.detail}`
-  return actions[event.action] ?? event.action
 }
 
 export function UsersPage({ currentId }: { currentId: number }) {
@@ -396,7 +368,7 @@ export function UsersPage({ currentId }: { currentId: number }) {
         role: String(form.get('role')) === 'admin' ? 'admin' : 'viewer',
       })
       setData(previous => previous ? [...previous, created] : [created])
-      setMessage(`已新增用户 ${created.username}（${roles[created.role]}）。`)
+      setMessage(`已新增用户 ${created.username}（${created.role_label ?? created.role}）。`)
       setCreateOpen(false)
     } catch (error) {
       setModalError(errorMessage(error))
@@ -414,7 +386,7 @@ export function UsersPage({ currentId }: { currentId: number }) {
     try {
       const changed = await api.changeRole(managing.id, roleDraft)
       setData(previous => previous?.map(row => row.id === changed.id ? changed : row) ?? null)
-      setMessage(`${changed.username}已设为${roles[changed.role]}。`)
+      setMessage(`${changed.username}已设为${changed.role_label ?? changed.role}。`)
       setManaging(null)
     } catch (error) {
       setModalError(errorMessage(error))
@@ -460,7 +432,7 @@ export function UsersPage({ currentId }: { currentId: number }) {
               <tr key={member.id}>
                 <td>{member.username}{member.id === currentId && <small>当前账号</small>}</td>
                 <td>{member.email ? <>{member.email}{!member.email_verified && <small>待验证</small>}</> : '—'}</td>
-                <td><span className="role">{roles[member.role]}</span></td>
+                <td><span className="role">{member.role_label ?? member.role}</span></td>
                 <td><time dateTime={member.created_at}>{dateTime.format(new Date(member.created_at))}</time></td>
                 <td>{member.id !== currentId && (
                   <div className="row-actions">
