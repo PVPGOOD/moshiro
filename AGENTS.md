@@ -22,7 +22,7 @@
 2. Commit 使用 Conventional Commits，描述用简短中文，例如 `feat: 初始化项目`、`ci: 配置发布`、`docs: 更新项目文档`。PR 标题和正文保持简短纯文本，避免复杂语法或转义错误（PowerShell 下使用单引号 here-string 传递），堆叠 PR 在摘要注明依赖。
 3. **提交前安全自查**：检查 diff 中不含密钥、令牌、口令、认领码、真实邮箱、内部地址或隐私描述；文档、注释与提示文案保持中性、简约。
 4. 先在 Windows x64 和 Linux x64 跑对应检查，通过后推送分支并开 PR。按依赖顺序合并。上一层合并后，将下一层的新增提交移到 `main` 的最新提交之上，更新 PR 目标并重新检查。
-5. GitHub Actions 通过且评审意见解决后，使用 Squash and Merge 合并到 `main`。**合并到 `main` 的 commit message 需参考该批堆叠 PR 的全部改动重新撰写，并在正文或末尾附带对应 PR 超链接**（例如 `[#2](https://github.com/PVPGOOD/moshiro/pull/2)`）。
+5. GitHub Actions 通过且评审意见解决后，使用 Squash and Merge 合并到 `main`。**合并到 `main` 的 commit message 需参考该批堆叠 PR 的全部改动重新撰写，并在正文或末尾使用纯文本列出关联 PR**（GitHub commit message 不渲染 Markdown 链接，直接写 `#12` 会自动生成超链接，推荐格式：`PR: <标题> (#12)`，堆叠合并时逐行列出）。
 6. 发布时，等 `main` 上的 CI 通过，再为通过检查的提交打标签（如 `v0.1.0`），标签工作流会自动构建并发布 GitHub Release（Linux/Windows 的 `amd64` 与 `arm64` 发行包）。
 
 ## Changelog 约定
