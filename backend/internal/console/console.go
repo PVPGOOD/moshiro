@@ -7,10 +7,13 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"sync/atomic"
 	"time"
 
 	"github.com/alexedwards/scs/v2"
+	"moshiro/backend/internal/apikey"
 	"moshiro/backend/internal/httpx"
+	"moshiro/backend/internal/mcp"
 	"moshiro/backend/internal/notify"
 	"moshiro/backend/internal/system"
 	"moshiro/backend/internal/traffic"
@@ -29,6 +32,9 @@ type Console struct {
 	updater        *updater.Service
 	traffic        *traffic.Store
 	notify         *notify.Service
+	apikeys        *apikey.Service
+	mcp            *mcp.Server
+	mcpEnabled     atomic.Bool
 	sensitiveRules []traffic.SensitiveRule
 	sessions       *scs.SessionManager
 }
@@ -86,7 +92,15 @@ func Open(path string, secureCookies bool) (*Console, error) {
 	sessions.Cookie.SameSite = http.SameSiteLaxMode
 	sessions.Cookie.Secure = secureCookies
 	sessions.Cookie.Persist = false
-	return &Console{db: db, dbPath: path, members: members, audit: audit, system: sys, updater: upd, notify: notifier, sessions: sessions}, nil
+	c := &Console{db: db, dbPath: path, members: members, audit: audit, system: sys, updater: upd, notify: notifier, apikeys: apikey.New(db), sessions: sessions}
+	c.mcpEnabled.Store(true)
+	_, _ = db.Exec(`CREATE TABLE IF NOT EXISTS feature_flags (key TEXT PRIMARY KEY, value TEXT NOT NULL)`)
+	var rawEnabled string
+	if err := db.QueryRow(`SELECT value FROM feature_flags WHERE key = 'mcp_enabled'`).Scan(&rawEnabled); err == nil {
+		c.mcpEnabled.Store(rawEnabled == "1")
+	}
+	c.mcp = c.buildMCPServer()
+	return c, nil
 }
 
 func (c *Console) Close() error { return c.db.Close() }
@@ -214,7 +228,22 @@ func (c *Console) Mount(api *http.ServeMux) {
 		httpx.Endpoint{Method: "PATCH", Path: "/api/v1/admin/notify", Policy: httpx.Policy{Role: adminRole, RateLimit: httpx.RateWrite, StepUp: true, Sensitive: &httpx.Sensitive{Label: "通知配置", Tone: "warning"}}, Handler: c.saveNotify},
 		httpx.Endpoint{Method: "POST", Path: "/api/v1/admin/notify/test", Policy: httpx.Policy{Role: adminRole, RateLimit: httpx.RateWrite, StepUp: true}, Handler: c.testNotify},
 		httpx.Endpoint{Method: "POST", Path: "/api/v1/admin/notify/clear", Policy: httpx.Policy{Role: adminRole, RateLimit: httpx.RateWrite, StepUp: true}, Handler: c.clearNotifyPending},
+		httpx.Endpoint{Method: "GET", Path: "/api/v1/admin/apikeys", Policy: httpx.Policy{Role: adminRole}, Handler: c.listAPIKeys},
+		httpx.Endpoint{Method: "POST", Path: "/api/v1/admin/apikeys", Policy: httpx.Policy{Role: adminRole, RateLimit: httpx.RateWrite, StepUp: true, Sensitive: &httpx.Sensitive{Label: "创建密钥", Tone: "warning"}}, Handler: c.createAPIKey},
+		httpx.Endpoint{Method: "PATCH", Path: "/api/v1/admin/apikeys/{id}", Policy: httpx.Policy{Role: adminRole, RateLimit: httpx.RateWrite, StepUp: true, Sensitive: &httpx.Sensitive{Label: "更新密钥", Tone: "warning"}}, Handler: c.updateAPIKey},
+		httpx.Endpoint{Method: "DELETE", Path: "/api/v1/admin/apikeys/{id}", Policy: httpx.Policy{Role: adminRole, RateLimit: httpx.RateWrite, StepUp: true, Sensitive: &httpx.Sensitive{Label: "吊销密钥", Tone: "danger"}}, Handler: c.revokeAPIKey},
+		httpx.Endpoint{Method: "GET", Path: "/api/v1/admin/mcp/info", Policy: httpx.Policy{Role: adminRole}, Handler: c.mcpInfo},
+		httpx.Endpoint{Method: "PATCH", Path: "/api/v1/admin/mcp/config", Policy: httpx.Policy{Role: adminRole, RateLimit: httpx.RateWrite, StepUp: true, Sensitive: &httpx.Sensitive{Label: "MCP 开关", Tone: "warning"}}, Handler: c.setMCPConfig},
 	)
+	api.Handle("/api/v1/mcp", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !c.mcpEnabled.Load() {
+			w.Header().Set("Content-Type", "application/json; charset=utf-8")
+			w.WriteHeader(http.StatusServiceUnavailable)
+			_, _ = w.Write([]byte(`{"jsonrpc":"2.0","id":null,"error":{"code":-32000,"message":"MCP service is disabled"}}`))
+			return
+		}
+		c.mcp.ServeHTTP(w, r)
+	}))
 	var rules []traffic.SensitiveRule
 	for _, ep := range router.SensitiveEndpoints() {
 		rules = append(rules, traffic.SensitiveRule{
