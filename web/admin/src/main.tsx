@@ -8,41 +8,33 @@ import { AuditPage, AuthPage, OverviewPage, SetupPage, pageMotion } from './page
 import { SettingsPage } from './settings/SettingsPage'
 import { TrafficPage } from './traffic/TrafficPage'
 import { UpdateNoticeModal, consumeJustUpdated, isUpdateNoticeMutedToday, type UpdateSummary } from './about/UpdateNoticeModal'
+import { Icon, type IconName } from './components'
+import { initTheme } from './theme'
 import './style.css'
 
-const navigation = [
-  { path: '/overview', label: '概览', icon: 'dashboard' },
-  { path: '/traffic', label: '流量', icon: 'monitoring' },
-  { path: '/audit', label: '审计', icon: 'shield' },
-  { path: '/settings', label: '设置', icon: 'settings' },
-] as const
+initTheme()
 
-type NavIcon = (typeof navigation)[number]['icon'] | 'chevron_left' | 'chevron_right'
-
-function MaterialIcon({ name }: { name: NavIcon }) {
-  return (
-    <svg className="nav-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      {name === 'dashboard' && (
-        <>
-          <rect x="3" y="3" width="7" height="7" rx="1.5" />
-          <rect x="14" y="3" width="7" height="7" rx="1.5" />
-          <rect x="3" y="14" width="7" height="7" rx="1.5" />
-          <rect x="14" y="14" width="7" height="7" rx="1.5" />
-        </>
-      )}
-      {name === 'monitoring' && <path d="M3 16l4-5 4 3 4-6 6 5" />}
-      {name === 'shield' && <path d="M12 3l7 3v5c0 4.5-3 8.2-7 10-4-1.8-7-5.5-7-10V6l7-3z" />}
-      {name === 'settings' && (
-        <>
-          <circle cx="12" cy="12" r="3" />
-          <path d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 11-2.83 2.83l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 11-4 0v-.09a1.65 1.65 0 00-1-1.51 1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 11-2.83-2.83l.06-.06a1.65 1.65 0 00.33-1.82 1.65 1.65 0 00-1.51-1H3a2 2 0 110-4h.09a1.65 1.65 0 001.51-1 1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 112.83-2.83l.06.06a1.65 1.65 0 001.82.33H9a1.65 1.65 0 001-1.51V3a2 2 0 114 0v.09a1.65 1.65 0 001 1.51 1.65 1.65 0 001.82-.33l.06-.06a2 2 0 112.83 2.83l-.06.06a1.65 1.65 0 00-.33 1.82V9c.26.6.77 1 1.51 1H21a2 2 0 110 4h-.09a1.65 1.65 0 00-1.51 1z" />
-        </>
-      )}
-      {name === 'chevron_left' && <path d="M15 6l-6 6 6 6" />}
-      {name === 'chevron_right' && <path d="M9 6l6 6-6 6" />}
-    </svg>
-  )
-}
+const navGroups: readonly { label: string; items: readonly { path: string; label: string; icon: IconName }[] }[] = [
+  {
+    label: '核心',
+    items: [
+      { path: '/overview', label: '概览', icon: 'dashboard' },
+      { path: '/traffic', label: '流量', icon: 'monitoring' },
+    ],
+  },
+  {
+    label: '安全与运维',
+    items: [
+      { path: '/audit', label: '审计', icon: 'shield' },
+    ],
+  },
+  {
+    label: '系统',
+    items: [
+      { path: '/settings', label: '设置', icon: 'settings' },
+    ],
+  },
+]
 
 const COLLAPSE_KEY = 'moshiro_sidebar_collapsed'
 
@@ -108,25 +100,42 @@ function AdminLayout({ member, onLogout }: { member: Member; onLogout: () => voi
             title={collapsed ? '展开侧边栏' : '收起侧边栏'}
             onClick={toggleCollapsed}
           >
-            <MaterialIcon name={collapsed ? 'chevron_right' : 'chevron_left'} />
+            <Icon name={collapsed ? 'chevron_right' : 'chevron_left'} />
           </button>
         </div>
         <nav aria-label="管理导航">
-          {navigation.map(item => (
-            <NavLink key={item.path} to={item.path} className="nav-link" title={collapsed ? item.label : undefined}>
-              {({ isActive }) => <>
-                {isActive && <motion.span className="nav-indicator" layoutId="active-nav" aria-hidden="true" />}
-                <MaterialIcon name={item.icon} />
-                {!collapsed && <span>{item.label}</span>}
-              </>}
-            </NavLink>
+          {navGroups.map(group => (
+            <div key={group.label} className="sidebar-group">
+              {!collapsed && <span className="sidebar-group-label">{group.label}</span>}
+              {group.items.map(item => (
+                <NavLink key={item.path} to={item.path} className="nav-link" title={collapsed ? item.label : undefined}>
+                  {({ isActive }) => <>
+                    {isActive && <motion.span className="nav-indicator" layoutId="active-nav" aria-hidden="true" />}
+                    <Icon name={item.icon} size={17} className="nav-icon" />
+                    {!collapsed && <span>{item.label}</span>}
+                  </>}
+                </NavLink>
+              ))}
+            </div>
           ))}
         </nav>
         <div className="sidebar-foot">
           <div className="account">
-            {!collapsed && <NavLink className="account-button" to="/settings#profile">{member.username}</NavLink>}
-            <button className="button secondary" type="button" disabled={pending} onClick={() => void logout()}>
-              {collapsed ? '退' : (pending ? '退出中…' : '退出')}
+            {!collapsed && (
+              <NavLink className="account-button" to="/settings#profile">
+                <span className="account-avatar" aria-hidden="true">{member.username.slice(0, 1).toUpperCase()}</span>
+                <span className="account-name">{member.username}</span>
+              </NavLink>
+            )}
+            <button
+              className="sidebar-logout"
+              type="button"
+              disabled={pending}
+              aria-label="退出登录"
+              title="退出登录"
+              onClick={() => void logout()}
+            >
+              <Icon name="logout" size={16} />
             </button>
             {problem && <p className="error" role="alert">{problem}</p>}
           </div>

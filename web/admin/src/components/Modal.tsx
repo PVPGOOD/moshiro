@@ -1,6 +1,8 @@
 import { useEffect, type ReactNode } from 'react'
 import { AnimatePresence, motion } from 'motion/react'
 
+import { Icon } from './Icon'
+
 type ModalProps = {
   open: boolean
   title: string
@@ -42,7 +44,9 @@ export function Modal({ open, title, size = 'default', onClose, children }: Moda
           >
             <div className="modal-header">
               <h2>{title}</h2>
-              <button type="button" className="modal-close" aria-label="关闭" onClick={onClose}>×</button>
+              <button type="button" className="modal-close" aria-label="关闭" title="关闭" onClick={onClose}>
+                <Icon name="close" size={18} />
+              </button>
             </div>
             <div className="modal-body">{children}</div>
           </motion.div>

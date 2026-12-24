@@ -89,7 +89,7 @@
   border-block-start: 1px solid var(--md-sys-color-outline-variant);
 }
 
-@media (max-width: 48rem) {
+@media (max-width: 64rem) {
   .profile-layout {
     grid-template-columns: 1fr;
     gap: 1.25rem;

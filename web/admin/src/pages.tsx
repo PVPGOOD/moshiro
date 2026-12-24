@@ -3,7 +3,7 @@ import { Link, useLocation, useNavigate } from 'react-router'
 import { AnimatePresence, motion } from 'motion/react'
 import { formatLocalTime } from './time'
 import { api, errorMessage, type Member, type Role } from './api'
-import { Modal } from './components/Modal'
+import { Badge, EmptyState, Icon, MetricSummaryCard, Modal, PaginationBar, SegmentedControl, SubNavLayout, type SubNavGroup } from './components'
 
 export const pageMotion = {
   initial: { opacity: 0, y: 7 },
@@ -184,6 +184,7 @@ export function AuthPage({ register, member, onSession }: {
       <div className="auth-card">
         <div className="wordmark">Moshiro</div>
         <h1>{register ? '注册账号' : '登录管理后台'}</h1>
+        <p className="auth-subtitle">{register ? '注册后默认为只读用户。' : '使用管理员账号进入控制台。'}</p>
         {member?.role === 'viewer' && !register ? (
           <div className="auth-message">
             <p>此账号没有管理权限。</p>
@@ -201,7 +202,7 @@ export function AuthPage({ register, member, onSession }: {
               <input id="password" name="password" type="password" required maxLength={128}
                 autoComplete={register ? 'new-password' : 'current-password'}
                 minLength={register ? 8 : undefined} aria-describedby={register ? 'signup-hint' : undefined} />
-              {register && <p className="field-hint" id="signup-hint">至少 8 位，需包含字母和数字。注册后默认为只读用户。</p>}
+              {register && <p className="field-hint" id="signup-hint">至少 8 位，需包含字母和数字。</p>}
               {!register && (
                 <label className="remember-field">
                   <input type="checkbox" name="remember" />
@@ -213,9 +214,11 @@ export function AuthPage({ register, member, onSession }: {
                 {pending ? (register ? '注册中…' : '登录中…') : (register ? '注册' : '登录')}
               </button>
             </form>
-            <Link className="auth-link" to={register ? '/login' : '/register'}>
-              {register ? '返回登录' : '注册账号'}
-            </Link>
+            <div className="auth-foot">
+              <Link className="auth-link" to={register ? '/login' : '/register'}>
+                {register ? '已有账号？返回登录' : '没有账号？注册账号'}
+              </Link>
+            </div>
           </>
         )}
       </div>
@@ -259,26 +262,22 @@ function Page({ title, children }: { title: string; children: ReactNode }) {
 
 export function OverviewPage() {
   const { data, problem, retry } = useData(api.overview)
+  const origins = data ? [data.system.admin_origin, data.system.display_origin].filter(Boolean).join(' · ') : ''
+  const stateTone = data?.system.state === 'healthy' ? 'success' : data?.system.state === 'degraded' ? 'danger' : 'warning'
   return (
     <Page title="概览">
       {data ? (
-        <>
-          <div className="status-bar" role="status">
-            <span className="status-dot" data-state={data.system.state} aria-hidden="true" />
-            <span>系统状态</span>
-            <strong>{data.system.state_label ?? data.system.state}</strong>
-            {(data.system.admin_origin || data.system.display_origin) && (
-              <span className="status-origins">
-                {[data.system.admin_origin, data.system.display_origin].filter(Boolean).join(' · ')}
-              </span>
-            )}
-          </div>
-          <dl className="metrics">
-            <div><dt>用户</dt><dd>{data.members}</dd></div>
-            <div><dt>管理员</dt><dd>{data.admins}</dd></div>
-            <div><dt>审计事件</dt><dd>{data.events}</dd></div>
-          </dl>
-        </>
+        <MetricSummaryCard
+          label="系统状态"
+          value={data.system.state_label ?? data.system.state}
+          badge={<Badge tone={stateTone}>{data.system.state}</Badge>}
+          metrics={[
+            { label: '用户', value: data.members },
+            { label: '管理员', value: data.admins },
+            { label: '审计事件', value: data.events },
+          ]}
+          footnote={origins || '可通过左侧菜单管理流量、审计、API Key 与系统设置。'}
+        />
       ) : <DataState problem={problem} retry={retry} />}
     </Page>
   )
@@ -328,12 +327,19 @@ const auditRanges: { code: string; label: string; ms: number }[] = [
   { code: '30d', label: '30 天', ms: 30 * 86400 * 1000 },
 ]
 
+const auditNavGroups: readonly SubNavGroup<AuditSection>[] = [
+  { items: auditSections.map(s => ({ id: s.id, label: s.label })) },
+]
+
 export function AuditPage() {
   const { data, setData, problem, retry } = useData(api.audit)
   const [section, setSection] = useState<AuditSection>(initialAuditSection)
   const [range, setRange] = useState('')
+  const [cursorStack, setCursorStack] = useState<Array<number | undefined>>([undefined])
+  const [pageIndex, setPageIndex] = useState(0)
   const [pending, setPending] = useState(false)
   const [nextError, setNextError] = useState('')
+  const [selectedEvent, setSelectedEvent] = useState<(NonNullable<typeof data>['events'])[number] | null>(null)
 
   function selectSection(next: AuditSection) {
     setSection(next)
@@ -341,17 +347,30 @@ export function AuditPage() {
     window.history.replaceState(null, '', target)
   }
 
-  async function loadMore(before: number) {
+  async function goToPage(index: number, cursor: number | undefined) {
     setPending(true)
     setNextError('')
     try {
-      const next = await api.audit(undefined, before)
-      setData(previous => previous && { ...next, events: [...previous.events, ...next.events] })
+      const next = await api.audit(undefined, cursor)
+      setData(next)
+      setPageIndex(index)
+      setCursorStack(prev => {
+        const copy = prev.slice(0, index + 1)
+        copy[index] = cursor
+        return copy
+      })
     } catch (error) {
       setNextError(errorMessage(error))
     } finally {
       setPending(false)
     }
+  }
+
+  function refresh() {
+    setCursorStack([undefined])
+    setPageIndex(0)
+    setNextError('')
+    retry()
   }
 
   const activeRange = auditRanges.find(item => item.code === range)
@@ -361,86 +380,117 @@ export function AuditPage() {
     if (cutoff > 0 && new Date(event.created_at).getTime() < cutoff) return false
     return true
   }) : []
-  const before = data?.next_before
+  const nextCursor = data?.next_before
+  const hasPrev = pageIndex > 0
+  const hasNext = nextCursor !== undefined
+
   return (
     <>
       <div className="traffic-head">
         <h1 className="page-title">审计</h1>
         <div className="traffic-controls">
-          <div className="traffic-pills" role="group" aria-label="时间范围">
-            {auditRanges.map(item => (
-              <button
-                key={item.code || 'all'}
-                type="button"
-                className={range === item.code ? 'traffic-pill is-active' : 'traffic-pill'}
-                onClick={() => setRange(item.code)}
-              >
-                {item.label}
-              </button>
-            ))}
+          <SegmentedControl
+            ariaLabel="时间范围"
+            options={auditRanges.map(item => ({ value: item.code, label: item.label }))}
+            value={range}
+            onChange={setRange}
+          />
+          {data && <span className="traffic-muted">第 {pageIndex + 1} 页 · {events.length} 条</span>}
+          <button type="button" className="button secondary is-icon" aria-label="刷新审计" title="刷新" disabled={pending} onClick={refresh}>
+            <Icon name="refresh" size={16} />
+          </button>
+        </div>
+      </div>
+      <SubNavLayout
+        ariaLabel="审计导航"
+        groups={auditNavGroups}
+        activeId={section}
+        onSelect={selectSection}
+      >
+        {!data ? <DataState problem={problem} retry={refresh} /> : (
+          <div className="ui-table-card">
+            <div className="traffic-table-wrap">
+              <table className="traffic-table" aria-label="审计记录">
+                <thead>
+                  <tr>
+                    <th>时间</th>
+                    <th>操作</th>
+                    <th>操作者</th>
+                    <th>目标 / 详情</th>
+                    <th className="is-num">来源 IP</th>
+                  </tr>
+                </thead>
+                {events.length > 0 && (
+                  <tbody>{events.map(event => {
+                    const summaryText = [event.target, event.detail].filter(Boolean).join(' · ')
+                    return (
+                      <tr
+                        key={event.id}
+                        className="audit-row-click"
+                        tabIndex={0}
+                        onClick={() => setSelectedEvent(event)}
+                        onKeyDown={e => {
+                          if (e.key === 'Enter' || e.key === ' ') {
+                            e.preventDefault()
+                            setSelectedEvent(event)
+                          }
+                        }}
+                      >
+                        <td className="traffic-nowrap"><time dateTime={event.created_at} title={formatLocalTime(event.created_at)}>{shortTime(event.created_at)}</time></td>
+                        <td className="traffic-nowrap">
+                          <Badge tone={event.action_tone ?? 'info'}>{event.action_label ?? event.action}</Badge>
+                        </td>
+                        <td className="traffic-nowrap">{event.actor || '系统'}</td>
+                        <td className="audit-summary-cell" title={summaryText || undefined}>
+                          {event.target ? <code>{event.target}</code> : null}
+                          {event.target && event.detail ? <span className="traffic-muted"> · </span> : null}
+                          {event.detail ? <span className="traffic-muted">{event.detail}</span> : null}
+                          {!event.target && !event.detail ? '—' : null}
+                        </td>
+                        <td className="is-num traffic-nowrap">{event.ip ? <code>{event.ip}</code> : '—'}</td>
+                      </tr>
+                    )
+                  })}</tbody>
+                )}
+              </table>
+            </div>
+            {events.length === 0 && (
+              <EmptyState title="暂无审计记录" description="当前筛选条件与时间范围内没有匹配记录。" />
+            )}
           </div>
-          {data && <span className="traffic-muted">{events.length} 条记录</span>}
-          <button type="button" className="button secondary" onClick={retry}>刷新</button>
-        </div>
-      </div>
-      <div className="traffic-layout">
-        <nav className="traffic-nav" aria-label="审计导航">
-          {auditSections.map(item => (
-            <button
-              key={item.id}
-              type="button"
-              className="traffic-nav-item"
-              aria-current={section === item.id ? 'page' : undefined}
-              onClick={() => selectSection(item.id)}
-            >
-              {item.label}
-            </button>
-          ))}
-        </nav>
-        <div className="traffic-content">
-          {!data ? <DataState problem={problem} retry={retry} /> : events.length ? (
-            <section className="traffic-card">
-              <div className="traffic-table-wrap">
-                <table className="traffic-table" aria-label="审计记录">
-                  <thead>
-                    <tr>
-                      <th>时间</th>
-                      <th>操作</th>
-                      <th>操作者</th>
-                      <th>目标</th>
-                      <th>详情</th>
-                      <th>IP</th>
-                      <th>UA</th>
-                      <th className="is-num">请求 ID</th>
-                    </tr>
-                  </thead>
-                  <tbody>{events.map(event => (
-                    <tr key={event.id}>
-                      <td className="traffic-nowrap"><time dateTime={event.created_at} title={formatLocalTime(event.created_at)}>{shortTime(event.created_at)}</time></td>
-                      <td className="traffic-nowrap">
-                        <span className="traffic-tone-pill is-text" data-tone={event.action_tone ?? 'info'}>
-                          {event.action_label ?? event.action}
-                        </span>
-                      </td>
-                      <td className="traffic-nowrap">{event.actor || '系统'}</td>
-                      <td className="traffic-nowrap">{event.target ? <code>{event.target}</code> : '—'}</td>
-                      <td className="traffic-muted">{event.detail || '—'}</td>
-                      <td className="traffic-nowrap">{event.ip ? <code>{event.ip}</code> : '—'}</td>
-                      <td className="traffic-ua-cell" title={event.ua || undefined}>{event.ua || '—'}</td>
-                      <td className="is-num traffic-nowrap">{event.request_id ? <code>{event.request_id.slice(0, 8)}</code> : '—'}</td>
-                    </tr>
-                  ))}</tbody>
-                </table>
-              </div>
-            </section>
-          ) : <p className="data-state">当前分类暂无审计记录。</p>}
-          {before !== undefined && <div className="audit-pagination">
-            {nextError && <p className="error" role="alert">{nextError}</p>}
-            <button className="button secondary" type="button" disabled={pending}
-              onClick={() => void loadMore(before)}>{pending ? '加载中…' : '加载更早记录'}</button>
-          </div>}
-        </div>
-      </div>
+        )}
+        {data && (
+          <>
+            {nextError && <p className="error" role="alert" style={{ marginBlockEnd: 0 }}>{nextError}</p>}
+            <PaginationBar
+              summary={`第 ${pageIndex + 1} 页 · 当前显示 ${events.length} 条`}
+              hasPrev={hasPrev}
+              hasNext={hasNext}
+              disabled={pending}
+              onPrev={() => void goToPage(pageIndex - 1, cursorStack[pageIndex - 1])}
+              onNext={() => void goToPage(pageIndex + 1, nextCursor)}
+            />
+          </>
+        )}
+      </SubNavLayout>
+      <Modal
+        open={selectedEvent !== null}
+        title="审计详情"
+        onClose={() => setSelectedEvent(null)}
+      >
+        {selectedEvent && (
+          <dl className="modal-meta">
+            <div><dt>时间</dt><dd><time dateTime={selectedEvent.created_at}>{formatLocalTime(selectedEvent.created_at)}</time></dd></div>
+            <div><dt>操作</dt><dd><Badge tone={selectedEvent.action_tone ?? 'info'}>{selectedEvent.action_label ?? selectedEvent.action}</Badge></dd></div>
+            <div><dt>操作者</dt><dd>{selectedEvent.actor || '系统'}</dd></div>
+            <div><dt>目标</dt><dd>{selectedEvent.target ? <code>{selectedEvent.target}</code> : '—'}</dd></div>
+            <div><dt>详情</dt><dd>{selectedEvent.detail || '—'}</dd></div>
+            <div><dt>来源 IP</dt><dd>{selectedEvent.ip ? <code>{selectedEvent.ip}</code> : '—'}</dd></div>
+            <div><dt>User-Agent</dt><dd className="traffic-detail-uas">{selectedEvent.ua || '—'}</dd></div>
+            <div><dt>请求 ID</dt><dd>{selectedEvent.request_id ? <code>{selectedEvent.request_id}</code> : '—'}</dd></div>
+          </dl>
+        )}
+      </Modal>
     </>
   )
 }
@@ -527,40 +577,54 @@ export function UsersPage({ currentId }: { currentId: number }) {
 
   return (
     <>
-      <div className="page-header">
-        <h1 className="page-title">用户</h1>
+      <div className="ui-section-head">
+        <div>
+          <h2>用户管理</h2>
+          <p className="ui-section-desc">管理系统成员账号与访问权限。</p>
+        </div>
         <button type="button" className="button primary" onClick={() => {
           setModalError('')
           setCreateOpen(true)
         }}>
-          新增用户
+          <Icon name="plus" size={16} />
+          <span>新增用户</span>
         </button>
       </div>
       {message && <p className="notice" role="status">{message}</p>}
       {!data ? <DataState problem={problem} retry={retry} /> : (
-        <div className="table-box">
-          <table aria-label="用户列表">
-            <thead><tr><th>用户名</th><th>邮箱</th><th>角色</th><th>注册时间</th><th>操作</th></tr></thead>
-            <tbody>{data.map(member => (
-              <tr key={member.id}>
-                <td>{member.username}{member.id === currentId && <small>当前账号</small>}</td>
-                <td>{member.email ? <>{member.email}{!member.email_verified && <small>待验证</small>}</> : '—'}</td>
-                <td><span className="role">{member.role_label ?? member.role}</span></td>
-                <td><time dateTime={member.created_at}>{dateTime.format(new Date(member.created_at))}</time></td>
-                <td>{member.id !== currentId && (
-                  <div className="row-actions">
-                    <button type="button" className="button secondary"
-                      aria-label={`管理 ${member.username}`}
-                      onClick={() => openManage(member)}>管理</button>
-                    <button type="button" className="button danger-ghost"
-                      aria-label={`删除 ${member.username}`}
-                      onClick={() => openDelete(member)}>删除</button>
-                  </div>
-                )}</td>
-              </tr>
-            ))}</tbody>
-          </table>
-        </div>
+        <>
+          <div className="ui-table-card">
+            <div className="traffic-table-wrap">
+              <table className="traffic-table" aria-label="用户列表">
+                <thead><tr><th>用户名</th><th>邮箱</th><th>角色</th><th>注册时间</th><th className="is-num">操作</th></tr></thead>
+                <tbody>{data.map(member => (
+                  <tr key={member.id}>
+                    <td>{member.username}{member.id === currentId && <small className="traffic-muted" style={{ marginInlineStart: '0.45rem' }}>当前</small>}</td>
+                    <td>{member.email ? <>{member.email}{!member.email_verified && <small className="traffic-muted" style={{ marginInlineStart: '0.45rem' }}>待验证</small>}</> : '—'}</td>
+                    <td><Badge tone={member.role === 'admin' ? 'neutral' : 'info'}>{member.role_label ?? member.role}</Badge></td>
+                    <td className="traffic-nowrap"><time dateTime={member.created_at}>{dateTime.format(new Date(member.created_at))}</time></td>
+                    <td className="is-num">{member.id !== currentId && (
+                      <div className="row-actions" style={{ justifyContent: 'flex-end' }}>
+                        <button type="button" className="button secondary"
+                          aria-label={`管理 ${member.username}`}
+                          onClick={() => openManage(member)}>管理</button>
+                        <button type="button" className="button danger-ghost is-icon"
+                          aria-label={`删除 ${member.username}`}
+                          title={`删除 ${member.username}`}
+                          onClick={() => openDelete(member)}>
+                          <Icon name="delete" size={16} />
+                        </button>
+                      </div>
+                    )}</td>
+                  </tr>
+                ))}</tbody>
+              </table>
+            </div>
+          </div>
+          <div className="ui-table-foot">
+            <span>共 {data.length} 位用户</span>
+          </div>
+        </>
       )}
 
       <Modal open={createOpen} title="新增用户" onClose={() => { if (!busy) setCreateOpen(false) }}>
