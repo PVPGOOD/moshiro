@@ -254,6 +254,44 @@ export type AgentOption = {
   tone?: 'success' | 'info' | 'warning' | 'danger' | 'neutral'
 }
 
+export type AgentTelemetry = {
+  cpu_cores: number
+  cpu_percent: number
+  load1?: number
+  mem_total_bytes: number
+  mem_used_bytes: number
+  mem_percent: number
+  disk_total_bytes: number
+  disk_used_bytes: number
+  disk_percent: number
+  disk_path?: string
+  process_count: number
+  host_uptime_sec: number
+  host_boot_time?: string
+  os_name?: string
+  net_rx_bytes_per_sec?: number
+  net_tx_bytes_per_sec?: number
+  net_rx_total_bytes?: number
+  net_tx_total_bytes?: number
+  agent_pid?: number
+  agent_rss_bytes?: number
+  agent_goroutines?: number
+  agent_uptime_sec?: number
+  has_ipv4?: boolean
+  has_ipv6?: boolean
+  collected_at?: string
+}
+
+export type DisplayTelemetryFields = {
+  system: boolean
+  cpu: boolean
+  memory: boolean
+  disk: boolean
+  network: boolean
+  process: boolean
+  uptime: boolean
+}
+
 export type AgentNode = {
   id: number
   name: string
@@ -264,21 +302,31 @@ export type AgentNode = {
   heartbeat_sec: number
   max_bandwidth_mb: number
   max_concurrency: number
+  auto_update: boolean
+  paused: boolean
+  disabled: boolean
+  enrolled: boolean
+  probe_ready: boolean
   state: string
   state_label: string
   state_tone: 'success' | 'info' | 'warning' | 'danger' | 'neutral'
   work_state: string
   work_state_label: string
   work_state_tone: 'success' | 'info' | 'warning' | 'danger' | 'neutral'
-  paused: boolean
-  disabled: boolean
-  enrolled: boolean
+  update_state: string
+  update_state_label: string
+  update_state_tone: 'success' | 'info' | 'warning' | 'danger' | 'neutral'
+  update_progress: number
+  update_target_version?: string
+  update_message?: string
   token_prefix?: string
   token_expires_at?: string
   version?: string
   commit?: string
   os?: string
   arch?: string
+  telemetry?: AgentTelemetry
+  display_fields?: DisplayTelemetryFields
   last_heartbeat_at?: string
   last_error?: string
   created_at: string
@@ -290,6 +338,76 @@ export type AgentNodeListView = {
   state_options: AgentOption[]
   work_state_options: AgentOption[]
   protocol_options: AgentOption[]
+  display_defaults: DisplayTelemetryFields
+}
+
+export type AgentProbeReport = {
+  id: number
+  attempt_id: string
+  task_id: number
+  agent_id: number
+  protocol: string
+  ip_family?: string
+  remote_ip?: string
+  alpn?: string
+  direction: string
+  success: boolean
+  http_status?: number
+  error_kind?: string
+  error?: string
+  connect_ms: number
+  tls_ms?: number
+  ttfb_ms?: number
+  total_ms?: number
+  rtt_ms?: number
+  min_rtt_ms?: number
+  rtt_p50_ms?: number
+  rtt_p95_ms?: number
+  rtt_p99_ms?: number
+  rtt_max_ms?: number
+  rtt_jitter_ms?: number
+  tail_ratio?: number
+  throughput_mbps: number
+  bytes_received: number
+  cwnd_bytes?: number
+  loss_rate?: number
+  retransmits?: number
+  created_at?: string
+}
+
+export type ProtocolComparison = {
+  protocol: string
+  protocol_label: string
+  ip_family?: string
+  direction: string
+  runs: number
+  success_runs: number
+  success_rate: number
+  avg_connect_ms: number
+  p95_connect_ms: number
+  avg_tls_ms: number
+  avg_ttfb_ms: number
+  p95_ttfb_ms: number
+  rtt_min_ms: number
+  rtt_avg_ms: number
+  rtt_p50_ms: number
+  rtt_p95_ms: number
+  rtt_p99_ms: number
+  rtt_max_ms: number
+  tail_ratio: number
+  avg_jitter_ms: number
+  avg_throughput_mbps: number
+  avg_loss_rate: number
+  total_retransmits: number
+  rtt_sample_count: number
+}
+
+export type ProbeCompareSummary = {
+  task_id?: number
+  since_hours: number
+  direction?: string
+  total_runs: number
+  groups: ProtocolComparison[]
 }
 
 export type AgentInstallCommands = {
@@ -446,18 +564,34 @@ export const api = {
   setMCPConfig: (enabled: boolean) =>
     request<MCPInfo>('admin/mcp/config', { method: 'PATCH', body: { enabled } }),
   agents: (signal?: AbortSignal) => request<AgentNodeListView>('admin/agents', { signal }),
-  createAgent: (body: { name: string; region: string; probe_host: string; probe_port: number; protocols: string[]; heartbeat_sec: number; max_bandwidth_mb: number; max_concurrency: number }) =>
+  saveAgentDisplayConfig: (body: DisplayTelemetryFields) =>
+    request<DisplayTelemetryFields>('admin/agents/display-config', { method: 'PATCH', body }),
+  createAgent: (body: { name: string; region: string; probe_host: string; probe_port: number; protocols: string[]; heartbeat_sec: number; max_bandwidth_mb: number; max_concurrency: number; auto_update?: boolean }) =>
     request<CreatedAgentNode>('admin/agents', { method: 'POST', body }),
-  updateAgent: (id: number, body: Partial<{ name: string; region: string; probe_host: string; probe_port: number; protocols: string[]; heartbeat_sec: number; max_bandwidth_mb: number; max_concurrency: number; paused: boolean; disabled: boolean }>) =>
+  updateAgent: (id: number, body: Partial<{ name: string; region: string; probe_host: string; probe_port: number; protocols: string[]; heartbeat_sec: number; max_bandwidth_mb: number; max_concurrency: number; auto_update: boolean; paused: boolean; disabled: boolean; display_fields: DisplayTelemetryFields; reset_display_fields: boolean }>) =>
     request<AgentNode>(`admin/agents/${id}`, { method: 'PATCH', body }),
   rotateAgentToken: (id: number) => request<CreatedAgentNode>(`admin/agents/${id}/token`, { method: 'POST' }),
+  triggerAgentUpdate: (id: number, body: { force?: boolean; target_version?: string } = {}) =>
+    request<{ status: string; node_id: number }>(`admin/agents/${id}/update`, { method: 'POST', body }),
   deleteAgent: (id: number) => request<{ status: string }>(`admin/agents/${id}`, { method: 'DELETE' }),
   agentTasks: (signal?: AbortSignal) => request<AgentTaskListView>('admin/agent-tasks', { signal }),
   createAgentTask: (body: { name: string; source_agent_id: number; target_agent_id: number; protocol: string; bidirectional: boolean; interval_sec: number; duration_sec: number; max_bytes_mb: number }) =>
     request<AgentTask>('admin/agent-tasks', { method: 'POST', body }),
   updateAgentTask: (id: number, body: Partial<{ name: string; protocol: string; bidirectional: boolean; interval_sec: number; duration_sec: number; max_bytes_mb: number; enabled: boolean }>) =>
     request<AgentTask>(`admin/agent-tasks/${id}`, { method: 'PATCH', body }),
+  runAgentTask: (id: number) =>
+    request<{ task_id: number; dispatched: number; protocols: string[]; directions: string[]; skipped?: string[] }>(`admin/agent-tasks/${id}/run`, { method: 'POST' }),
   deleteAgentTask: (id: number) => request<{ status: string }>(`admin/agent-tasks/${id}`, { method: 'DELETE' }),
+  agentResults: (taskId?: number, limit = 30, signal?: AbortSignal) => {
+    const q = new URLSearchParams({ limit: String(limit) })
+    if (taskId) q.set('task_id', String(taskId))
+    return request<{ items: AgentProbeReport[] }>(`admin/agent-results?${q.toString()}`, { signal })
+  },
+  agentResultsCompare: (taskId?: number, sinceHours = 24, signal?: AbortSignal) => {
+    const q = new URLSearchParams({ since_hours: String(sinceHours) })
+    if (taskId) q.set('task_id', String(taskId))
+    return request<ProbeCompareSummary>(`admin/agent-results/compare?${q.toString()}`, { signal })
+  },
   overview: (signal: AbortSignal) => request<Overview>('admin/overview', { signal }),
   audit: (signal?: AbortSignal, before?: number) =>
     request<AuditPage>(`admin/audit${before === undefined ? '' : `?before=${before}`}`, { signal }),

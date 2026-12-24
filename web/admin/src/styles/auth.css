@@ -9,47 +9,68 @@
 }
 
 .auth-card {
-  inline-size: min(100%, 24.5rem);
-  padding: clamp(1.75rem, 4.5vw, 2.25rem);
+  inline-size: min(100%, 23.5rem);
+  padding: clamp(1.65rem, 4vw, 2rem);
   background: var(--md-sys-color-surface);
-  border: 1px solid var(--md-sys-color-outline-variant);
-  border-radius: var(--md-sys-shape-xl);
-  box-shadow: var(--md-sys-elevation-1);
+  border: 1px solid color-mix(in srgb, var(--md-sys-color-outline-variant) 78%, transparent);
+  border-radius: var(--md-sys-shape-lg);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.025);
 }
 
-.auth-card.setup-card { inline-size: min(100%, 26rem); overflow: hidden; }
+.auth-card.setup-card { inline-size: min(100%, 24.5rem); overflow: hidden; }
 .auth-card h1 {
-  margin: 0.85rem 0 0.35rem;
-  font: 500 1.5rem/1.3 var(--md-sys-typescale-display);
-  letter-spacing: -0.025em;
+  margin: 0.9rem 0 0.25rem;
+  font: 500 1.25rem/1.35 var(--md-sys-typescale-display);
+  letter-spacing: -0.02em;
 }
+.setup-card h1 { margin-block-start: 0; }
+
 .auth-subtitle {
   margin: 0 0 1.35rem;
-  font-size: 0.875rem;
+  font-size: 0.84rem;
   color: var(--md-sys-color-on-surface-variant);
 }
 
 .auth-card form { display: grid; }
 .auth-card label {
-  font-size: 0.875rem;
+  font-size: 0.8125rem;
   font-weight: 500;
   color: var(--md-sys-color-on-surface-variant);
-  margin-block-end: 0.375rem;
+  margin-block-end: 0.35rem;
 }
 
 .auth-card input {
-  min-block-size: 44px;
+  min-block-size: 40px;
   min-inline-size: 0;
-  margin-block-end: 1rem;
-  padding-inline: 0.95rem;
-  border: 1px solid var(--md-sys-color-outline);
-  border-radius: var(--md-sys-shape-md);
+  margin-block-end: 0.9rem;
+  padding-inline: 0.8rem;
+  border: 1px solid color-mix(in srgb, var(--md-sys-color-outline) 58%, transparent);
+  border-radius: var(--md-sys-shape-sm);
   background: var(--md-sys-color-surface);
   color: var(--md-sys-color-on-surface);
-  transition: border-color 150ms ease;
+  font-size: 0.9rem;
+  transition: border-color 150ms ease, box-shadow 150ms ease;
 }
-.auth-card input:hover { border-color: var(--md-sys-color-on-surface-variant); }
-.auth-card input:focus { border-color: var(--md-sys-color-focus); }
+.auth-card input:hover {
+  border-color: color-mix(in srgb, var(--md-sys-color-outline) 95%, transparent);
+}
+.auth-card input:focus,
+.auth-card input:focus-visible {
+  outline: none;
+  border-color: color-mix(in srgb, var(--md-sys-color-on-surface) 40%, transparent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--md-sys-color-on-surface) 6%, transparent);
+}
+.auth-card input[aria-invalid='true'] {
+  border-color: color-mix(in srgb, var(--md-sys-color-error) 55%, transparent);
+}
+.auth-card input[aria-invalid='true']:focus,
+.auth-card input[aria-invalid='true']:focus-visible {
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--md-sys-color-error) 9%, transparent);
+}
+
+.auth-card .button.secondary {
+  border-color: color-mix(in srgb, var(--md-sys-color-outline) 60%, transparent);
+}
 
 .auth-card label.remember-field {
   display: inline-flex;
@@ -69,13 +90,20 @@
   accent-color: var(--md-sys-color-primary);
 }
 
-.auth-card .field-hint { margin: -0.5rem 0 1rem; }
+.auth-card .field-hint {
+  margin: -0.5rem 0 0.9rem;
+  font-size: 0.78rem;
+}
+.auth-card .field-hint[data-error='true'] {
+  color: var(--md-sys-color-error);
+}
+
 .auth-foot {
   display: flex;
   justify-content: center;
   margin-block-start: 1.25rem;
   padding-block-start: 1rem;
-  border-block-start: 1px solid var(--md-sys-color-outline-variant);
+  border-block-start: 1px solid color-mix(in srgb, var(--md-sys-color-outline-variant) 75%, transparent);
 }
 .auth-link { display: inline-flex; color: var(--md-sys-color-on-surface-variant); font-size: 0.84rem; text-decoration: none; text-underline-offset: 3px; }
 .auth-link:hover { color: var(--md-sys-color-on-surface); text-decoration: underline; }
@@ -83,30 +111,46 @@
 
 .setup-header { display: flex; align-items: center; justify-content: space-between; }
 .step-counter {
-  padding: 0.15rem 0.65rem;
-  border-radius: var(--md-sys-shape-full);
-  background: var(--md-sys-color-surface-container-low);
   color: var(--md-sys-color-on-surface-variant);
-  font-size: 0.75rem;
+  font-size: 0.78rem;
   font-weight: 500;
   font-variant-numeric: tabular-nums;
+  opacity: 0.75;
 }
 
-.step-bar { display: grid; grid-template-columns: 1fr 1fr; gap: 0.4rem; margin: 0.9rem 0 1.25rem; }
+.step-bar { display: grid; grid-template-columns: 1fr 1fr; gap: 0.35rem; margin: 0.75rem 0 1.25rem; }
 .step-bar span {
-  block-size: 2.5px;
+  block-size: 2px;
   border-radius: var(--md-sys-shape-full);
-  background: var(--md-sys-color-outline-variant);
+  background: color-mix(in srgb, var(--md-sys-color-outline-variant) 75%, transparent);
   transition: background-color 200ms ease;
 }
-.step-bar span[data-active='true'] { background: var(--md-sys-color-primary); }
+.step-bar span[data-active='true'] {
+  background: color-mix(in srgb, var(--md-sys-color-primary) 72%, transparent);
+}
 
-.setup-lead { margin: -0.55rem 0 1.25rem; }
+.auth-card .setup-lead {
+  margin: 0 0 1.25rem;
+  font-size: 0.84rem;
+}
 .mono-input { font-family: var(--md-sys-typescale-mono); letter-spacing: 0.04em; }
 
-.optional-section { margin: 0 0 1.125rem; border-top: 1px solid var(--md-sys-color-outline-variant); padding-top: 0.8rem; }
-.optional-section summary { cursor: pointer; font-size: 0.875rem; color: var(--md-sys-color-on-surface-variant); }
+.optional-section {
+  margin: 0.1rem 0 1.1rem;
+  border-top: 1px solid color-mix(in srgb, var(--md-sys-color-outline-variant) 75%, transparent);
+  padding-top: 0.75rem;
+}
+.optional-section summary { cursor: pointer; font-size: 0.8125rem; color: var(--md-sys-color-on-surface-variant); }
 .optional-section summary:hover { color: var(--md-sys-color-on-surface); }
-.optional-fields { display: grid; margin-block-start: 0.8rem; }
-.optional-fields .field-hint { margin: 0 0 0.8rem; }
-.setup-actions { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 0.625rem; }
+.optional-fields { display: grid; margin-block-start: 0.75rem; }
+.optional-fields .field-hint { margin: 0 0 0.75rem; }
+.setup-actions {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 0.5rem;
+  margin-block-start: 0.25rem;
+}
+
+@media (pointer: coarse) {
+  .auth-card input { min-block-size: 44px; }
+}

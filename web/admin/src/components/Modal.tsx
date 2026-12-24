@@ -1,5 +1,6 @@
 import { useEffect, type ReactNode } from 'react'
 import { AnimatePresence, motion } from 'motion/react'
+import { backdropMotion, dialogMotion } from '@shared/motion'
 
 import { Icon } from './Icon'
 
@@ -26,9 +27,7 @@ export function Modal({ open, title, size = 'default', onClose, children }: Moda
       {open && (
         <motion.div
           className="modal-backdrop"
-          initial={{ opacity: 0 }}
-          animate={{ opacity: 1 }}
-          exit={{ opacity: 0 }}
+          {...backdropMotion}
           onMouseDown={event => {
             if (event.target === event.currentTarget) onClose()
           }}
@@ -38,9 +37,7 @@ export function Modal({ open, title, size = 'default', onClose, children }: Moda
             role="dialog"
             aria-modal="true"
             aria-label={title}
-            initial={{ opacity: 0, y: 10, scale: 0.98 }}
-            animate={{ opacity: 1, y: 0, scale: 1 }}
-            exit={{ opacity: 0, y: 8, scale: 0.98 }}
+            {...dialogMotion}
           >
             <div className="modal-header">
               <h2>{title}</h2>

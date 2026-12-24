@@ -4,14 +4,15 @@ import { BrowserRouter, Navigate, NavLink, Route, Routes, useLocation, useOutlet
 import { AnimatePresence, motion, MotionConfig } from 'motion/react'
 import { api, currentMember, errorMessage, type BuildInfo, type Member, type SystemState } from './api'
 import { formatLocalTime } from './time'
-import { AuditPage, AuthPage, OverviewPage, SetupPage, pageMotion } from './pages'
+import { AuditPage, AuthPage, OverviewPage, SetupPage } from './pages'
 import { SettingsPage } from './settings/SettingsPage'
 import { TrafficPage } from './traffic/TrafficPage'
 import { DevPage } from './dev/DevPage'
 import { AgentsPage } from './agents/AgentsPage'
 import { UpdateNoticeModal, consumeJustUpdated, isUpdateNoticeMutedToday, type UpdateSummary } from './about/UpdateNoticeModal'
 import { Icon, type IconName } from './components'
-import { initTheme } from './theme'
+import { initTheme } from '@shared/theme'
+import { MOTION_CONFIG, pageMotion, tabIndicatorTransition } from '@shared/motion'
 import './style.css'
 
 initTheme()
@@ -114,7 +115,7 @@ function AdminLayout({ member, onLogout }: { member: Member; onLogout: () => voi
               {group.items.map(item => (
                 <NavLink key={item.path} to={item.path} className="nav-link" title={collapsed ? item.label : undefined}>
                   {({ isActive }) => <>
-                    {isActive && <motion.span className="nav-indicator" layoutId="active-nav" aria-hidden="true" />}
+                    {isActive && <motion.span className="nav-indicator" layoutId="active-nav" transition={tabIndicatorTransition} aria-hidden="true" />}
                     <Icon name={item.icon} size={17} className="nav-icon" />
                     {!collapsed && <span>{item.label}</span>}
                   </>}
@@ -241,7 +242,7 @@ function App() {
 
 createRoot(document.getElementById('root')!).render(
   <BrowserRouter>
-    <MotionConfig reducedMotion="user" transition={{ duration: 0.17, ease: 'easeOut' }}>
+    <MotionConfig {...MOTION_CONFIG}>
       <App />
     </MotionConfig>
   </BrowserRouter>,

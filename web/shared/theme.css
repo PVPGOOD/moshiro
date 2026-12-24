@@ -1,6 +1,5 @@
-/* Moshiro Design Tokens
- * Keep in sync across web/admin/src/theme.css and web/display/src/theme.css
- * while preserving independent frontend build boundaries.
+/* Moshiro Shared Design Tokens
+ * Single source of truth consumed by both web/admin and web/display.
  */
 :root,
 [data-theme='neutral'] {
@@ -44,9 +43,19 @@
   --md-sys-color-info: #2d55a6;
   --md-sys-color-info-container: #f2f5fc;
 
-  /* Subtle elevation (hairline first, shadow only for overlays/popovers) */
-  --md-sys-elevation-1: 0 1px 2px rgba(0, 0, 0, 0.04);
-  --md-sys-elevation-2: 0 12px 32px rgba(0, 0, 0, 0.08), 0 2px 6px rgba(0, 0, 0, 0.04);
+  /* Progressive elevation & hairline outline tokens
+   * Level 1: quiet resting card (hairline outline + micro ambient shadow)
+   * Level 2: hover / lifted interactive card (soft shadow lift, lighter outline reliance)
+   * Level 3: active / selected card or floating control (clear shadow depth)
+   * Level 4: modal / overlay scrim
+   */
+  --md-sys-border-subtle: color-mix(in srgb, var(--md-sys-color-outline-variant) 72%, transparent);
+  --md-sys-border-hover: color-mix(in srgb, var(--md-sys-color-outline) 78%, transparent);
+  --md-sys-border-active: color-mix(in srgb, var(--md-sys-color-on-surface) 18%, transparent);
+  --md-sys-elevation-1: 0 1px 2px rgba(0, 0, 0, 0.028), 0 0 0 1px var(--md-sys-border-subtle);
+  --md-sys-elevation-hover: 0 4px 12px -2px rgba(0, 0, 0, 0.055), 0 1px 3px rgba(0, 0, 0, 0.03);
+  --md-sys-elevation-active: 0 8px 20px -6px rgba(0, 0, 0, 0.085), 0 2px 6px -1px rgba(0, 0, 0, 0.04);
+  --md-sys-elevation-2: 0 16px 36px -8px rgba(0, 0, 0, 0.1), 0 4px 10px -2px rgba(0, 0, 0, 0.04);
 
   /* Shape scale */
   --md-sys-shape-sm: 0.625rem;

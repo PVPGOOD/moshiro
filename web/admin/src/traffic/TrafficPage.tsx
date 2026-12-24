@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import { AnimatePresence, motion } from 'motion/react'
+import { sectionMotion } from '@shared/motion'
 import { api, errorMessage, type TrafficClients, type TrafficEventLog, type TrafficPathStat, type TrafficSummary } from '../api'
 import { SegmentedControl, SubNavLayout, type SubNavGroup } from '../components'
 import { OverviewSection } from './OverviewSection'
@@ -123,9 +124,7 @@ export function TrafficPage() {
           <motion.div
             key={section}
             style={{ minInlineSize: 0 }}
-            initial={{ opacity: 0, y: 4 }}
-            animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0, y: -4 }}
+            {...sectionMotion}
           >
             {section === 'overview' && summary && <OverviewSection summary={summary} />}
             {section === 'paths' && <PathsSection items={paths} />}

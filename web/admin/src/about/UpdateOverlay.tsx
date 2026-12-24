@@ -1,4 +1,5 @@
 import { AnimatePresence, motion } from 'motion/react'
+import { backdropMotion, bannerMotion } from '@shared/motion'
 import { type UpdateSnapshot } from '../api'
 
 function formatBytes(bytes?: number) {
@@ -19,17 +20,12 @@ export function UpdateOverlay({ update, onPause, onCancel }: {
       {active && update && (
         <motion.div
           className="update-overlay"
-          initial={{ opacity: 0 }}
-          animate={{ opacity: 1 }}
-          exit={{ opacity: 0 }}
+          {...backdropMotion}
           aria-live="polite"
         >
           <motion.div
             className="update-banner"
-            initial={{ opacity: 0, y: -24 }}
-            animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0, y: -24 }}
-            transition={{ duration: 0.22, ease: 'easeOut' }}
+            {...bannerMotion}
             role="status"
           >
             <div className="update-banner-head">
