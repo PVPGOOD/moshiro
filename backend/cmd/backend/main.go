@@ -15,6 +15,7 @@ import (
 	"github.com/kardianos/service"
 	"moshiro/backend/internal/console"
 	"moshiro/backend/internal/logging"
+	"moshiro/backend/internal/metrics"
 	"moshiro/backend/internal/system"
 	"moshiro/backend/internal/traffic"
 	"moshiro/backend/internal/updater"
@@ -34,13 +35,14 @@ func main() {
 	adminWebDir := flag.String("admin-web-dir", "", "optional directory containing the built admin frontend for updater replacement")
 	dbPath := flag.String("db", "data/moshiro.db", "SQLite database file")
 	trafficDBPath := flag.String("traffic-db", "data/traffic.db", "SQLite database file for request traffic analytics")
+	metricsDBPath := flag.String("metrics-db", "data/metrics.db", "SQLite database file for 90-day hourly telemetry and probe history")
 	trustedProxies := flag.String("trusted-proxies", "127.0.0.1/32,::1/128", "comma-separated proxy CIDRs allowed to supply CF-Connecting-IP / X-Forwarded-For")
 	secureCookies := flag.Bool("secure-cookies", true, "require HTTPS for browser session cookies")
 	flag.Parse()
 
 	var shutdownFn func()
 	run := func() error {
-		return runServer(*listen, *webDir, *adminWebDir, *dbPath, *trafficDBPath, *trustedProxies, *secureCookies, &shutdownFn)
+		return runServer(*listen, *webDir, *adminWebDir, *dbPath, *trafficDBPath, *metricsDBPath, *trustedProxies, *secureCookies, &shutdownFn)
 	}
 	if !service.Interactive() {
 		svc, err := newOSService(os.Args[1:], run, func() {
@@ -61,7 +63,7 @@ func main() {
 	}
 }
 
-func runServer(listen, webDir, adminWebDir, dbPath, trafficDBPath, trustedProxies string, secureCookies bool, shutdownOut *func()) error {
+func runServer(listen, webDir, adminWebDir, dbPath, trafficDBPath, metricsDBPath, trustedProxies string, secureCookies bool, shutdownOut *func()) error {
 	if webDir != "" {
 		if _, err := os.Stat(filepath.Join(webDir, "index.html")); err != nil {
 			return err
@@ -93,6 +95,13 @@ func runServer(listen, webDir, adminWebDir, dbPath, trafficDBPath, trustedProxie
 		defer trafficStore.Close()
 		management.SetTraffic(trafficStore)
 	}
+	metricsStore, err := metrics.Open(metricsDBPath)
+	if err != nil {
+		slog.Error("metrics store open failed", "error", err)
+	} else {
+		defer metricsStore.Close()
+		management.SetMetrics(metricsStore)
+	}
 	if code := management.ClaimCode(); code != "" {
 		slog.Info("system awaiting initialization", "state", system.StateInitializing, "claim_code", code)
 	}
@@ -110,6 +119,9 @@ func runServer(listen, webDir, adminWebDir, dbPath, trafficDBPath, trustedProxie
 		_ = server.Shutdown(ctx)
 		if trafficStore != nil {
 			_ = trafficStore.Close()
+		}
+		if metricsStore != nil {
+			_ = metricsStore.Close()
 		}
 		_ = management.Close()
 	}

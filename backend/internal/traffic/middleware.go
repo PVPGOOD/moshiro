@@ -1,6 +1,7 @@
 package traffic
 
 import (
+	"bufio"
 	"net"
 	"net/http"
 	"path"
@@ -15,6 +16,16 @@ type responseRecorder struct {
 	http.ResponseWriter
 	status int
 	bytes  int64
+}
+
+func (r *responseRecorder) Unwrap() http.ResponseWriter { return r.ResponseWriter }
+
+func (r *responseRecorder) Hijack() (net.Conn, *bufio.ReadWriter, error) {
+	return http.NewResponseController(r.ResponseWriter).Hijack()
+}
+
+func (r *responseRecorder) Flush() {
+	_ = http.NewResponseController(r.ResponseWriter).Flush()
 }
 
 func (r *responseRecorder) WriteHeader(code int) {

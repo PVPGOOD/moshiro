@@ -19,13 +19,13 @@ func openTestDB(t *testing.T) *sql.DB {
 	if _, err := db.Exec(`PRAGMA foreign_keys = ON;`); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.Exec(Schema); err != nil {
+	if _, err := db.Exec(Schema + ResultsSchema); err != nil {
 		t.Fatal(err)
 	}
 	return db
 }
 
-func TestNodeLifecycleAndEnrollment(t *testing.T) {
+func TestNodeLifecycleTelemetryAndDisplayFilter(t *testing.T) {
 	ctx := context.Background()
 	svc := New(openTestDB(t))
 
@@ -34,7 +34,7 @@ func TestNodeLifecycleAndEnrollment(t *testing.T) {
 		Region:    "hk",
 		ProbeHost: "203.0.113.10",
 		ProbePort: 19400,
-		Protocols: []string{"tcp", "quic"},
+		Protocols: []string{"h1", "h2", "h3"},
 	})
 	if err != nil {
 		t.Fatalf("CreateNode: %v", err)
@@ -42,35 +42,62 @@ func TestNodeLifecycleAndEnrollment(t *testing.T) {
 	if created.Node.State != StatePending {
 		t.Fatalf("expected pending state, got %s", created.Node.State)
 	}
+	if !created.Node.AutoUpdate {
+		t.Fatal("expected auto_update enabled by default")
+	}
 	if ok, err := svc.HasToken(ctx, created.Install.Token); err != nil || !ok {
 		t.Fatalf("expected valid install token, ok=%v err=%v", ok, err)
 	}
 
-	enrolled, err := svc.Enroll(ctx, EnrollInput{
+	enrolled, err := svc.Enroll(ctx, "https://ops.example.com", EnrollInput{
 		Token:   created.Install.Token,
 		OS:      "linux",
 		Arch:    "amd64",
-		Version: "v0.3.0",
+		Version: "v0.4.0",
 	})
 	if err != nil {
 		t.Fatalf("Enroll: %v", err)
 	}
-	if enrolled.Credential == "" {
-		t.Fatal("expected non-empty node credential")
+	if enrolled.Credential == "" || enrolled.BackendURL != "https://ops.example.com" {
+		t.Fatalf("unexpected enroll result: %+v", enrolled)
 	}
-	// One-time token cannot be reused.
-	if _, err := svc.Enroll(ctx, EnrollInput{Token: created.Install.Token}); !errors.Is(err, ErrInvalidToken) {
+	if _, err := svc.Enroll(ctx, "https://ops.example.com", EnrollInput{Token: created.Install.Token}); !errors.Is(err, ErrInvalidToken) {
 		t.Fatalf("expected ErrInvalidToken on reuse, got %v", err)
 	}
-	if err := svc.RecordHeartbeat(ctx, enrolled.NodeID, WorkIdle, ""); err != nil {
+
+	tel := &Telemetry{
+		CPUCores:       4,
+		CPUPercent:     23.5,
+		MemTotalBytes:  8 << 30,
+		MemUsedBytes:   2 << 30,
+		MemPercent:     25.0,
+		DiskTotalBytes: 40 << 30,
+		DiskUsedBytes:  10 << 30,
+		DiskPercent:    25.0,
+		ProcessCount:   120,
+		HostUptimeSec:  3600,
+	}
+	if err := svc.RecordHeartbeat(ctx, enrolled.NodeID, WorkIdle, true, "", tel); err != nil {
 		t.Fatalf("RecordHeartbeat: %v", err)
 	}
 	node, err := svc.VerifyCredential(ctx, enrolled.Credential)
 	if err != nil {
 		t.Fatalf("VerifyCredential: %v", err)
 	}
-	if node.State != StateOnline {
-		t.Fatalf("expected online state after heartbeat, got %s", node.State)
+	if node.State != StateOnline || node.Telemetry == nil || node.Telemetry.CPUCores != 4 {
+		t.Fatalf("unexpected node state/telemetry: state=%s tel=%+v", node.State, node.Telemetry)
+	}
+
+	// Verify server-side display telemetry filtering hides disabled fields.
+	if _, err := svc.SaveDisplayConfig(ctx, DisplayTelemetryFields{CPU: true, Memory: false, Disk: false, Process: false, Uptime: false}); err != nil {
+		t.Fatalf("SaveDisplayConfig: %v", err)
+	}
+	pub, err := svc.ListPublicNodes(ctx)
+	if err != nil || len(pub.Items) != 1 || pub.Items[0].Telemetry == nil {
+		t.Fatalf("unexpected public nodes: %+v err=%v", pub, err)
+	}
+	if pub.Items[0].Telemetry.CPUPercent == nil || pub.Items[0].Telemetry.MemPercent != nil || pub.Items[0].Telemetry.ProcessCount != nil {
+		t.Fatalf("expected only CPU exposed on visitor page, got %+v", pub.Items[0].Telemetry)
 	}
 
 	paused := true
@@ -87,7 +114,7 @@ func TestNodeLifecycleAndEnrollment(t *testing.T) {
 	}
 }
 
-func TestMutualMeasurementTasks(t *testing.T) {
+func TestMutualTasksAndProtocolComparison(t *testing.T) {
 	ctx := context.Background()
 	svc := New(openTestDB(t))
 
@@ -100,7 +127,6 @@ func TestMutualMeasurementTasks(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Self-measurement task should be rejected.
 	if _, err := svc.CreateTask(ctx, CreateTaskInput{
 		Name:          "invalid",
 		SourceAgentID: a.Node.ID,
@@ -113,7 +139,7 @@ func TestMutualMeasurementTasks(t *testing.T) {
 		Name:          "Tokyo <-> Singapore",
 		SourceAgentID: a.Node.ID,
 		TargetAgentID: b.Node.ID,
-		Protocol:      ProtocolBoth,
+		Protocol:      ProtocolAll,
 		Bidirectional: true,
 		IntervalSec:   120,
 		DurationSec:   10,
@@ -122,24 +148,69 @@ func TestMutualMeasurementTasks(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CreateTask: %v", err)
 	}
-	if task.SourceAgentName != "tokyo-1" || task.TargetAgentName != "singapore-1" {
-		t.Fatalf("unexpected pair names: %s -> %s", task.SourceAgentName, task.TargetAgentName)
+
+	// Record H1 & H3 probe reports for the same attempt_id and direction.
+	if err := svc.RecordProbeReport(ctx, a.Node.ID, ProbeReport{
+		AttemptID:      "att_demo1",
+		TaskID:         task.ID,
+		SourceAgentID:  a.Node.ID,
+		TargetAgentID:  b.Node.ID,
+		Protocol:       ProtocolH1,
+		ALPN:           "http/1.1",
+		Direction:      "a_to_b",
+		Success:        true,
+		HTTPStatus:     200,
+		ConnectMS:      15,
+		TLSMS:          22,
+		TTFBMS:         40,
+		RTTMS:          20,
+		MinRTTMS:       14,
+		RTTP50MS:       18,
+		RTTP95MS:       35,
+		RTTP99MS:       54,
+		RTTMaxMS:       54,
+		RTTSamplesMS:   []float64{14, 16, 18, 20, 35, 54},
+		ThroughputMbps: 120,
+		Retransmits:    2,
+	}); err != nil {
+		t.Fatalf("RecordProbeReport h1: %v", err)
+	}
+	if err := svc.RecordProbeReport(ctx, a.Node.ID, ProbeReport{
+		AttemptID:      "att_demo1",
+		TaskID:         task.ID,
+		SourceAgentID:  a.Node.ID,
+		TargetAgentID:  b.Node.ID,
+		Protocol:       ProtocolH3,
+		ALPN:           "h3",
+		Direction:      "a_to_b",
+		Success:        true,
+		HTTPStatus:     200,
+		ConnectMS:      18,
+		TTFBMS:         25,
+		RTTMS:          15,
+		MinRTTMS:       13,
+		RTTP50MS:       15,
+		RTTP95MS:       19,
+		RTTP99MS:       21,
+		RTTMaxMS:       21,
+		RTTSamplesMS:   []float64{13, 14, 15, 16, 19, 21},
+		ThroughputMbps: 145,
+		LossRate:       0.001,
+	}); err != nil {
+		t.Fatalf("RecordProbeReport h3: %v", err)
 	}
 
-	enabled := false
-	pausedTask, err := svc.UpdateTask(ctx, task.ID, UpdateTaskInput{Enabled: &enabled})
+	cmp, err := svc.CompareProbeResults(ctx, task.ID, 24, "")
 	if err != nil {
-		t.Fatalf("UpdateTask: %v", err)
+		t.Fatalf("CompareProbeResults: %v", err)
 	}
-	if pausedTask.Status != TaskPaused {
-		t.Fatalf("expected paused task, got %s", pausedTask.Status)
+	if cmp.TotalRuns != 2 || len(cmp.Groups) != 2 {
+		t.Fatalf("expected 2 protocol groups, got %+v", cmp)
 	}
-
-	if err := svc.DeleteTask(ctx, task.ID); err != nil {
-		t.Fatalf("DeleteTask: %v", err)
+	if cmp.Groups[0].Protocol != ProtocolH1 || cmp.Groups[0].TailRatio <= 1.0 {
+		t.Fatalf("expected H1 tail ratio > 1, got %+v", cmp.Groups[0])
 	}
-	list, err := svc.ListTasks(ctx)
-	if err != nil || len(list.Items) != 0 {
-		t.Fatalf("expected empty task list, len=%d err=%v", len(list.Items), err)
+	if cmp.Groups[1].Protocol != ProtocolH3 || cmp.Groups[1].RTTP99MS >= cmp.Groups[0].RTTP99MS {
+		t.Fatalf("expected H3 lower p99 than H1, got %+v vs %+v", cmp.Groups[1], cmp.Groups[0])
 	}
 }

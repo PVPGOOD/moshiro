@@ -39,14 +39,17 @@ esac
 echo "Detected platform: ${OS}/${ARCH}"
 mkdir -p "$CONFIG_DIR"
 
-RESP="$(curl -fsSL -X POST "${BACKEND}/api/v1/agent/enroll" \
-  -H 'Content-Type: application/json' \
-  -d "{\"token\":\"${TOKEN}\",\"os\":\"${OS}\",\"arch\":\"${ARCH}\"}")"
-
-umask 077
-printf '%%s\n' "$RESP" > "${CONFIG_DIR}/agent.json"
-echo "Node enrolled. Config saved to ${CONFIG_DIR}/agent.json"
-echo "Start with: ${INSTALL_DIR}/moshiro-agent -backend \"${BACKEND}\" -config \"${CONFIG_DIR}/agent.json\""
+if [ -x "${INSTALL_DIR}/moshiro-agent" ]; then
+  "${INSTALL_DIR}/moshiro-agent" -backend "${BACKEND}" -enroll-token "${TOKEN}" -config "${CONFIG_DIR}/agent.json"
+else
+  RESP="$(curl -fsSL -X POST "${BACKEND}/api/v1/agent/enroll" \
+    -H 'Content-Type: application/json' \
+    -d "{\"token\":\"${TOKEN}\",\"os\":\"${OS}\",\"arch\":\"${ARCH}\"}")"
+  umask 077
+  printf '%%s\n' "$RESP" > "${CONFIG_DIR}/agent.json"
+  echo "Node enrolled. Config saved to ${CONFIG_DIR}/agent.json"
+fi
+echo "Start with: ${INSTALL_DIR}/moshiro-agent -config \"${CONFIG_DIR}/agent.json\""
 `, base, token)
 }
 

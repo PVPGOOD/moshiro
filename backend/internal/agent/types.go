@@ -13,9 +13,10 @@ const (
 	WorkUpdating = "updating"
 	WorkPaused   = "paused"
 
-	ProtocolTCP  = "tcp"
-	ProtocolQUIC = "quic"
-	ProtocolBoth = "both"
+	ProtocolH1  = "h1"
+	ProtocolH2  = "h2"
+	ProtocolH3  = "h3"
+	ProtocolAll = "all"
 
 	TaskEnabled = "enabled"
 	TaskPaused  = "paused"
@@ -49,9 +50,39 @@ func WorkStateOptions() []Option {
 
 func ProtocolOptions() []Option {
 	return []Option{
-		{Code: ProtocolTCP, Label: "TCP"},
-		{Code: ProtocolQUIC, Label: "QUIC"},
-		{Code: ProtocolBoth, Label: "TCP + QUIC"},
+		{Code: ProtocolH1, Label: "HTTP/1.1"},
+		{Code: ProtocolH2, Label: "HTTP/2"},
+		{Code: ProtocolH3, Label: "HTTP/3"},
+		{Code: ProtocolAll, Label: "H1 + H2 + H3"},
+	}
+}
+
+func NodeProtocolOptions() []Option {
+	return []Option{
+		{Code: ProtocolH1, Label: "HTTP/1.1"},
+		{Code: ProtocolH2, Label: "HTTP/2"},
+		{Code: ProtocolH3, Label: "HTTP/3"},
+	}
+}
+
+func UpdateStateMeta(code string) (label, tone string) {
+	switch code {
+	case "", "idle":
+		return "未更新", "neutral"
+	case "checking":
+		return "检查更新中", "info"
+	case "downloading":
+		return "下载中", "info"
+	case "applying":
+		return "安装重启中", "warning"
+	case "up_to_date":
+		return "已是最新", "success"
+	case "succeeded":
+		return "已更新", "success"
+	case "failed":
+		return "更新失败", "danger"
+	default:
+		return code, "neutral"
 	}
 }
 
@@ -82,61 +113,230 @@ func protocolLabel(code string) string {
 	return code
 }
 
+// Telemetry holds host and agent runtime resource metrics reported on heartbeat.
+type Telemetry struct {
+	CPUCores         int     `json:"cpu_cores"`
+	CPUPercent       float64 `json:"cpu_percent"`
+	Load1            float64 `json:"load1,omitempty"`
+	MemTotalBytes    uint64  `json:"mem_total_bytes"`
+	MemUsedBytes     uint64  `json:"mem_used_bytes"`
+	MemPercent       float64 `json:"mem_percent"`
+	DiskTotalBytes   uint64  `json:"disk_total_bytes"`
+	DiskUsedBytes    uint64  `json:"disk_used_bytes"`
+	DiskPercent      float64 `json:"disk_percent"`
+	DiskPath         string  `json:"disk_path,omitempty"`
+	ProcessCount     int     `json:"process_count"`
+	HostUptimeSec    uint64  `json:"host_uptime_sec"`
+	HostBootTime     string  `json:"host_boot_time,omitempty"`
+	OSName           string  `json:"os_name,omitempty"`
+	NetRxBytesPerSec uint64  `json:"net_rx_bytes_per_sec"`
+	NetTxBytesPerSec uint64  `json:"net_tx_bytes_per_sec"`
+	NetRxTotalBytes  uint64  `json:"net_rx_total_bytes,omitempty"`
+	NetTxTotalBytes  uint64  `json:"net_tx_total_bytes,omitempty"`
+	AgentPID         int     `json:"agent_pid,omitempty"`
+	AgentRSSBytes    uint64  `json:"agent_rss_bytes,omitempty"`
+	AgentGoroutines  int     `json:"agent_goroutines,omitempty"`
+	AgentUptimeSec   uint64  `json:"agent_uptime_sec,omitempty"`
+	HasIPv4          bool    `json:"has_ipv4,omitempty"`
+	HasIPv6          bool    `json:"has_ipv6,omitempty"`
+	CollectedAt      string  `json:"collected_at,omitempty"`
+}
+
+// DisplayTelemetryFields controls which host telemetry items are exposed on the public visitor page.
+type DisplayTelemetryFields struct {
+	System  bool `json:"system"`
+	CPU     bool `json:"cpu"`
+	Memory  bool `json:"memory"`
+	Disk    bool `json:"disk"`
+	Network bool `json:"network"`
+	Process bool `json:"process"`
+	Uptime  bool `json:"uptime"`
+}
+
+func DefaultDisplayTelemetryFields() DisplayTelemetryFields {
+	return DisplayTelemetryFields{
+		System:  true,
+		CPU:     true,
+		Memory:  true,
+		Disk:    true,
+		Network: true,
+		Process: false,
+		Uptime:  true,
+	}
+}
+
+// PublicTelemetry is the server-filtered telemetry view returned to visitors.
+// Disabled fields are nil and omitted from JSON so hidden metrics are never leaked.
+type PublicTelemetry struct {
+	CPUCores         *int     `json:"cpu_cores,omitempty"`
+	CPUPercent       *float64 `json:"cpu_percent,omitempty"`
+	Load1            *float64 `json:"load1,omitempty"`
+	MemTotalBytes    *uint64  `json:"mem_total_bytes,omitempty"`
+	MemUsedBytes     *uint64  `json:"mem_used_bytes,omitempty"`
+	MemPercent       *float64 `json:"mem_percent,omitempty"`
+	DiskTotalBytes   *uint64  `json:"disk_total_bytes,omitempty"`
+	DiskUsedBytes    *uint64  `json:"disk_used_bytes,omitempty"`
+	DiskPercent      *float64 `json:"disk_percent,omitempty"`
+	NetRxBytesPerSec *uint64  `json:"net_rx_bytes_per_sec,omitempty"`
+	NetTxBytesPerSec *uint64  `json:"net_tx_bytes_per_sec,omitempty"`
+	NetRxTotalBytes  *uint64  `json:"net_rx_total_bytes,omitempty"`
+	NetTxTotalBytes  *uint64  `json:"net_tx_total_bytes,omitempty"`
+	ProcessCount     *int     `json:"process_count,omitempty"`
+	AgentRSSBytes    *uint64  `json:"agent_rss_bytes,omitempty"`
+	AgentGoroutines  *int     `json:"agent_goroutines,omitempty"`
+	HostUptimeSec    *uint64  `json:"host_uptime_sec,omitempty"`
+	HostBootTime     string   `json:"host_boot_time,omitempty"`
+	AgentUptimeSec   *uint64  `json:"agent_uptime_sec,omitempty"`
+	CollectedAt      string   `json:"collected_at,omitempty"`
+}
+
+func FilterPublicTelemetry(t *Telemetry, fields DisplayTelemetryFields) *PublicTelemetry {
+	if t == nil {
+		return nil
+	}
+	if !fields.CPU && !fields.Memory && !fields.Disk && !fields.Network && !fields.Process && !fields.Uptime {
+		return nil
+	}
+	out := &PublicTelemetry{CollectedAt: t.CollectedAt}
+	if fields.CPU {
+		cores := t.CPUCores
+		pct := t.CPUPercent
+		out.CPUCores = &cores
+		out.CPUPercent = &pct
+		if t.Load1 > 0 {
+			l1 := t.Load1
+			out.Load1 = &l1
+		}
+	}
+	if fields.Memory && t.MemTotalBytes > 0 {
+		tot := t.MemTotalBytes
+		used := t.MemUsedBytes
+		pct := t.MemPercent
+		out.MemTotalBytes = &tot
+		out.MemUsedBytes = &used
+		out.MemPercent = &pct
+	}
+	if fields.Disk && t.DiskTotalBytes > 0 {
+		tot := t.DiskTotalBytes
+		used := t.DiskUsedBytes
+		pct := t.DiskPercent
+		out.DiskTotalBytes = &tot
+		out.DiskUsedBytes = &used
+		out.DiskPercent = &pct
+	}
+	if fields.Network {
+		rx := t.NetRxBytesPerSec
+		tx := t.NetTxBytesPerSec
+		out.NetRxBytesPerSec = &rx
+		out.NetTxBytesPerSec = &tx
+		if t.NetRxTotalBytes > 0 {
+			rt := t.NetRxTotalBytes
+			out.NetRxTotalBytes = &rt
+		}
+		if t.NetTxTotalBytes > 0 {
+			tt := t.NetTxTotalBytes
+			out.NetTxTotalBytes = &tt
+		}
+	}
+	if fields.Process {
+		procs := t.ProcessCount
+		out.ProcessCount = &procs
+		if t.AgentRSSBytes > 0 {
+			rss := t.AgentRSSBytes
+			out.AgentRSSBytes = &rss
+		}
+		if t.AgentGoroutines > 0 {
+			g := t.AgentGoroutines
+			out.AgentGoroutines = &g
+		}
+	}
+	if fields.Uptime {
+		if t.HostUptimeSec > 0 {
+			u := t.HostUptimeSec
+			out.HostUptimeSec = &u
+		}
+		if t.HostBootTime != "" {
+			out.HostBootTime = t.HostBootTime
+		}
+		if t.AgentUptimeSec > 0 {
+			au := t.AgentUptimeSec
+			out.AgentUptimeSec = &au
+		}
+	}
+	return out
+}
+
 // Node represents a managed Agent node and its runtime configuration.
 type Node struct {
-	ID              int64    `json:"id"`
-	Name            string   `json:"name"`
-	Region          string   `json:"region"`
-	ProbeHost       string   `json:"probe_host"`
-	ProbePort       int      `json:"probe_port"`
-	Protocols       []string `json:"protocols"`
-	HeartbeatSec    int      `json:"heartbeat_sec"`
-	MaxBandwidthMB  int      `json:"max_bandwidth_mb"`
-	MaxConcurrency  int      `json:"max_concurrency"`
-	State           string   `json:"state"`
-	StateLabel      string   `json:"state_label"`
-	StateTone       string   `json:"state_tone"`
-	WorkState       string   `json:"work_state"`
-	WorkStateLabel  string   `json:"work_state_label"`
-	WorkStateTone   string   `json:"work_state_tone"`
-	Paused          bool     `json:"paused"`
-	Disabled        bool     `json:"disabled"`
-	Enrolled        bool     `json:"enrolled"`
-	TokenPrefix     string   `json:"token_prefix,omitempty"`
-	TokenExpiresAt  string   `json:"token_expires_at,omitempty"`
-	Version         string   `json:"version,omitempty"`
-	Commit          string   `json:"commit,omitempty"`
-	BuildTime       string   `json:"build_time,omitempty"`
-	GoVersion       string   `json:"go_version,omitempty"`
-	RuntimeMode     string   `json:"runtime_mode,omitempty"`
-	OS              string   `json:"os,omitempty"`
-	Arch            string   `json:"arch,omitempty"`
-	LastHeartbeatAt string   `json:"last_heartbeat_at,omitempty"`
-	LastError       string   `json:"last_error,omitempty"`
-	CreatedAt       string   `json:"created_at"`
-	UpdatedAt       string   `json:"updated_at"`
+	ID                  int64                   `json:"id"`
+	Name                string                  `json:"name"`
+	Region              string                  `json:"region"`
+	ProbeHost           string                  `json:"probe_host"`
+	ProbePort           int                     `json:"probe_port"`
+	Protocols           []string                `json:"protocols"`
+	HeartbeatSec        int                     `json:"heartbeat_sec"`
+	MaxBandwidthMB      int                     `json:"max_bandwidth_mb"`
+	MaxConcurrency      int                     `json:"max_concurrency"`
+	AutoUpdate          bool                    `json:"auto_update"`
+	Paused              bool                    `json:"paused"`
+	Disabled            bool                    `json:"disabled"`
+	Enrolled            bool                    `json:"enrolled"`
+	ProbeReady          bool                    `json:"probe_ready"`
+	State               string                  `json:"state"`
+	StateLabel          string                  `json:"state_label"`
+	StateTone           string                  `json:"state_tone"`
+	WorkState           string                  `json:"work_state"`
+	WorkStateLabel      string                  `json:"work_state_label"`
+	WorkStateTone       string                  `json:"work_state_tone"`
+	UpdateState         string                  `json:"update_state"`
+	UpdateStateLabel    string                  `json:"update_state_label"`
+	UpdateStateTone     string                  `json:"update_state_tone"`
+	UpdateProgress      int                     `json:"update_progress"`
+	UpdateTargetVersion string                  `json:"update_target_version,omitempty"`
+	UpdateMessage       string                  `json:"update_message,omitempty"`
+	TokenPrefix         string                  `json:"token_prefix,omitempty"`
+	TokenExpiresAt      string                  `json:"token_expires_at,omitempty"`
+	Version             string                  `json:"version,omitempty"`
+	Commit              string                  `json:"commit,omitempty"`
+	BuildTime           string                  `json:"build_time,omitempty"`
+	GoVersion           string                  `json:"go_version,omitempty"`
+	RuntimeMode         string                  `json:"runtime_mode,omitempty"`
+	OS                  string                  `json:"os,omitempty"`
+	Arch                string                  `json:"arch,omitempty"`
+	Telemetry           *Telemetry              `json:"telemetry,omitempty"`
+	DisplayFields       *DisplayTelemetryFields `json:"display_fields,omitempty"`
+	LastHeartbeatAt     string                  `json:"last_heartbeat_at,omitempty"`
+	LastError           string                  `json:"last_error,omitempty"`
+	CreatedAt           string                  `json:"created_at"`
+	UpdatedAt           string                  `json:"updated_at"`
 }
 
 type NodeListView struct {
-	Items            []Node   `json:"items"`
-	StateOptions     []Option `json:"state_options"`
-	WorkStateOptions []Option `json:"work_state_options"`
-	ProtocolOptions  []Option `json:"protocol_options"`
+	Items            []Node                 `json:"items"`
+	StateOptions     []Option               `json:"state_options"`
+	WorkStateOptions []Option               `json:"work_state_options"`
+	ProtocolOptions  []Option               `json:"protocol_options"`
+	DisplayDefaults  DisplayTelemetryFields `json:"display_defaults"`
 }
 
 // PublicNode is the strictly sanitized view exposed to unauthenticated display visitors.
-// It must never include IPs, ports, credentials, tokens, OS/arch, version, or error details.
+// It must never include IPs, ports, credentials, tokens, version, or error details.
 type PublicNode struct {
-	Name            string   `json:"name"`
-	Region          string   `json:"region"`
-	State           string   `json:"state"`
-	StateLabel      string   `json:"state_label"`
-	StateTone       string   `json:"state_tone"`
-	WorkState       string   `json:"work_state"`
-	WorkStateLabel  string   `json:"work_state_label"`
-	WorkStateTone   string   `json:"work_state_tone"`
-	Protocols       []string `json:"protocols"`
-	LastHeartbeatAt string   `json:"last_heartbeat_at,omitempty"`
+	Name            string           `json:"name"`
+	Region          string           `json:"region"`
+	OS              string           `json:"os,omitempty"`
+	OSName          string           `json:"os_name,omitempty"`
+	Arch            string           `json:"arch,omitempty"`
+	RuntimeMode     string           `json:"runtime_mode,omitempty"`
+	State           string           `json:"state"`
+	StateLabel      string           `json:"state_label"`
+	StateTone       string           `json:"state_tone"`
+	WorkState       string           `json:"work_state"`
+	WorkStateLabel  string           `json:"work_state_label"`
+	WorkStateTone   string           `json:"work_state_tone"`
+	Protocols       []string         `json:"protocols"`
+	Telemetry       *PublicTelemetry `json:"telemetry,omitempty"`
+	LastHeartbeatAt string           `json:"last_heartbeat_at,omitempty"`
 }
 
 type PublicSummary struct {
@@ -148,9 +348,10 @@ type PublicSummary struct {
 }
 
 type PublicNodeListView struct {
-	Summary      PublicSummary `json:"summary"`
-	Items        []PublicNode  `json:"items"`
-	StateOptions []Option      `json:"state_options"`
+	Summary       PublicSummary          `json:"summary"`
+	Items         []PublicNode           `json:"items"`
+	StateOptions  []Option               `json:"state_options"`
+	DisplayFields DisplayTelemetryFields `json:"display_fields"`
 }
 
 type InstallCommands struct {
@@ -166,6 +367,7 @@ type CreatedNode struct {
 }
 
 type EnrollResult struct {
+	BackendURL     string   `json:"backend_url,omitempty"`
 	NodeID         int64    `json:"node_id"`
 	Name           string   `json:"name"`
 	Credential     string   `json:"credential"`
@@ -174,10 +376,11 @@ type EnrollResult struct {
 	HeartbeatSec   int      `json:"heartbeat_sec"`
 	MaxBandwidthMB int      `json:"max_bandwidth_mb"`
 	MaxConcurrency int      `json:"max_concurrency"`
+	AutoUpdate     bool     `json:"auto_update"`
 	Paused         bool     `json:"paused"`
 }
 
-// Task represents a mutual TCP/QUIC measurement schedule between two Agent nodes.
+// Task represents a mutual H1/H2/H3 measurement schedule between two Agent nodes.
 type Task struct {
 	ID              int64  `json:"id"`
 	Name            string `json:"name"`

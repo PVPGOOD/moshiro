@@ -87,6 +87,7 @@ func (c *Console) setAgentsPaused(r *http.Request) (httpx.Result, error) {
 		return httpx.Result{}, err
 	}
 	snap := c.updater.SetAgentsPaused(input.Paused)
+	c.agentHub.BroadcastConfig(r.Context())
 	action := "agent_updates_resumed"
 	if input.Paused {
 		action = "agent_updates_paused"

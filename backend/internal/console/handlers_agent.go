@@ -53,7 +53,7 @@ func (c *Console) enrollAgent(r *http.Request) (httpx.Result, error) {
 	if err := httpx.DecodeJSON(r, &input, 4096); err != nil {
 		return httpx.Result{}, err
 	}
-	res, err := c.agents.Enroll(r.Context(), input)
+	res, err := c.agents.Enroll(r.Context(), c.requestOrigin(r), input)
 	if err != nil {
 		switch {
 		case errors.Is(err, agent.ErrInvalidToken):
@@ -81,12 +81,143 @@ func (c *Console) listDisplayAgents(r *http.Request) (httpx.Result, error) {
 	return httpx.OK(view), nil
 }
 
+func (c *Console) getDisplayAgentHistory(r *http.Request) (httpx.Result, error) {
+	name := strings.TrimSpace(r.PathValue("name"))
+	if name == "" {
+		return httpx.Result{}, httpx.NewError(http.StatusBadRequest, "invalid_request")
+	}
+	q := r.URL.Query()
+	fromTS, _ := strconv.ParseInt(q.Get("from"), 10, 64)
+	toTS, _ := strconv.ParseInt(q.Get("to"), 10, 64)
+	days, _ := strconv.Atoi(q.Get("days"))
+	hist, err := c.agents.GetPublicNodeHistory(r.Context(), name, fromTS, toTS, days)
+	if err != nil {
+		if errors.Is(err, agent.ErrNotFound) {
+			return httpx.Result{}, httpx.NewError(http.StatusNotFound, "not_found")
+		}
+		return httpx.Result{}, err
+	}
+	return httpx.OK(hist), nil
+}
+
+func (c *Console) listDisplayTasks(r *http.Request) (httpx.Result, error) {
+	view, err := c.agents.ListPublicTasks(r.Context())
+	if err != nil {
+		return httpx.Result{}, err
+	}
+	return httpx.OK(view), nil
+}
+
+func (c *Console) getDisplayTaskDetail(r *http.Request) (httpx.Result, error) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil || id <= 0 {
+		return httpx.Result{}, httpx.NewError(http.StatusBadRequest, "invalid_request")
+	}
+	sinceHours, _ := strconv.Atoi(r.URL.Query().Get("since_hours"))
+	detail, err := c.agents.GetPublicTaskDetail(r.Context(), id, sinceHours)
+	if err != nil {
+		if errors.Is(err, agent.ErrTaskNotFound) {
+			return httpx.Result{}, httpx.NewError(http.StatusNotFound, "not_found")
+		}
+		return httpx.Result{}, err
+	}
+	return httpx.OK(detail), nil
+}
+
+func (c *Console) getDisplayTaskHistory(r *http.Request) (httpx.Result, error) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil || id <= 0 {
+		return httpx.Result{}, httpx.NewError(http.StatusBadRequest, "invalid_request")
+	}
+	q := r.URL.Query()
+	fromTS, _ := strconv.ParseInt(q.Get("from"), 10, 64)
+	toTS, _ := strconv.ParseInt(q.Get("to"), 10, 64)
+	days, _ := strconv.Atoi(q.Get("days"))
+	hist, err := c.agents.GetPublicTaskHistory(r.Context(), id, fromTS, toTS, days, q.Get("direction"))
+	if err != nil {
+		if errors.Is(err, agent.ErrTaskNotFound) {
+			return httpx.Result{}, httpx.NewError(http.StatusNotFound, "not_found")
+		}
+		return httpx.Result{}, err
+	}
+	return httpx.OK(hist), nil
+}
+
 func (c *Console) listAgents(r *http.Request) (httpx.Result, error) {
 	view, err := c.agents.ListNodes(r.Context())
 	if err != nil {
 		return httpx.Result{}, err
 	}
 	return httpx.OK(view), nil
+}
+
+func (c *Console) getAgentDisplayConfig(r *http.Request) (httpx.Result, error) {
+	cfg, err := c.agents.GetDisplayConfig(r.Context())
+	if err != nil {
+		return httpx.Result{}, err
+	}
+	return httpx.OK(cfg), nil
+}
+
+func (c *Console) saveAgentDisplayConfig(r *http.Request) (httpx.Result, error) {
+	actor, err := c.requireAdminActor(r.Context())
+	if err != nil {
+		return httpx.Result{}, err
+	}
+	var input agent.DisplayTelemetryFields
+	if err := httpx.DecodeJSON(r, &input, 1024); err != nil {
+		return httpx.Result{}, err
+	}
+	saved, err := c.agents.SaveDisplayConfig(r.Context(), input)
+	if err != nil {
+		return httpx.Result{}, err
+	}
+	_ = c.audit.Record(r.Context(), nil, auditEvent{
+		Action: "agent_display_updated",
+		Actor:  actor.Username,
+		Target: "display",
+	})
+	return httpx.OK(saved), nil
+}
+
+func (c *Console) triggerAgentUpdate(r *http.Request) (httpx.Result, error) {
+	actor, err := c.requireAdminActor(r.Context())
+	if err != nil {
+		return httpx.Result{}, err
+	}
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil || id <= 0 {
+		return httpx.Result{}, httpx.NewError(http.StatusBadRequest, "invalid_request")
+	}
+	node, err := c.agents.GetNode(r.Context(), id)
+	if err != nil {
+		if errors.Is(err, agent.ErrNotFound) {
+			return httpx.Result{}, httpx.NewError(http.StatusNotFound, "not_found")
+		}
+		return httpx.Result{}, err
+	}
+	var input struct {
+		Force         bool   `json:"force"`
+		TargetVersion string `json:"target_version"`
+	}
+	if r.ContentLength > 0 {
+		if err := httpx.DecodeJSON(r, &input, 1024); err != nil {
+			return httpx.Result{}, err
+		}
+	}
+	if err := c.agentHub.TriggerUpdate(r.Context(), id, input.Force, input.TargetVersion); err != nil {
+		if errors.Is(err, agent.ErrOffline) {
+			return httpx.Result{}, httpx.NewError(http.StatusConflict, "agent_offline")
+		}
+		return httpx.Result{}, err
+	}
+	_ = c.audit.Record(r.Context(), nil, auditEvent{
+		Action: "agent_update_triggered",
+		Actor:  actor.Username,
+		Target: node.Name,
+		Detail: input.TargetVersion,
+	})
+	return httpx.OK(map[string]any{"status": "dispatched", "node_id": id}), nil
 }
 
 func (c *Console) createAgent(r *http.Request) (httpx.Result, error) {
@@ -280,14 +411,64 @@ func (c *Console) updateAgentTask(r *http.Request) (httpx.Result, error) {
 	return httpx.OK(task), nil
 }
 
+func (c *Console) runAgentTask(r *http.Request) (httpx.Result, error) {
+	actor, err := c.requireAdminActor(r.Context())
+	if err != nil {
+		return httpx.Result{}, err
+	}
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil || id <= 0 {
+		return httpx.Result{}, httpx.NewError(http.StatusBadRequest, "invalid_request")
+	}
+	task, err := c.agents.GetTask(r.Context(), id)
+	if err != nil {
+		if errors.Is(err, agent.ErrTaskNotFound) {
+			return httpx.Result{}, httpx.NewError(http.StatusNotFound, "not_found")
+		}
+		return httpx.Result{}, err
+	}
+	res, err := c.agentHub.RunTask(r.Context(), id)
+	if err != nil {
+		return httpx.Result{}, httpx.NewError(http.StatusConflict, "conflict")
+	}
+	_ = c.audit.Record(r.Context(), nil, auditEvent{
+		Action: "agent_task_run",
+		Actor:  actor.Username,
+		Target: task.Name,
+		Detail: strings.Join(res.Protocols, ","),
+	})
+	return httpx.OK(res), nil
+}
+
 func (c *Console) listAgentResults(r *http.Request) (httpx.Result, error) {
-	taskID, _ := strconv.ParseInt(r.URL.Query().Get("task_id"), 10, 64)
-	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
-	items, err := c.agents.ListProbeResults(r.Context(), taskID, limit)
+	q := r.URL.Query()
+	taskID, _ := strconv.ParseInt(q.Get("task_id"), 10, 64)
+	limit, _ := strconv.Atoi(q.Get("limit"))
+	sinceHours, _ := strconv.Atoi(q.Get("since_hours"))
+	includeSamples := q.Get("include_samples") == "1" || q.Get("include_samples") == "true"
+	items, err := c.agents.ListProbeResults(r.Context(), agent.ProbeQuery{
+		TaskID:         taskID,
+		Protocol:       q.Get("protocol"),
+		Direction:      q.Get("direction"),
+		SinceHours:     sinceHours,
+		IncludeSamples: includeSamples,
+		Limit:          limit,
+	})
 	if err != nil {
 		return httpx.Result{}, err
 	}
 	return httpx.OK(map[string]any{"items": items}), nil
+}
+
+func (c *Console) compareAgentResults(r *http.Request) (httpx.Result, error) {
+	q := r.URL.Query()
+	taskID, _ := strconv.ParseInt(q.Get("task_id"), 10, 64)
+	sinceHours, _ := strconv.Atoi(q.Get("since_hours"))
+	summary, err := c.agents.CompareProbeResults(r.Context(), taskID, sinceHours, q.Get("direction"))
+	if err != nil {
+		return httpx.Result{}, err
+	}
+	return httpx.OK(summary), nil
 }
 
 func (c *Console) deleteAgentTask(r *http.Request) (httpx.Result, error) {
