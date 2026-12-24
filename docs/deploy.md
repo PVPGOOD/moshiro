@@ -1,9 +1,11 @@
 # 容器与部署说明
 
-发布 `v*` 标签且检查通过后，GitHub Actions 会同步构建并推送多架构容器镜像（`linux/amd64`、`linux/arm64`）至 GHCR：
+CI/CD 在推送 `v*` 标签后统一编译**原生二进制产物**，并同时提供：
 
-- `ghcr.io/pvpgood/moshiro-backend:<version>`（及 `:latest`）
-- `ghcr.io/pvpgood/moshiro-agent:<version>`（及 `:latest`）
+1. **原生发行包**：[GitHub Releases](https://github.com/PVPGOOD/moshiro/releases)
+2. **多架构容器镜像**（复用同一批原生二进制打包，支持 `linux/amd64`、`linux/arm64`）：
+   - `ghcr.io/pvpgood/moshiro-backend:<version>`（及 `:latest`）
+   - `ghcr.io/pvpgood/moshiro-agent:<version>`（及 `:latest`）
 
 ## Docker Compose
 

@@ -9,12 +9,15 @@ import (
 	"net/http"
 	"net/url"
 	"time"
+
+	"moshiro/internal/buildinfo"
 )
 
 func main() {
 	backend := flag.String("backend", "http://127.0.0.1:8080", "backend base URL")
 	flag.Parse()
 
+	fmt.Printf("moshiro-agent %s\n", buildinfo.String())
 	client := &http.Client{Timeout: 5 * time.Second}
 	if err := checkBackend(client, *backend); err != nil {
 		log.Fatal(err)

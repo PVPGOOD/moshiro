@@ -13,6 +13,7 @@ import (
 	"moshiro/backend/internal/console"
 	"moshiro/backend/internal/logging"
 	"moshiro/backend/internal/system"
+	"moshiro/internal/buildinfo"
 )
 
 func main() {
@@ -44,7 +45,9 @@ func main() {
 		ReadTimeout:       10 * time.Second,
 		IdleTimeout:       time.Minute,
 	}
-	slog.Info("backend listening", "address", *listen, "state", management.SystemState())
+	info := buildinfo.Get()
+	slog.Info("backend listening", "address", *listen, "state", management.SystemState(),
+		"version", info.Version, "commit", info.Commit, "build_time", info.BuildTime)
 	if err := server.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		fatal(err)
 	}

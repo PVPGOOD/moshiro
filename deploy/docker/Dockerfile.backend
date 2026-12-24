@@ -1,24 +1,9 @@
-FROM --platform=$BUILDPLATFORM node:24-alpine AS web-builder
-WORKDIR /src/web/display
-COPY web/display/package.json web/display/package-lock.json ./
-RUN npm ci
-COPY web/display/ ./
-RUN npm run build
-
-FROM --platform=$BUILDPLATFORM golang:1.26-alpine AS go-builder
-ARG TARGETOS
-ARG TARGETARCH
-WORKDIR /src
-COPY go.mod go.sum ./
-RUN go mod download
-COPY backend/ ./backend/
-RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -o /out/moshiro-backend ./backend/cmd/backend
-
 FROM alpine:3.21
+ARG TARGETARCH
 RUN adduser -D -H -u 10001 mosh && mkdir -p /data && chown mosh:mosh /data
 WORKDIR /app
-COPY --from=go-builder /out/moshiro-backend /app/moshiro-backend
-COPY --from=web-builder /src/web/display/dist /app/web/display
+COPY dist/bin/linux-${TARGETARCH}/moshiro-backend /app/moshiro-backend
+COPY web/display/dist /app/web/display
 VOLUME ["/data"]
 EXPOSE 8080
 USER mosh
