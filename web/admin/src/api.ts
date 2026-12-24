@@ -248,6 +248,89 @@ export type MCPInfo = {
   tools: MCPToolInfo[]
 }
 
+export type AgentOption = {
+  code: string
+  label: string
+  tone?: 'success' | 'info' | 'warning' | 'danger' | 'neutral'
+}
+
+export type AgentNode = {
+  id: number
+  name: string
+  region: string
+  probe_host: string
+  probe_port: number
+  protocols: string[]
+  heartbeat_sec: number
+  max_bandwidth_mb: number
+  max_concurrency: number
+  state: string
+  state_label: string
+  state_tone: 'success' | 'info' | 'warning' | 'danger' | 'neutral'
+  work_state: string
+  work_state_label: string
+  work_state_tone: 'success' | 'info' | 'warning' | 'danger' | 'neutral'
+  paused: boolean
+  disabled: boolean
+  enrolled: boolean
+  token_prefix?: string
+  token_expires_at?: string
+  version?: string
+  commit?: string
+  os?: string
+  arch?: string
+  last_heartbeat_at?: string
+  last_error?: string
+  created_at: string
+  updated_at: string
+}
+
+export type AgentNodeListView = {
+  items: AgentNode[]
+  state_options: AgentOption[]
+  work_state_options: AgentOption[]
+  protocol_options: AgentOption[]
+}
+
+export type AgentInstallCommands = {
+  token: string
+  expires_at: string
+  shell_cmd: string
+  powershell_cmd: string
+}
+
+export type CreatedAgentNode = {
+  node: AgentNode
+  install: AgentInstallCommands
+}
+
+export type AgentTask = {
+  id: number
+  name: string
+  source_agent_id: number
+  source_agent_name: string
+  target_agent_id: number
+  target_agent_name: string
+  protocol: string
+  protocol_label: string
+  bidirectional: boolean
+  interval_sec: number
+  duration_sec: number
+  max_bytes_mb: number
+  enabled: boolean
+  status: string
+  status_label: string
+  status_tone: 'success' | 'info' | 'warning' | 'danger' | 'neutral'
+  last_run_at?: string
+  created_at: string
+  updated_at: string
+}
+
+export type AgentTaskListView = {
+  items: AgentTask[]
+  protocol_options: AgentOption[]
+}
+
 export type Overview = { members: number; admins: number; events: number; system: SystemStatus }
 
 export type AuditEvent = {
@@ -362,6 +445,19 @@ export const api = {
   mcpInfo: (signal?: AbortSignal) => request<MCPInfo>('admin/mcp/info', { signal }),
   setMCPConfig: (enabled: boolean) =>
     request<MCPInfo>('admin/mcp/config', { method: 'PATCH', body: { enabled } }),
+  agents: (signal?: AbortSignal) => request<AgentNodeListView>('admin/agents', { signal }),
+  createAgent: (body: { name: string; region: string; probe_host: string; probe_port: number; protocols: string[]; heartbeat_sec: number; max_bandwidth_mb: number; max_concurrency: number }) =>
+    request<CreatedAgentNode>('admin/agents', { method: 'POST', body }),
+  updateAgent: (id: number, body: Partial<{ name: string; region: string; probe_host: string; probe_port: number; protocols: string[]; heartbeat_sec: number; max_bandwidth_mb: number; max_concurrency: number; paused: boolean; disabled: boolean }>) =>
+    request<AgentNode>(`admin/agents/${id}`, { method: 'PATCH', body }),
+  rotateAgentToken: (id: number) => request<CreatedAgentNode>(`admin/agents/${id}/token`, { method: 'POST' }),
+  deleteAgent: (id: number) => request<{ status: string }>(`admin/agents/${id}`, { method: 'DELETE' }),
+  agentTasks: (signal?: AbortSignal) => request<AgentTaskListView>('admin/agent-tasks', { signal }),
+  createAgentTask: (body: { name: string; source_agent_id: number; target_agent_id: number; protocol: string; bidirectional: boolean; interval_sec: number; duration_sec: number; max_bytes_mb: number }) =>
+    request<AgentTask>('admin/agent-tasks', { method: 'POST', body }),
+  updateAgentTask: (id: number, body: Partial<{ name: string; protocol: string; bidirectional: boolean; interval_sec: number; duration_sec: number; max_bytes_mb: number; enabled: boolean }>) =>
+    request<AgentTask>(`admin/agent-tasks/${id}`, { method: 'PATCH', body }),
+  deleteAgentTask: (id: number) => request<{ status: string }>(`admin/agent-tasks/${id}`, { method: 'DELETE' }),
   overview: (signal: AbortSignal) => request<Overview>('admin/overview', { signal }),
   audit: (signal?: AbortSignal, before?: number) =>
     request<AuditPage>(`admin/audit${before === undefined ? '' : `?before=${before}`}`, { signal }),
