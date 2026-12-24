@@ -26,6 +26,7 @@ func main() {
 	configPath := flag.String("config", "", "path to enrolled agent.json")
 	enrollToken := flag.String("enroll-token", "", "one-time enrollment token (mst_...)")
 	listen := flag.String("listen", "127.0.0.1:19401", "local loopback REST API address")
+	updateAPI := flag.String("update-api", os.Getenv("MOSHIRO_UPDATE_API"), "optional override for GitHub Releases API base URL")
 	flag.Parse()
 
 	fmt.Printf("moshiro-agent %s (%s/%s, %s)\n", buildinfo.String(), runtime.GOOS, runtime.GOARCH, runtime.Version())
@@ -53,6 +54,9 @@ func main() {
 		if err != nil {
 			log.Fatal(err)
 		}
+		if cfg.BackendURL == "" {
+			cfg.BackendURL = *backend
+		}
 		api := localapi.New(localapi.Snapshot{
 			NodeID:     cfg.NodeID,
 			Name:       cfg.Name,
@@ -63,7 +67,7 @@ func main() {
 			Connected:  false,
 			WorkState:  "idle",
 			ProbePort:  cfg.ProbePort,
-			ProbeReady: true,
+			ProbeReady: false,
 			Protocols:  cfg.Protocols,
 		}, localapi.ConfigView{
 			BackendURL:     cfg.BackendURL,
@@ -72,6 +76,7 @@ func main() {
 			HeartbeatSec:   cfg.HeartbeatSec,
 			MaxBandwidthMB: cfg.MaxBandwidthMB,
 			MaxConcurrency: cfg.MaxConcurrency,
+			AutoUpdate:     cfg.AutoUpdate,
 			Paused:         cfg.Paused,
 		})
 
@@ -84,7 +89,10 @@ func main() {
 
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 		defer stop()
-		control.Run(ctx, cfg, api)
+		control.Run(ctx, cfg, api, control.Options{
+			ConfigPath:    *configPath,
+			UpdateAPIBase: *updateAPI,
+		})
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 		defer cancel()
 		_ = srv.Shutdown(shutdownCtx)

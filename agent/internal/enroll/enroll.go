@@ -33,6 +33,7 @@ type Config struct {
 	HeartbeatSec   int      `json:"heartbeat_sec"`
 	MaxBandwidthMB int      `json:"max_bandwidth_mb"`
 	MaxConcurrency int      `json:"max_concurrency"`
+	AutoUpdate     bool     `json:"auto_update"`
 	Paused         bool     `json:"paused"`
 }
 
