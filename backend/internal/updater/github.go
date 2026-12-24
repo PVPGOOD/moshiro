@@ -61,6 +61,51 @@ func fetchLatestRelease(ctx context.Context, client *http.Client, endpoint strin
 	return rel, nil
 }
 
+func fetchPreviousRelease(ctx context.Context, client *http.Client, latestEndpoint, targetTag, currentVersion string) (githubRelease, bool) {
+	if !strings.HasSuffix(latestEndpoint, "/latest") {
+		return githubRelease{}, false
+	}
+	listURL := strings.TrimSuffix(latestEndpoint, "/latest") + "?per_page=10"
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, listURL, nil)
+	if err != nil {
+		return githubRelease{}, false
+	}
+	req.Header.Set("Accept", "application/vnd.github+json")
+	req.Header.Set("User-Agent", "moshiro-updater")
+	res, err := client.Do(req)
+	if err != nil || res.StatusCode != http.StatusOK {
+		if res != nil {
+			res.Body.Close()
+		}
+		return githubRelease{}, false
+	}
+	defer res.Body.Close()
+	var list []githubRelease
+	if err := json.NewDecoder(io.LimitReader(res.Body, 2<<20)).Decode(&list); err != nil {
+		return githubRelease{}, false
+	}
+	// If running an older version than targetTag, prefer the current version's release notes.
+	if currentVersion != "" && currentVersion != targetTag {
+		for _, r := range list {
+			if r.TagName == currentVersion {
+				return r, true
+			}
+		}
+	}
+	// Otherwise pick the first release immediately older than targetTag.
+	seenTarget := false
+	for _, r := range list {
+		if r.TagName == targetTag {
+			seenTarget = true
+			continue
+		}
+		if seenTarget && r.TagName != "" {
+			return r, true
+		}
+	}
+	return githubRelease{}, false
+}
+
 func findAsset(rel githubRelease, name string) (string, bool) {
 	for _, a := range rel.Assets {
 		if a.Name == name && a.BrowserDownloadURL != "" {

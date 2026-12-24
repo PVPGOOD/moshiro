@@ -69,24 +69,44 @@ func (s State) Label() string {
 	return string(s)
 }
 
+// ChangelogCategory defines a canonical changelog heading label and semantic tone.
+type ChangelogCategory struct {
+	Code  string `json:"code"`
+	Label string `json:"label"`
+	Tone  string `json:"tone"`
+}
+
+// DefaultChangelogCategories returns the single-source changelog category definitions.
+func DefaultChangelogCategories() []ChangelogCategory {
+	return []ChangelogCategory{
+		{Code: "added", Label: "新增", Tone: "success"},
+		{Code: "changed", Label: "优化", Tone: "info"},
+		{Code: "fixed", Label: "修复", Tone: "warning"},
+		{Code: "security", Label: "安全", Tone: "warning"},
+		{Code: "removed", Label: "移除", Tone: "danger"},
+	}
+}
+
 // Snapshot is the structured update status exposed to admins and agents.
 type Snapshot struct {
-	State           State  `json:"state"`
-	StateLabel      string `json:"state_label"`
-	CurrentVersion  string `json:"current_version"`
-	TargetVersion   string `json:"target_version,omitempty"`
-	PreviousVersion string `json:"previous_version,omitempty"`
-	ReleaseURL      string `json:"release_url,omitempty"`
-	ReleaseNotes    string `json:"release_notes,omitempty"`
-	AssetName       string `json:"asset_name,omitempty"`
-	HasBackup       bool   `json:"has_backup"`
-	AgentsPaused    bool   `json:"agents_paused"`
-	Progress        int    `json:"progress"`
-	DownloadedBytes int64  `json:"downloaded_bytes,omitempty"`
-	TotalBytes      int64  `json:"total_bytes,omitempty"`
-	Message         string `json:"message,omitempty"`
-	CheckedAt       string `json:"checked_at,omitempty"`
-	UpdatedAt       string `json:"updated_at,omitempty"`
+	State                State               `json:"state"`
+	StateLabel           string              `json:"state_label"`
+	CurrentVersion       string              `json:"current_version"`
+	TargetVersion        string              `json:"target_version,omitempty"`
+	PreviousVersion      string              `json:"previous_version,omitempty"`
+	ReleaseURL           string              `json:"release_url,omitempty"`
+	ReleaseNotes         string              `json:"release_notes,omitempty"`
+	PreviousReleaseNotes string              `json:"previous_release_notes,omitempty"`
+	ChangelogCategories  []ChangelogCategory `json:"changelog_categories,omitempty"`
+	AssetName            string              `json:"asset_name,omitempty"`
+	HasBackup            bool                `json:"has_backup"`
+	AgentsPaused         bool                `json:"agents_paused"`
+	Progress             int                 `json:"progress"`
+	DownloadedBytes      int64               `json:"downloaded_bytes,omitempty"`
+	TotalBytes           int64               `json:"total_bytes,omitempty"`
+	Message              string              `json:"message,omitempty"`
+	CheckedAt            string              `json:"checked_at,omitempty"`
+	UpdatedAt            string              `json:"updated_at,omitempty"`
 }
 
 // Advisory is broadcast by Backend so connected Agents can independently
