@@ -13,10 +13,25 @@ const (
 	WorkUpdating = "updating"
 	WorkPaused   = "paused"
 
-	ProtocolH1  = "h1"
-	ProtocolH2  = "h2"
-	ProtocolH3  = "h3"
-	ProtocolAll = "all"
+	ProtocolH1   = "h1"
+	ProtocolH2   = "h2"
+	ProtocolH3   = "h3"
+	ProtocolTCP  = "tcp"
+	ProtocolQUIC = "quic"
+	ProtocolAll  = "all"
+
+	IPFamilyAuto = "auto"
+	IPFamilyV4   = "ipv4"
+	IPFamilyV6   = "ipv6"
+	IPFamilyDual = "dual"
+
+	DiagHTTP  = "http"
+	DiagDNS   = "dns"
+	DiagDoT   = "dot"
+	DiagDoH   = "doh"
+	DiagPMTU  = "pmtu"
+	DiagPing  = "ping"
+	DiagTrace = "trace"
 
 	TaskEnabled = "enabled"
 	TaskPaused  = "paused"
@@ -53,7 +68,9 @@ func ProtocolOptions() []Option {
 		{Code: ProtocolH1, Label: "HTTP/1.1"},
 		{Code: ProtocolH2, Label: "HTTP/2"},
 		{Code: ProtocolH3, Label: "HTTP/3"},
-		{Code: ProtocolAll, Label: "H1 + H2 + H3"},
+		{Code: ProtocolTCP, Label: "Raw TCP"},
+		{Code: ProtocolQUIC, Label: "Raw QUIC"},
+		{Code: ProtocolAll, Label: "全协议对比"},
 	}
 }
 
@@ -62,7 +79,39 @@ func NodeProtocolOptions() []Option {
 		{Code: ProtocolH1, Label: "HTTP/1.1"},
 		{Code: ProtocolH2, Label: "HTTP/2"},
 		{Code: ProtocolH3, Label: "HTTP/3"},
+		{Code: ProtocolTCP, Label: "Raw TCP"},
+		{Code: ProtocolQUIC, Label: "Raw QUIC"},
 	}
+}
+
+func IPFamilyOptions() []Option {
+	return []Option{
+		{Code: IPFamilyAuto, Label: "自动"},
+		{Code: IPFamilyV4, Label: "IPv4"},
+		{Code: IPFamilyV6, Label: "IPv6"},
+		{Code: IPFamilyDual, Label: "IPv4 + IPv6 双栈"},
+	}
+}
+
+func DiagKindOptions() []Option {
+	return []Option{
+		{Code: DiagHTTP, Label: "HTTP/HTTPS"},
+		{Code: DiagDNS, Label: "DNS"},
+		{Code: DiagDoT, Label: "DoT"},
+		{Code: DiagDoH, Label: "DoH"},
+		{Code: DiagPMTU, Label: "PMTU / QUIC 1200B"},
+		{Code: DiagPing, Label: "Ping"},
+		{Code: DiagTrace, Label: "Trace 路由追踪"},
+	}
+}
+
+func diagKindLabel(code string) string {
+	for _, opt := range DiagKindOptions() {
+		if opt.Code == code {
+			return opt.Label
+		}
+	}
+	return code
 }
 
 func UpdateStateMeta(code string) (label, tone string) {
@@ -390,6 +439,7 @@ type Task struct {
 	TargetAgentName string `json:"target_agent_name"`
 	Protocol        string `json:"protocol"`
 	ProtocolLabel   string `json:"protocol_label"`
+	IPFamily        string `json:"ip_family"`
 	Bidirectional   bool   `json:"bidirectional"`
 	IntervalSec     int    `json:"interval_sec"`
 	DurationSec     int    `json:"duration_sec"`
@@ -406,4 +456,5 @@ type Task struct {
 type TaskListView struct {
 	Items           []Task   `json:"items"`
 	ProtocolOptions []Option `json:"protocol_options"`
+	IPFamilyOptions []Option `json:"ip_family_options"`
 }

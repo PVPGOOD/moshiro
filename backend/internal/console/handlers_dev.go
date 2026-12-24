@@ -762,7 +762,7 @@ func (c *Console) buildMCPServer() *mcp.Server {
 		},
 		mcp.Tool{
 			Name:        "agents_probe_compare",
-			Description: "对比分析 H1 / H2 / H3 与双向链路的成功率、握手、TTFB、RTT P50/P95/P99 长尾比、抖动、吞吐与重传丢包",
+			Description: "对比分析 H1 / H2 / H3 / Raw TCP / Raw QUIC 与双向链路的成功率、握手、TTFB、RTT P50/P95/P99 长尾比、抖动、吞吐与重传丢包",
 			Scope:       apikey.ScopeAgentsRead,
 			Group:       "agents",
 			GroupLabel:  "节点与测量",
@@ -773,6 +773,204 @@ func (c *Console) buildMCPServer() *mcp.Server {
 			}),
 			Call: func(ctx context.Context, _ apikey.Key, args map[string]any) (any, error) {
 				return c.agents.CompareProbeResults(ctx, int64(intArg(args, "task_id", 0)), intArg(args, "since_hours", 24), strArg(args, "direction", ""))
+			},
+		},
+		mcp.Tool{
+			Name:        "agents_diag_run",
+			Description: "在指定在线节点上即时执行单节点或对端诊断（http / dns / dot / doh / pmtu / ping / trace），实时返回完整指标与报文摘要",
+			Scope:       apikey.ScopeAgentsWrite,
+			Group:       "agents",
+			GroupLabel:  "节点与测量",
+			InputSchema: objSchema(map[string]any{
+				"agent_id":        map[string]any{"type": "number", "description": "执行节点 ID"},
+				"kind":            map[string]any{"type": "string", "description": "http / dns / dot / doh / pmtu / ping / trace"},
+				"target":          map[string]any{"type": "string", "description": "目标 URL / 域名 / IP（若指定 target_agent_id 可留空）"},
+				"target_agent_id": map[string]any{"type": "number", "description": "可选：对端节点 ID（用于节点间互 trace / ping / pmtu）"},
+				"ip_family":       map[string]any{"type": "string", "description": "可选：auto / ipv4 / ipv6"},
+				"protocol":        map[string]any{"type": "string", "description": "可选：h1 / h2 / h3 / udp / tcp / icmp"},
+				"port":            map[string]any{"type": "number", "description": "可选：覆盖目标端口"},
+				"record_type":     map[string]any{"type": "string", "description": "可选：DNS 记录类型 A/AAAA/CNAME/MX/TXT/NS/HTTPS"},
+				"server":          map[string]any{"type": "string", "description": "可选：DNS/DoT/DoH 解析服务器地址"},
+				"count":           map[string]any{"type": "number", "description": "可选：Ping 次数（默认 8）"},
+				"max_hops":        map[string]any{"type": "number", "description": "可选：Trace 最大跳数（默认 24）"},
+			}),
+			Call: func(ctx context.Context, k apikey.Key, args map[string]any) (any, error) {
+				agentID := int64(intArg(args, "agent_id", 0))
+				req := agent.DiagRunRequest{
+					AgentID:       agentID,
+					TargetAgentID: int64(intArg(args, "target_agent_id", 0)),
+					Kind:          strArg(args, "kind", ""),
+					Target:        strArg(args, "target", ""),
+					IPFamily:      strArg(args, "ip_family", ""),
+					Protocol:      strArg(args, "protocol", ""),
+					Port:          intArg(args, "port", 0),
+					RecordType:    strArg(args, "record_type", ""),
+					Server:        strArg(args, "server", ""),
+					Count:         intArg(args, "count", 0),
+					MaxHops:       intArg(args, "max_hops", 0),
+				}
+				res, err := c.agentHub.RunDiag(ctx, agentID, req)
+				if err != nil {
+					return nil, err
+				}
+				_ = c.audit.Record(ctx, nil, auditEvent{Action: "agent_diag_run", Actor: "mcp:" + k.Name, Target: res.Kind + ":" + res.Target, Detail: res.AgentName})
+				return res, nil
+			},
+		},
+		mcp.Tool{
+			Name:        "agents_trace",
+			Description: "结构化逐跳路由追踪：由指定节点向外部 IP/域名或另一节点发起追踪，返回每跳 IP、rDNS、ASN、国家、归属与 RTT",
+			Scope:       apikey.ScopeAgentsWrite,
+			Group:       "agents",
+			GroupLabel:  "节点与测量",
+			InputSchema: objSchema(map[string]any{
+				"agent_id":        map[string]any{"type": "number", "description": "源节点 ID"},
+				"target":          map[string]any{"type": "string", "description": "目标 IP 或域名（与 target_agent_id 二选一）"},
+				"target_agent_id": map[string]any{"type": "number", "description": "可选：目标节点 ID"},
+				"ip_family":       map[string]any{"type": "string", "description": "可选：auto / ipv4 / ipv6"},
+				"max_hops":        map[string]any{"type": "number", "description": "可选：最大跳数，默认 24"},
+				"queries":         map[string]any{"type": "number", "description": "可选：每跳探测次数，默认 3"},
+			}),
+			Call: func(ctx context.Context, k apikey.Key, args map[string]any) (any, error) {
+				agentID := int64(intArg(args, "agent_id", 0))
+				res, err := c.agentHub.RunDiag(ctx, agentID, agent.DiagRunRequest{
+					AgentID:       agentID,
+					TargetAgentID: int64(intArg(args, "target_agent_id", 0)),
+					Kind:          agent.DiagTrace,
+					Target:        strArg(args, "target", ""),
+					IPFamily:      strArg(args, "ip_family", ""),
+					MaxHops:       intArg(args, "max_hops", 24),
+					Queries:       intArg(args, "queries", 3),
+				})
+				if err != nil {
+					return nil, err
+				}
+				_ = c.audit.Record(ctx, nil, auditEvent{Action: "agent_diag_run", Actor: "mcp:" + k.Name, Target: "trace:" + res.Target, Detail: res.AgentName})
+				return res, nil
+			},
+		},
+		mcp.Tool{
+			Name:        "agents_ping",
+			Description: "由指定节点向外部目标或对端节点执行多包 Ping（自动 ICMP/TCP 回退），返回丢包率、Min/Avg/P50/P95/P99/Max/Jitter 与 TTL",
+			Scope:       apikey.ScopeAgentsWrite,
+			Group:       "agents",
+			GroupLabel:  "节点与测量",
+			InputSchema: objSchema(map[string]any{
+				"agent_id":        map[string]any{"type": "number", "description": "源节点 ID"},
+				"target":          map[string]any{"type": "string", "description": "目标 IP/域名（与 target_agent_id 二选一）"},
+				"target_agent_id": map[string]any{"type": "number", "description": "可选：目标节点 ID"},
+				"protocol":        map[string]any{"type": "string", "description": "可选：auto / icmp / tcp"},
+				"ip_family":       map[string]any{"type": "string", "description": "可选：auto / ipv4 / ipv6"},
+				"count":           map[string]any{"type": "number", "description": "可选：发包数，默认 8"},
+			}),
+			Call: func(ctx context.Context, k apikey.Key, args map[string]any) (any, error) {
+				agentID := int64(intArg(args, "agent_id", 0))
+				res, err := c.agentHub.RunDiag(ctx, agentID, agent.DiagRunRequest{
+					AgentID:       agentID,
+					TargetAgentID: int64(intArg(args, "target_agent_id", 0)),
+					Kind:          agent.DiagPing,
+					Target:        strArg(args, "target", ""),
+					Protocol:      strArg(args, "protocol", "auto"),
+					IPFamily:      strArg(args, "ip_family", ""),
+					Count:         intArg(args, "count", 8),
+				})
+				if err != nil {
+					return nil, err
+				}
+				_ = c.audit.Record(ctx, nil, auditEvent{Action: "agent_diag_run", Actor: "mcp:" + k.Name, Target: "ping:" + res.Target, Detail: res.AgentName})
+				return res, nil
+			},
+		},
+		mcp.Tool{
+			Name:        "agents_diag_tasks_list",
+			Description: "列出全部定时单节点/对端诊断监控任务（HTTP / DNS / DoT / DoH / PMTU / Ping / Trace）及其最新结果",
+			Scope:       apikey.ScopeAgentsRead,
+			Group:       "agents",
+			GroupLabel:  "节点与测量",
+			InputSchema: objSchema(map[string]any{}),
+			Call: func(ctx context.Context, _ apikey.Key, _ map[string]any) (any, error) {
+				return c.agents.ListDiagTasks(ctx)
+			},
+		},
+		mcp.Tool{
+			Name:        "agents_diag_task_create",
+			Description: "创建定时单节点或对端诊断任务（HTTP / DNS / DoT / DoH / PMTU / Ping / Trace）",
+			Scope:       apikey.ScopeAgentsWrite,
+			Group:       "agents",
+			GroupLabel:  "节点与测量",
+			InputSchema: objSchema(map[string]any{
+				"name":            map[string]any{"type": "string", "description": "任务名称"},
+				"agent_id":        map[string]any{"type": "number", "description": "执行节点 ID"},
+				"target_agent_id": map[string]any{"type": "number", "description": "可选：目标节点 ID（用于互 trace / ping / pmtu）"},
+				"kind":            map[string]any{"type": "string", "description": "http / dns / dot / doh / pmtu / ping / trace"},
+				"target":          map[string]any{"type": "string", "description": "目标 URL / 域名 / IP"},
+				"interval_sec":    map[string]any{"type": "number", "description": "周期秒数，默认 300"},
+				"ip_family":       map[string]any{"type": "string", "description": "可选：auto / ipv4 / ipv6"},
+				"protocol":        map[string]any{"type": "string", "description": "可选：h1 / h2 / h3 / udp / tcp / icmp"},
+				"server":          map[string]any{"type": "string", "description": "可选：DNS / DoT / DoH 解析器地址"},
+				"record_type":     map[string]any{"type": "string", "description": "可选：DNS 记录类型"},
+			}),
+			Call: func(ctx context.Context, k apikey.Key, args map[string]any) (any, error) {
+				created, err := c.agents.CreateDiagTask(ctx, agent.CreateDiagTaskInput{
+					Name:          strArg(args, "name", ""),
+					AgentID:       int64(intArg(args, "agent_id", 0)),
+					TargetAgentID: int64(intArg(args, "target_agent_id", 0)),
+					Kind:          strArg(args, "kind", ""),
+					Target:        strArg(args, "target", ""),
+					IntervalSec:   intArg(args, "interval_sec", 300),
+					Params: agent.DiagParams{
+						IPFamily:   strArg(args, "ip_family", ""),
+						Protocol:   strArg(args, "protocol", ""),
+						Server:     strArg(args, "server", ""),
+						RecordType: strArg(args, "record_type", ""),
+					},
+				})
+				if err != nil {
+					return nil, err
+				}
+				_ = c.audit.Record(ctx, nil, auditEvent{Action: "agent_diag_task_created", Actor: "mcp:" + k.Name, Target: created.Name, Detail: created.Kind})
+				return created, nil
+			},
+		},
+		mcp.Tool{
+			Name:        "agents_diag_task_toggle",
+			Description: "启停指定的定时诊断任务",
+			Scope:       apikey.ScopeAgentsWrite,
+			Group:       "agents",
+			GroupLabel:  "节点与测量",
+			InputSchema: objSchema(map[string]any{
+				"id":      map[string]any{"type": "number", "description": "诊断任务 ID"},
+				"enabled": map[string]any{"type": "boolean", "description": "true 启用 / false 暂停"},
+			}),
+			Call: func(ctx context.Context, k apikey.Key, args map[string]any) (any, error) {
+				id := int64(intArg(args, "id", 0))
+				en := boolArg(args, "enabled")
+				updated, err := c.agents.UpdateDiagTask(ctx, id, agent.UpdateDiagTaskInput{Enabled: &en})
+				if err != nil {
+					return nil, err
+				}
+				_ = c.audit.Record(ctx, nil, auditEvent{Action: "agent_diag_task_updated", Actor: "mcp:" + k.Name, Target: updated.Name, Detail: updated.Status})
+				return updated, nil
+			},
+		},
+		mcp.Tool{
+			Name:        "agents_diag_results_list",
+			Description: "查询最近单节点与即时诊断历史记录（含 Trace 跳点、PMTU 1200B 检测、DoT/DoH 解析与 Ping 统计）",
+			Scope:       apikey.ScopeAgentsRead,
+			Group:       "agents",
+			GroupLabel:  "节点与测量",
+			InputSchema: objSchema(map[string]any{
+				"task_id":  map[string]any{"type": "number", "description": "可选：按诊断任务 ID 筛选"},
+				"agent_id": map[string]any{"type": "number", "description": "可选：按节点 ID 筛选"},
+				"kind":     map[string]any{"type": "string", "description": "可选：http / dns / dot / doh / pmtu / ping / trace"},
+				"limit":    map[string]any{"type": "number", "description": "返回条数，默认 20"},
+			}),
+			Call: func(ctx context.Context, _ apikey.Key, args map[string]any) (any, error) {
+				items, err := c.agents.ListDiagResults(ctx, int64(intArg(args, "task_id", 0)), int64(intArg(args, "agent_id", 0)), strArg(args, "kind", ""), intArg(args, "limit", 20))
+				if err != nil {
+					return nil, err
+				}
+				return map[string]any{"count": len(items), "items": items}, nil
 			},
 		},
 	)
