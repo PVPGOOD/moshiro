@@ -14,6 +14,7 @@ export function TasksSection() {
   const [sourceID, setSourceID] = useState(0)
   const [targetID, setTargetID] = useState(0)
   const [protocol, setProtocol] = useState('all')
+  const [ipFamily, setIPFamily] = useState('auto')
   const [bidirectional, setBidirectional] = useState(true)
   const [intervalSec, setIntervalSec] = useState(300)
   const [durationSec, setDurationSec] = useState(10)
@@ -44,6 +45,7 @@ export function TasksSection() {
     setNotice('')
     setName('')
     setProtocol('all')
+    setIPFamily('auto')
     setBidirectional(true)
     setIntervalSec(300)
     setDurationSec(10)
@@ -81,6 +83,7 @@ export function TasksSection() {
         source_agent_id: sourceID,
         target_agent_id: targetID,
         protocol,
+        ip_family: ipFamily,
         bidirectional,
         interval_sec: intervalSec,
         duration_sec: durationSec,
@@ -144,7 +147,7 @@ export function TasksSection() {
       <div className="ui-section-head">
         <div>
           <h2>互测任务</h2>
-          <p className="ui-section-desc">配置节点之间的 HTTP/1.1、HTTP/2、HTTP/3 双向周期测量，采集 RTT 长尾与 TCP/QUIC 原始指标。</p>
+          <p className="ui-section-desc">配置节点之间的 H1 / H2 / H3 与 Raw TCP / Raw QUIC 双向周期测量，支持 IPv4/IPv6 双栈对比与连接状态机采集。</p>
         </div>
         <button type="button" className="button primary" disabled={nodes.length < 2} onClick={openCreate}>
           <Icon name="plus" size={16} />
@@ -186,7 +189,12 @@ export function TasksSection() {
                       <span className="traffic-muted"> {task.bidirectional ? '↔' : '→'} </span>
                       <code>{task.target_agent_name}</code>
                     </td>
-                    <td className="traffic-nowrap">{task.protocol_label}</td>
+                    <td className="traffic-nowrap">
+                      {task.protocol_label}
+                      {task.ip_family && task.ip_family !== 'auto' && (
+                        <span className="traffic-muted"> · {task.ip_family.toUpperCase()}</span>
+                      )}
+                    </td>
                     <td className="traffic-nowrap">{task.interval_sec > 0 ? `${task.interval_sec}s / ${task.duration_sec}s` : `手动 / ${task.duration_sec}s`}</td>
                     <td className="traffic-nowrap">{task.max_bytes_mb} MB</td>
                     <td><Badge tone={task.status_tone}>{task.status_label}</Badge></td>
@@ -238,11 +246,22 @@ export function TasksSection() {
               </select>
             </label>
           </div>
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: '0.85rem' }}>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: '0.85rem' }}>
             <label className="notify-field">
               <span>测量协议</span>
               <select value={protocol} onChange={e => setProtocol(e.target.value)}>
                 {data.protocol_options.map(opt => <option key={opt.code} value={opt.code}>{opt.label}</option>)}
+              </select>
+            </label>
+            <label className="notify-field">
+              <span>IP 协议族</span>
+              <select value={ipFamily} onChange={e => setIPFamily(e.target.value)}>
+                {(data.ip_family_options ?? [
+                  { code: 'auto', label: '自动' },
+                  { code: 'ipv4', label: 'IPv4' },
+                  { code: 'ipv6', label: 'IPv6' },
+                  { code: 'dual', label: 'IPv4 + IPv6 双栈' },
+                ]).map(opt => <option key={opt.code} value={opt.code}>{opt.label}</option>)}
               </select>
             </label>
             <label className="notify-switch" style={{ alignSelf: 'end', minBlockSize: '44px' }}>
@@ -319,22 +338,30 @@ export function TasksSection() {
                   <thead>
                     <tr>
                       <th>时间</th>
-                      <th>协议</th>
-                      <th>方向</th>
-                      <th>状态</th>
+                      <th>协议 / 栈</th>
+                      <th>状态机</th>
                       <th>RTT P50 / P99</th>
-                      <th>吞吐</th>
+                      <th>下载 / 上传</th>
+                      <th>传输指标</th>
                     </tr>
                   </thead>
                   <tbody>
                     {recentResults.slice(0, 12).map(r => (
                       <tr key={r.id}>
                         <td className="traffic-nowrap">{r.created_at ? formatLocalTime(r.created_at) : '—'}</td>
-                        <td><code>{r.protocol.toUpperCase()}</code></td>
-                        <td>{r.direction}</td>
-                        <td><Badge tone={r.success ? 'success' : 'danger'}>{r.success ? `${r.http_status || 200}` : (r.error_kind || '失败')}</Badge></td>
+                        <td className="traffic-nowrap"><code>{r.protocol.toUpperCase()}</code> · {(r.ip_family || 'ipv4').toUpperCase()}</td>
+                        <td className="traffic-nowrap">
+                          <Badge tone={r.success ? 'success' : 'danger'}>
+                            {r.success ? (r.final_state || `${r.http_status || 'ok'}`) : (r.error_kind || '失败')}
+                          </Badge>
+                        </td>
                         <td className="traffic-nowrap">{r.rtt_p50_ms ?? r.rtt_ms ?? 0} / {r.rtt_p99_ms ?? 0} ms</td>
-                        <td className="traffic-nowrap">{r.throughput_mbps} Mbps</td>
+                        <td className="traffic-nowrap">{r.throughput_mbps} / {r.upload_mbps ?? 0} Mbps</td>
+                        <td className="traffic-nowrap">
+                          {r.congestion_algo ? `${r.congestion_algo} ` : ''}
+                          {r.pmtu_bytes ? `PMTU ${r.pmtu_bytes}B ` : ''}
+                          {r.cwnd_bytes ? `CWND ${Math.round(r.cwnd_bytes / 1024)}KB` : '—'}
+                        </td>
                       </tr>
                     ))}
                   </tbody>
