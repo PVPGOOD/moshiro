@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/alexedwards/scs/v2"
+	"moshiro/backend/internal/agent"
 	"moshiro/backend/internal/apikey"
 	"moshiro/backend/internal/httpx"
 	"moshiro/backend/internal/mcp"
@@ -33,6 +34,8 @@ type Console struct {
 	traffic        *traffic.Store
 	notify         *notify.Service
 	apikeys        *apikey.Service
+	agents         *agent.Service
+	agentHub       *agent.Hub
 	mcp            *mcp.Server
 	mcpEnabled     atomic.Bool
 	sensitiveRules []traffic.SensitiveRule
@@ -92,7 +95,8 @@ func Open(path string, secureCookies bool) (*Console, error) {
 	sessions.Cookie.SameSite = http.SameSiteLaxMode
 	sessions.Cookie.Secure = secureCookies
 	sessions.Cookie.Persist = false
-	c := &Console{db: db, dbPath: path, members: members, audit: audit, system: sys, updater: upd, notify: notifier, apikeys: apikey.New(db), sessions: sessions}
+	agentSvc := agent.New(db)
+	c := &Console{db: db, dbPath: path, members: members, audit: audit, system: sys, updater: upd, notify: notifier, apikeys: apikey.New(db), agents: agentSvc, agentHub: agent.NewHub(agentSvc), sessions: sessions}
 	c.mcpEnabled.Store(true)
 	_, _ = db.Exec(`CREATE TABLE IF NOT EXISTS feature_flags (key TEXT PRIMARY KEY, value TEXT NOT NULL)`)
 	var rawEnabled string
@@ -232,9 +236,25 @@ func (c *Console) Mount(api *http.ServeMux) {
 		httpx.Endpoint{Method: "POST", Path: "/api/v1/admin/apikeys", Policy: httpx.Policy{Role: adminRole, RateLimit: httpx.RateWrite, StepUp: true, Sensitive: &httpx.Sensitive{Label: "创建密钥", Tone: "warning"}}, Handler: c.createAPIKey},
 		httpx.Endpoint{Method: "PATCH", Path: "/api/v1/admin/apikeys/{id}", Policy: httpx.Policy{Role: adminRole, RateLimit: httpx.RateWrite, StepUp: true, Sensitive: &httpx.Sensitive{Label: "更新密钥", Tone: "warning"}}, Handler: c.updateAPIKey},
 		httpx.Endpoint{Method: "DELETE", Path: "/api/v1/admin/apikeys/{id}", Policy: httpx.Policy{Role: adminRole, RateLimit: httpx.RateWrite, StepUp: true, Sensitive: &httpx.Sensitive{Label: "吊销密钥", Tone: "danger"}}, Handler: c.revokeAPIKey},
+		// Public display endpoint (strictly sanitized, no IPs/ports/credentials)
+		httpx.Endpoint{Method: "GET", Path: "/api/v1/display/agents", Policy: httpx.Policy{RateLimit: httpx.RateRead}, Handler: c.listDisplayAgents},
+		// Agent enrollment & admin management
+		httpx.Endpoint{Method: "POST", Path: "/api/v1/agent/enroll", Policy: httpx.Policy{RateLimit: httpx.RateAuthStrict, Sensitive: &httpx.Sensitive{Label: "节点认领", Tone: "warning"}}, Handler: c.enrollAgent},
+		httpx.Endpoint{Method: "GET", Path: "/api/v1/admin/agents", Policy: httpx.Policy{Role: adminRole}, Handler: c.listAgents},
+		httpx.Endpoint{Method: "POST", Path: "/api/v1/admin/agents", Policy: httpx.Policy{Role: adminRole, RateLimit: httpx.RateWrite, StepUp: true, Sensitive: &httpx.Sensitive{Label: "创建节点", Tone: "warning"}}, Handler: c.createAgent},
+		httpx.Endpoint{Method: "PATCH", Path: "/api/v1/admin/agents/{id}", Policy: httpx.Policy{Role: adminRole, RateLimit: httpx.RateWrite, StepUp: true, Sensitive: &httpx.Sensitive{Label: "更新节点", Tone: "warning"}}, Handler: c.updateAgent},
+		httpx.Endpoint{Method: "POST", Path: "/api/v1/admin/agents/{id}/token", Policy: httpx.Policy{Role: adminRole, RateLimit: httpx.RateWrite, StepUp: true, Sensitive: &httpx.Sensitive{Label: "签发节点令牌", Tone: "warning"}}, Handler: c.rotateAgentToken},
+		httpx.Endpoint{Method: "DELETE", Path: "/api/v1/admin/agents/{id}", Policy: httpx.Policy{Role: adminRole, RateLimit: httpx.RateWrite, StepUp: true, Sensitive: &httpx.Sensitive{Label: "删除节点", Tone: "danger"}}, Handler: c.deleteAgent},
+		httpx.Endpoint{Method: "GET", Path: "/api/v1/admin/agent-tasks", Policy: httpx.Policy{Role: adminRole}, Handler: c.listAgentTasks},
+		httpx.Endpoint{Method: "POST", Path: "/api/v1/admin/agent-tasks", Policy: httpx.Policy{Role: adminRole, RateLimit: httpx.RateWrite, StepUp: true, Sensitive: &httpx.Sensitive{Label: "创建互测任务", Tone: "info"}}, Handler: c.createAgentTask},
+		httpx.Endpoint{Method: "PATCH", Path: "/api/v1/admin/agent-tasks/{id}", Policy: httpx.Policy{Role: adminRole, RateLimit: httpx.RateWrite, StepUp: true, Sensitive: &httpx.Sensitive{Label: "更新互测任务", Tone: "info"}}, Handler: c.updateAgentTask},
+		httpx.Endpoint{Method: "DELETE", Path: "/api/v1/admin/agent-tasks/{id}", Policy: httpx.Policy{Role: adminRole, RateLimit: httpx.RateWrite, StepUp: true, Sensitive: &httpx.Sensitive{Label: "删除互测任务", Tone: "warning"}}, Handler: c.deleteAgentTask},
+		httpx.Endpoint{Method: "GET", Path: "/api/v1/admin/agent-results", Policy: httpx.Policy{Role: adminRole}, Handler: c.listAgentResults},
 		httpx.Endpoint{Method: "GET", Path: "/api/v1/admin/mcp/info", Policy: httpx.Policy{Role: adminRole}, Handler: c.mcpInfo},
 		httpx.Endpoint{Method: "PATCH", Path: "/api/v1/admin/mcp/config", Policy: httpx.Policy{Role: adminRole, RateLimit: httpx.RateWrite, StepUp: true, Sensitive: &httpx.Sensitive{Label: "MCP 开关", Tone: "warning"}}, Handler: c.setMCPConfig},
 	)
+	api.HandleFunc("GET /api/v1/agent/install/{token}", c.agentInstallScript)
+	api.HandleFunc("GET /api/v1/agent/connect", c.agentHub.HandleConnect)
 	api.Handle("/api/v1/mcp", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if !c.mcpEnabled.Load() {
 			w.Header().Set("Content-Type", "application/json; charset=utf-8")

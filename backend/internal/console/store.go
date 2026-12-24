@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 
+	"moshiro/backend/internal/agent"
 	"moshiro/backend/internal/apikey"
 	"moshiro/backend/internal/logging"
 	"moshiro/backend/internal/notify"
@@ -45,16 +46,24 @@ var auditActionLabels = map[string]string{
 	"api_key_revoked":           "吊销 API Key",
 	"mcp_config_updated":        "更新 MCP 开关",
 	"mcp_tool_called":           "MCP 调用",
+	"agent_created":             "创建节点",
+	"agent_enrolled":            "节点认领成功",
+	"agent_updated":             "更新节点配置",
+	"agent_token_rotated":       "重签节点令牌",
+	"agent_deleted":             "删除节点",
+	"agent_task_created":        "创建互测任务",
+	"agent_task_updated":        "更新互测任务",
+	"agent_task_deleted":        "删除互测任务",
 	"role_changed":              "变更角色",
 }
 
 func actionTone(action string) string {
 	switch action {
-	case "login", "registered", "system_initialized":
+	case "login", "registered", "system_initialized", "agent_enrolled":
 		return "success"
-	case "login_failed", "sensitive_request_blocked", "member_deleted", "update_rolled_back", "api_key_revoked":
+	case "login_failed", "sensitive_request_blocked", "member_deleted", "update_rolled_back", "api_key_revoked", "agent_deleted":
 		return "danger"
-	case "register_failed", "update_applied", "password_changed", "notify_updated", "api_key_created", "api_key_updated", "mcp_config_updated":
+	case "register_failed", "update_applied", "password_changed", "notify_updated", "api_key_created", "api_key_updated", "mcp_config_updated", "agent_created", "agent_updated", "agent_token_rotated", "agent_task_deleted":
 		return "warning"
 	default:
 		return "info"
@@ -174,7 +183,7 @@ func openStore(path string) (*sql.DB, error) {
 		return nil, err
 	}
 	db.SetMaxOpenConns(1)
-	if _, err := db.Exec(`PRAGMA busy_timeout = 5000; PRAGMA journal_mode = WAL;` + memberSchema + auditSchema + system.Schema + sessionSchema + notify.Schema + apikey.Schema); err != nil {
+	if _, err := db.Exec(`PRAGMA busy_timeout = 5000; PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;` + memberSchema + auditSchema + system.Schema + sessionSchema + notify.Schema + apikey.Schema + agent.Schema + agent.ResultsSchema); err != nil {
 		db.Close()
 		return nil, err
 	}
@@ -232,6 +241,40 @@ func migrateStore(db *sql.DB) error {
 	}
 	if version < 6 {
 		if _, err := tx.Exec(apikey.Schema + `PRAGMA user_version = 6;`); err != nil {
+			return err
+		}
+	}
+	if version < 7 {
+		if _, err := tx.Exec(agent.Schema + agent.ResultsSchema + `PRAGMA user_version = 7;`); err != nil {
+			return err
+		}
+	}
+	if version < 8 {
+		existing := make(map[string]bool)
+		rows, err := tx.Query(`PRAGMA table_info(agent_nodes)`)
+		if err != nil {
+			return err
+		}
+		for rows.Next() {
+			var cid int
+			var name, ctype string
+			var notnull, pk int
+			var dflt sql.NullString
+			if err := rows.Scan(&cid, &name, &ctype, &notnull, &dflt, &pk); err != nil {
+				rows.Close()
+				return err
+			}
+			existing[name] = true
+		}
+		rows.Close()
+		for _, col := range []string{"build_time", "go_version", "runtime_mode"} {
+			if !existing[col] {
+				if _, err := tx.Exec(`ALTER TABLE agent_nodes ADD COLUMN ` + col + ` TEXT NOT NULL DEFAULT ''`); err != nil {
+					return err
+				}
+			}
+		}
+		if _, err := tx.Exec(`PRAGMA user_version = 8;`); err != nil {
 			return err
 		}
 	}

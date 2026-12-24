@@ -8,6 +8,8 @@ const (
 	ScopeUpdateWrite  = "update:write"
 	ScopeNotifyRead   = "notify:read"
 	ScopeNotifyWrite  = "notify:write"
+	ScopeAgentsRead   = "agents:read"
+	ScopeAgentsWrite  = "agents:write"
 
 	PresetReadonly = "readonly"
 	PresetAll      = "all"
@@ -36,7 +38,9 @@ func ScopeOptions() []ScopeOption {
 		{Code: ScopeUpdateRead, Label: "查看与检查更新", Group: "update", GroupLabel: "更新与回滚", ReadOnly: true},
 		{Code: ScopeUpdateWrite, Label: "执行更新与回滚", Group: "update", GroupLabel: "更新与回滚", ReadOnly: false},
 		{Code: ScopeNotifyRead, Label: "查看通知配置", Group: "notify", GroupLabel: "通知渠道", ReadOnly: true},
-		{Code: ScopeNotifyWrite, Label: "测试通知与清队列", Group: "notify", GroupLabel: "通知渠道", ReadOnly: false},
+		{Code: ScopeNotifyWrite, Label: "管理通知与订阅", Group: "notify", GroupLabel: "通知渠道", ReadOnly: false},
+		{Code: ScopeAgentsRead, Label: "查看节点、任务与结果", Group: "agents", GroupLabel: "节点与测量", ReadOnly: true},
+		{Code: ScopeAgentsWrite, Label: "部署、配置节点与任务", Group: "agents", GroupLabel: "节点与测量", ReadOnly: false},
 	}
 }
 
