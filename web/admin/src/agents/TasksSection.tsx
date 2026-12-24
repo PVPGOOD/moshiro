@@ -1,20 +1,25 @@
 import { useEffect, useState, type FormEvent } from 'react'
-import { api, errorMessage, type AgentNode, type AgentTask, type AgentTaskListView } from '../api'
+import { api, errorMessage, type AgentNode, type AgentProbeReport, type AgentTask, type AgentTaskListView, type ProbeCompareSummary } from '../api'
 import { Badge, EmptyState, Icon, Modal, PaginationBar } from '../components'
+import { formatLocalTime } from '../time'
 
 export function TasksSection() {
   const [data, setData] = useState<AgentTaskListView | null>(null)
   const [nodes, setNodes] = useState<AgentNode[]>([])
   const [createOpen, setCreateOpen] = useState(false)
+  const [inspectTask, setInspectTask] = useState<AgentTask | null>(null)
+  const [compare, setCompare] = useState<ProbeCompareSummary | null>(null)
+  const [recentResults, setRecentResults] = useState<AgentProbeReport[]>([])
   const [name, setName] = useState('')
   const [sourceID, setSourceID] = useState(0)
   const [targetID, setTargetID] = useState(0)
-  const [protocol, setProtocol] = useState('both')
+  const [protocol, setProtocol] = useState('all')
   const [bidirectional, setBidirectional] = useState(true)
   const [intervalSec, setIntervalSec] = useState(300)
   const [durationSec, setDurationSec] = useState(10)
   const [maxBytesMB, setMaxBytesMB] = useState(64)
   const [busy, setBusy] = useState(false)
+  const [notice, setNotice] = useState('')
   const [error, setError] = useState('')
 
   useEffect(() => {
@@ -36,8 +41,9 @@ export function TasksSection() {
 
   function openCreate() {
     setError('')
+    setNotice('')
     setName('')
-    setProtocol('both')
+    setProtocol('all')
     setBidirectional(true)
     setIntervalSec(300)
     setDurationSec(10)
@@ -47,6 +53,22 @@ export function TasksSection() {
       setTargetID(nodes[1].id)
     }
     setCreateOpen(true)
+  }
+
+  async function openInspect(task: AgentTask) {
+    setInspectTask(task)
+    setCompare(null)
+    setRecentResults([])
+    try {
+      const [cmp, raw] = await Promise.all([
+        api.agentResultsCompare(task.id, 24),
+        api.agentResults(task.id, 20),
+      ])
+      setCompare(cmp)
+      setRecentResults(raw.items)
+    } catch (err) {
+      setError(errorMessage(err))
+    }
   }
 
   async function submitCreate(event: FormEvent<HTMLFormElement>) {
@@ -66,6 +88,20 @@ export function TasksSection() {
       })
       setData(prev => prev ? { ...prev, items: [created, ...prev.items] } : prev)
       setCreateOpen(false)
+    } catch (err) {
+      setError(errorMessage(err))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function runNow(task: AgentTask) {
+    setBusy(true)
+    setError('')
+    setNotice('')
+    try {
+      const res = await api.runAgentTask(task.id)
+      setNotice(`已调度 ${task.name}（${res.directions.join(' / ')} · ${res.protocols.map(p => p.toUpperCase()).join('/')}），结果将在数秒后上报。`)
     } catch (err) {
       setError(errorMessage(err))
     } finally {
@@ -108,7 +144,7 @@ export function TasksSection() {
       <div className="ui-section-head">
         <div>
           <h2>互测任务</h2>
-          <p className="ui-section-desc">配置节点之间的 TCP / QUIC 双向周期测量任务。</p>
+          <p className="ui-section-desc">配置节点之间的 HTTP/1.1、HTTP/2、HTTP/3 双向周期测量，采集 RTT 长尾与 TCP/QUIC 原始指标。</p>
         </div>
         <button type="button" className="button primary" disabled={nodes.length < 2} onClick={openCreate}>
           <Icon name="plus" size={16} />
@@ -123,6 +159,7 @@ export function TasksSection() {
         </div>
       )}
 
+      {notice && <p className="notice" role="status">{notice}</p>}
       {error && <p className="error" role="alert">{error}</p>}
 
       <div className="ui-table-card">
@@ -155,6 +192,8 @@ export function TasksSection() {
                     <td><Badge tone={task.status_tone}>{task.status_label}</Badge></td>
                     <td className="is-num">
                       <div className="row-actions" style={{ justifyContent: 'flex-end' }}>
+                        <button type="button" className="button secondary" disabled={busy} onClick={() => void runNow(task)}>立即测</button>
+                        <button type="button" className="button secondary" onClick={() => void openInspect(task)}>结果</button>
                         <button type="button" className="button secondary" disabled={busy} onClick={() => void toggleTask(task)}>
                           {task.enabled ? '暂停' : '启用'}
                         </button>
@@ -183,7 +222,7 @@ export function TasksSection() {
         <form className="notify-form" onSubmit={submitCreate}>
           <label className="notify-field">
             <span>任务名称</span>
-            <input required maxLength={80} placeholder="例如：HK ↔ Tokyo" value={name} onChange={e => setName(e.target.value)} />
+            <input required maxLength={80} placeholder="例如：Win ↔ WSL" value={name} onChange={e => setName(e.target.value)} />
           </label>
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: '0.85rem' }}>
             <label className="notify-field">
@@ -233,6 +272,77 @@ export function TasksSection() {
             </button>
           </div>
         </form>
+      </Modal>
+
+      <Modal open={inspectTask !== null} title={inspectTask ? `H1/H2/H3 对比与原始结果：${inspectTask.name}` : '探测结果'} size="wide" onClose={() => setInspectTask(null)}>
+        {inspectTask && (
+          <div className="ui-stack">
+            <p className="about-hint">最近 24 小时统计（亦可通过 MCP <code>agents_probe_compare</code> 与 <code>agents_results_list</code> 获取完整样本）。</p>
+            {compare && compare.groups.length > 0 ? (
+              <div className="traffic-table-wrap">
+                <table className="traffic-table">
+                  <thead>
+                    <tr>
+                      <th>协议</th>
+                      <th>方向 / 栈</th>
+                      <th>成功率</th>
+                      <th>建连 / TTFB</th>
+                      <th>RTT P50 / P95 / P99</th>
+                      <th>长尾比</th>
+                      <th>吞吐</th>
+                      <th>重传 / 丢包</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {compare.groups.map(g => (
+                      <tr key={`${g.protocol}-${g.ip_family}-${g.direction}`}>
+                        <td><strong>{g.protocol_label}</strong></td>
+                        <td className="traffic-nowrap">{g.direction} · {(g.ip_family || 'ipv4').toUpperCase()}</td>
+                        <td>{g.success_rate}% ({g.success_runs}/{g.runs})</td>
+                        <td className="traffic-nowrap">{g.avg_connect_ms} / {g.avg_ttfb_ms} ms</td>
+                        <td className="traffic-nowrap">{g.rtt_p50_ms} / {g.rtt_p95_ms} / {g.rtt_p99_ms} ms</td>
+                        <td>{g.tail_ratio}x</td>
+                        <td className="traffic-nowrap">{g.avg_throughput_mbps} Mbps</td>
+                        <td className="traffic-nowrap">{g.total_retransmits} / {(g.avg_loss_rate * 100).toFixed(2)}%</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            ) : (
+              <EmptyState title="暂无对比数据" description="点击「立即测」触发一次双向探测后即可查看 H1/H2/H3 对比。" />
+            )}
+
+            {recentResults.length > 0 && (
+              <div className="traffic-table-wrap">
+                <table className="traffic-table">
+                  <thead>
+                    <tr>
+                      <th>时间</th>
+                      <th>协议</th>
+                      <th>方向</th>
+                      <th>状态</th>
+                      <th>RTT P50 / P99</th>
+                      <th>吞吐</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {recentResults.slice(0, 12).map(r => (
+                      <tr key={r.id}>
+                        <td className="traffic-nowrap">{r.created_at ? formatLocalTime(r.created_at) : '—'}</td>
+                        <td><code>{r.protocol.toUpperCase()}</code></td>
+                        <td>{r.direction}</td>
+                        <td><Badge tone={r.success ? 'success' : 'danger'}>{r.success ? `${r.http_status || 200}` : (r.error_kind || '失败')}</Badge></td>
+                        <td className="traffic-nowrap">{r.rtt_p50_ms ?? r.rtt_ms ?? 0} / {r.rtt_p99_ms ?? 0} ms</td>
+                        <td className="traffic-nowrap">{r.throughput_mbps} Mbps</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+        )}
       </Modal>
     </div>
   )

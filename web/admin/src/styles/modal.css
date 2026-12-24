@@ -12,17 +12,66 @@
 }
 
 .modal-dialog {
-  inline-size: min(100%, 26rem);
+  inline-size: min(100%, 27rem);
   max-block-size: calc(100svh - 2.5rem);
-  overflow: auto;
+  overflow-x: hidden;
+  overflow-y: auto;
   padding: 1.5rem;
   background: var(--md-sys-color-surface);
-  border: 1px solid var(--md-sys-color-outline-variant);
-  border-radius: var(--md-sys-shape-xl);
+  border: 1px solid color-mix(in srgb, var(--md-sys-color-outline-variant) 80%, transparent);
+  border-radius: var(--md-sys-shape-lg);
   box-shadow: var(--md-sys-elevation-2);
 }
 .modal-dialog.modal-wide {
-  inline-size: min(100%, 56rem);
+  inline-size: min(100%, 48rem);
+}
+.modal-dialog .perm-checks {
+  display: flex;
+  flex-wrap: wrap;
+}
+
+.toggle-list {
+  display: grid;
+  border: 1px solid color-mix(in srgb, var(--md-sys-color-outline-variant) 80%, transparent);
+  border-radius: var(--md-sys-shape-md);
+  overflow: hidden;
+}
+.toggle-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 0.68rem 0.9rem;
+  background: var(--md-sys-color-surface);
+  cursor: pointer;
+  transition: background-color 140ms ease;
+}
+.toggle-row + .toggle-row {
+  border-block-start: 1px solid color-mix(in srgb, var(--md-sys-color-outline-variant) 75%, transparent);
+}
+.toggle-row:hover {
+  background: var(--md-sys-color-surface-container-low);
+}
+.toggle-row-text {
+  display: grid;
+  gap: 0.1rem;
+  min-inline-size: 0;
+}
+.toggle-row-title {
+  font-size: 0.875rem;
+  font-weight: 500;
+  color: var(--md-sys-color-on-surface);
+}
+.toggle-row-desc {
+  font-size: 0.78rem;
+  color: var(--md-sys-color-on-surface-variant);
+}
+.toggle-row input[type='checkbox'] {
+  flex: none;
+  inline-size: 1rem;
+  block-size: 1rem;
+  margin: 0;
+  accent-color: var(--md-sys-color-primary);
 }
 
 .modal-header {

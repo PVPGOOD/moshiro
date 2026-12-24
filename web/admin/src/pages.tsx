@@ -4,18 +4,7 @@ import { AnimatePresence, motion } from 'motion/react'
 import { formatLocalTime } from './time'
 import { api, errorMessage, type Member, type Role } from './api'
 import { Badge, EmptyState, Icon, MetricSummaryCard, Modal, PaginationBar, SegmentedControl, SubNavLayout, type SubNavGroup } from './components'
-
-export const pageMotion = {
-  initial: { opacity: 0, y: 7 },
-  animate: { opacity: 1, y: 0 },
-  exit: { opacity: 0, y: -5 },
-}
-
-const stepMotion = {
-  initial: { opacity: 0, x: 8 },
-  animate: { opacity: 1, x: 0 },
-  exit: { opacity: 0, x: -8 },
-}
+import { pageMotion, stepMotion } from '@shared/motion'
 
 export function SetupPage({ onInitialized }: { onInitialized: (member: Member) => void }) {
   const navigate = useNavigate()
@@ -24,10 +13,17 @@ export function SetupPage({ onInitialized }: { onInitialized: (member: Member) =
   const [adminOrigin, setAdminOrigin] = useState('')
   const [displayOrigin, setDisplayOrigin] = useState('')
   const [username, setUsername] = useState('')
-  const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
+  const [confirmPassword, setConfirmPassword] = useState('')
+  const [email, setEmail] = useState('')
   const [pending, setPending] = useState(false)
   const [problem, setProblem] = useState('')
+
+  const length = [...password].length
+  const hasLetter = /\p{L}/u.test(password)
+  const hasDigit = /\p{Nd}/u.test(password)
+  const passwordValid = length >= 8 && hasLetter && hasDigit
+  const confirmMismatch = confirmPassword.length > 0 && confirmPassword !== password
 
   function nextStep(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -41,6 +37,14 @@ export function SetupPage({ onInitialized }: { onInitialized: (member: Member) =
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
+    if (!passwordValid) {
+      setProblem('密码至少 8 位，需包含字母和数字。')
+      return
+    }
+    if (password !== confirmPassword) {
+      setProblem('两次输入的密码不一致。')
+      return
+    }
     setProblem('')
     setPending(true)
     try {
@@ -62,11 +66,6 @@ export function SetupPage({ onInitialized }: { onInitialized: (member: Member) =
       setPending(false)
     }
   }
-
-  const length = [...password].length
-  const hasLetter = /\p{L}/u.test(password)
-  const hasDigit = /\p{Nd}/u.test(password)
-  const passwordValid = length >= 8 && hasLetter && hasDigit
 
   return (
     <motion.main className="auth-page" {...pageMotion}>
@@ -109,9 +108,6 @@ export function SetupPage({ onInitialized }: { onInitialized: (member: Member) =
               <label htmlFor="username">用户名</label>
               <input id="username" name="username" autoComplete="username" required maxLength={32}
                 pattern="[A-Za-z0-9_]{3,32}" value={username} onChange={event => setUsername(event.target.value)} />
-              <label htmlFor="email">邮箱</label>
-              <input id="email" name="email" type="email" autoComplete="email" required maxLength={254}
-                value={email} onChange={event => setEmail(event.target.value)} />
               <label htmlFor="password">密码</label>
               <input id="password" name="password" type="password" required minLength={8} maxLength={128}
                 autoComplete="new-password" aria-describedby="setup-password-hint"
@@ -119,6 +115,17 @@ export function SetupPage({ onInitialized }: { onInitialized: (member: Member) =
               <p className="field-hint" id="setup-password-hint" data-ok={passwordValid}>
                 {passwordValid ? '密码符合要求。' : '至少 8 位，需包含字母和数字。'}
               </p>
+              <label htmlFor="confirm_password">重复密码</label>
+              <input id="confirm_password" name="confirm_password" type="password" required minLength={8} maxLength={128}
+                autoComplete="new-password" aria-invalid={confirmMismatch || undefined}
+                aria-describedby={confirmMismatch ? 'setup-confirm-hint' : undefined}
+                value={confirmPassword} onChange={event => setConfirmPassword(event.target.value)} />
+              {confirmMismatch && (
+                <p className="field-hint" id="setup-confirm-hint" data-error="true">两次输入的密码不一致。</p>
+              )}
+              <label htmlFor="email">邮箱</label>
+              <input id="email" name="email" type="email" autoComplete="email" required maxLength={254}
+                value={email} onChange={event => setEmail(event.target.value)} />
               {problem && <p className="error" role="alert">{problem}</p>}
               <div className="setup-actions">
                 <button className="button secondary" type="button" disabled={pending} onClick={() => {

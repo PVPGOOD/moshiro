@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { AnimatePresence, motion } from 'motion/react'
+import { sectionMotion } from '@shared/motion'
 import { api, errorMessage, type BuildInfo, type RuntimeInfo, type SystemState, type UpdateSnapshot } from '../api'
 import { VersionSection } from './VersionSection'
 import { UpdateSection, type UpdateAction } from './UpdateSection'
@@ -182,21 +183,11 @@ export function AboutPage() {
         <div className="about-content">
           <AnimatePresence mode="wait">
             {section === 'version' ? (
-              <motion.div
-                key="version"
-                initial={{ opacity: 0, y: 4 }}
-                animate={{ opacity: 1, y: 0 }}
-                exit={{ opacity: 0, y: -4 }}
-              >
+              <motion.div key="version" {...sectionMotion}>
                 <VersionSection build={build} runtime={runtime} state={state} stateLabel={stateLabel} />
               </motion.div>
             ) : (
-              <motion.div
-                key="update"
-                initial={{ opacity: 0, y: 4 }}
-                animate={{ opacity: 1, y: 0 }}
-                exit={{ opacity: 0, y: -4 }}
-              >
+              <motion.div key="update" {...sectionMotion}>
                 <UpdateSection
                   currentVersion={build?.version}
                   update={update}

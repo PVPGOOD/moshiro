@@ -4,6 +4,7 @@ export type ThemeOption = {
   code: ThemePalette
   label: string
   description: string
+  dotColor: string
   swatches: readonly [string, string, string]
 }
 
@@ -12,18 +13,21 @@ export const THEME_OPTIONS: readonly ThemeOption[] = [
     code: 'neutral',
     label: '纯净中性白',
     description: '纯白表面配中性灰阶与极细描边',
+    dotColor: '#fafafa',
     swatches: ['#fafafa', '#e8e8e8', '#171717'],
   },
   {
     code: 'cool',
     label: '微冷白',
     description: '淡冷灰表面层级，视觉清透克制',
+    dotColor: '#eef1f5',
     swatches: ['#f8f9fa', '#e5e8ec', '#1a1c1e'],
   },
   {
     code: 'warm',
     label: '微暖纸白',
     description: '柔和纸面灰白，降低长时阅读对比度',
+    dotColor: '#f3f1eb',
     swatches: ['#f7f7f5', '#e8e6e0', '#1c1917'],
   },
 ] as const

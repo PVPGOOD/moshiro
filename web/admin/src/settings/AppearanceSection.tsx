@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { Badge, Card } from '../components'
-import { THEME_OPTIONS, applyTheme, getStoredTheme, type ThemePalette } from '../theme'
+import { THEME_OPTIONS, applyTheme, getStoredTheme, type ThemePalette } from '@shared/theme'
 
 export function AppearanceSection() {
   const [current, setCurrent] = useState<ThemePalette>(getStoredTheme)
