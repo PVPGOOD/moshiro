@@ -1,10 +1,13 @@
 package probe
 
 import (
+	"bytes"
 	"context"
 	"crypto/subtle"
 	"crypto/tls"
+	"encoding/binary"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"strconv"
@@ -12,6 +15,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/quic-go/quic-go"
 	"github.com/quic-go/quic-go/http3"
 )
 
@@ -23,8 +27,9 @@ type authGrant struct {
 	maxBytes int64
 }
 
-// Server hosts token-gated dual-stack HTTP/1.1, HTTP/2 (TLS/TCP), and HTTP/3 (QUIC/UDP)
-// probe endpoints, supporting live reconfiguration when Backend pushes config.sync.
+// Server hosts token-gated dual-stack TCP (Raw TCP + TLS H1/H2) and UDP
+// (HTTP/3 + Raw QUIC + PMTU echo) probe endpoints on a single port,
+// supporting live reconfiguration when Backend pushes config.sync.
 type Server struct {
 	mu        sync.RWMutex
 	port      int
@@ -33,10 +38,16 @@ type Server struct {
 	ready     bool
 	lastErr   string
 
-	tcpLn  net.Listener
-	httpS  *http.Server
-	udpPC  net.PacketConn
-	h3S    *http3.Server
+	rawTCPLn  net.Listener
+	tlsChanLn *chanListener
+	httpS     *http.Server
+
+	udpPC     net.PacketConn
+	quicTr    *quic.Transport
+	quicLn    *quic.Listener
+	h3S       *http3.Server
+	udpCancel context.CancelFunc
+
 	grants map[string]authGrant
 }
 
@@ -94,7 +105,8 @@ func (s *Server) Ready() (ready bool, boundPort int, lastErr string) {
 	return s.ready, s.boundPort, s.lastErr
 }
 
-// Reconfigure binds or rebinds dual-stack TCP (H1/H2) and UDP (H3) listeners on port.
+// Reconfigure binds or rebinds dual-stack TCP (Raw TCP + H1/H2) and UDP
+// (H3 + Raw QUIC + PMTU echo) listeners on port.
 // Passing port == 0 lets the OS assign an ephemeral port (useful for unit tests).
 func (s *Server) Reconfigure(port int, protocols []string) error {
 	s.mu.Lock()
@@ -106,7 +118,7 @@ func (s *Server) Reconfigure(port int, protocols []string) error {
 	wantTCP := false
 	wantH2 := false
 	wantH1 := false
-	wantH3 := false
+	wantUDP := false
 	for _, p := range protocols {
 		switch strings.ToLower(strings.TrimSpace(p)) {
 		case ProtocolH1:
@@ -115,15 +127,16 @@ func (s *Server) Reconfigure(port int, protocols []string) error {
 		case ProtocolH2:
 			wantTCP = true
 			wantH2 = true
-		case ProtocolH3:
-			wantH3 = true
+		case ProtocolTCP:
+			wantTCP = true
+		case ProtocolH3, ProtocolQUIC:
+			wantUDP = true
 		}
 	}
-	if !wantTCP && !wantH3 {
-		wantTCP, wantH1, wantH2, wantH3 = true, true, true, true
+	if !wantTCP && !wantUDP {
+		wantTCP, wantH1, wantH2, wantUDP = true, true, true, true
 	}
 
-	// Skip rebind if port & protocols are unchanged and already ready.
 	if s.ready && port != 0 && s.port == port && sameStringSet(s.protocols, protocols) {
 		return nil
 	}
@@ -144,7 +157,7 @@ func (s *Server) Reconfigure(port int, protocols []string) error {
 		if wantH2 {
 			alpn = append(alpn, "h2")
 		}
-		if wantH1 {
+		if wantH1 || (!wantH1 && !wantH2) {
 			alpn = append(alpn, "http/1.1")
 		}
 		tlsCfg, err := GenerateSelfSignedTLS(alpn)
@@ -158,7 +171,7 @@ func (s *Server) Reconfigure(port int, protocols []string) error {
 				if ta, ok := ln.Addr().(*net.TCPAddr); ok {
 					boundPort = ta.Port
 				}
-				tlsLn := tls.NewListener(ln, tlsCfg)
+				chanLn := newChanListener(ln.Addr())
 				srv := &http.Server{
 					Handler:           handler,
 					TLSConfig:         tlsCfg,
@@ -168,18 +181,20 @@ func (s *Server) Reconfigure(port int, protocols []string) error {
 				if !wantH2 {
 					srv.TLSNextProto = make(map[string]func(*http.Server, *tls.Conn, http.Handler))
 				}
-				s.tcpLn = tlsLn
+				s.rawTCPLn = ln
+				s.tlsChanLn = chanLn
 				s.httpS = srv
-				go func() { _ = srv.Serve(tlsLn) }()
+				go func() { _ = srv.Serve(chanLn) }()
+				go s.acceptTCPMux(ln, chanLn, tlsCfg)
 			}
 		}
 	}
 
-	if wantH3 {
+	if wantUDP {
 		udpAddr := fmt.Sprintf(":%d", boundPort)
-		h3TLS, err := GenerateSelfSignedTLS([]string{http3.NextProtoH3})
+		qTLS, err := GenerateSelfSignedTLS([]string{http3.NextProtoH3})
 		if err != nil {
-			errs = append(errs, fmt.Sprintf("h3 tls: %v", err))
+			errs = append(errs, fmt.Sprintf("quic tls: %v", err))
 		} else {
 			pc, err := net.ListenPacket("udp", udpAddr)
 			if err != nil {
@@ -188,13 +203,31 @@ func (s *Server) Reconfigure(port int, protocols []string) error {
 				if ua, ok := pc.LocalAddr().(*net.UDPAddr); ok && boundPort == 0 {
 					boundPort = ua.Port
 				}
-				h3Srv := &http3.Server{
-					Handler:   handler,
-					TLSConfig: h3TLS,
+				tr := &quic.Transport{Conn: pc}
+				qCfg := &quic.Config{
+					HandshakeIdleTimeout: 5 * time.Second,
+					MaxIdleTimeout:       20 * time.Second,
+					EnableDatagrams:      true,
 				}
-				s.udpPC = pc
-				s.h3S = h3Srv
-				go func() { _ = h3Srv.Serve(pc) }()
+				qLn, err := tr.Listen(qTLS, qCfg)
+				if err != nil {
+					_ = tr.Close()
+					_ = pc.Close()
+					errs = append(errs, fmt.Sprintf("quic listen %s: %v", udpAddr, err))
+				} else {
+					h3Srv := &http3.Server{
+						Handler:   handler,
+						TLSConfig: qTLS,
+					}
+					uctx, ucancel := context.WithCancel(context.Background())
+					s.udpPC = pc
+					s.quicTr = tr
+					s.quicLn = qLn
+					s.h3S = h3Srv
+					s.udpCancel = ucancel
+					go s.acceptQUICMux(uctx, qLn, h3Srv)
+					go s.servePMTUEcho(uctx, tr)
+				}
 			}
 		}
 	}
@@ -202,12 +235,87 @@ func (s *Server) Reconfigure(port int, protocols []string) error {
 	s.boundPort = boundPort
 	if len(errs) > 0 {
 		s.lastErr = strings.Join(errs, "; ")
-		// Mark ready if at least one requested listener succeeded, while still reporting lastErr for degraded visibility.
-		s.ready = s.tcpLn != nil || s.udpPC != nil
+		s.ready = s.rawTCPLn != nil || s.quicLn != nil
 		return fmt.Errorf("%s", s.lastErr)
 	}
-	s.ready = s.tcpLn != nil || s.udpPC != nil
+	s.ready = s.rawTCPLn != nil || s.quicLn != nil
 	return nil
+}
+
+func (s *Server) acceptTCPMux(ln net.Listener, tlsOut *chanListener, tlsCfg *tls.Config) {
+	for {
+		c, err := ln.Accept()
+		if err != nil {
+			return
+		}
+		go func(conn net.Conn) {
+			_ = conn.SetReadDeadline(time.Now().Add(5 * time.Second))
+			var magic [4]byte
+			n, err := io.ReadFull(conn, magic[:])
+			_ = conn.SetReadDeadline(time.Time{})
+			if err != nil {
+				_ = conn.Close()
+				return
+			}
+			if string(magic[:n]) == RawTCPMagic {
+				defer conn.Close()
+				s.handleRawStream(conn, conn.SetDeadline)
+				return
+			}
+			pc := &peekConn{Conn: conn, prefix: magic[:n]}
+			tc := tls.Server(pc, tlsCfg)
+			if !tlsOut.push(tc) {
+				_ = tc.Close()
+			}
+		}(c)
+	}
+}
+
+func (s *Server) acceptQUICMux(ctx context.Context, ln *quic.Listener, h3Srv *http3.Server) {
+	for {
+		conn, err := ln.Accept(ctx)
+		if err != nil {
+			return
+		}
+		go func(qc *quic.Conn) {
+			tlsState := qc.ConnectionState().TLS
+			if tlsState.ServerName == RawQUICSNI {
+				defer qc.CloseWithError(0, "done")
+				for {
+					stream, err := qc.AcceptStream(ctx)
+					if err != nil {
+						return
+					}
+					go func(st *quic.Stream) {
+						defer st.Close()
+						s.handleRawStream(st, st.SetDeadline)
+					}(stream)
+				}
+			}
+			_ = h3Srv.ServeQUICConn(qc)
+		}(conn)
+	}
+}
+
+func (s *Server) servePMTUEcho(ctx context.Context, tr *quic.Transport) {
+	buf := make([]byte, 2048)
+	var ack [10]byte
+	copy(ack[:4], PMTUAckMagic[:])
+	for {
+		n, addr, err := tr.ReadNonQUICPacket(ctx, buf)
+		if err != nil {
+			if ctx.Err() != nil {
+				return
+			}
+			continue
+		}
+		if n < 8 || !bytes.Equal(buf[:4], PMTUReqMagic[:]) {
+			continue
+		}
+		copy(ack[4:8], buf[4:8])
+		binary.BigEndian.PutUint16(ack[8:10], uint16(n))
+		_, _ = tr.WriteTo(ack[:], addr)
+	}
 }
 
 func (s *Server) Close() {
@@ -217,19 +325,35 @@ func (s *Server) Close() {
 }
 
 func (s *Server) closeLocked() {
+	if s.udpCancel != nil {
+		s.udpCancel()
+		s.udpCancel = nil
+	}
 	if s.httpS != nil {
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 		_ = s.httpS.Shutdown(ctx)
 		cancel()
 		s.httpS = nil
 	}
-	if s.tcpLn != nil {
-		_ = s.tcpLn.Close()
-		s.tcpLn = nil
+	if s.tlsChanLn != nil {
+		_ = s.tlsChanLn.Close()
+		s.tlsChanLn = nil
+	}
+	if s.rawTCPLn != nil {
+		_ = s.rawTCPLn.Close()
+		s.rawTCPLn = nil
 	}
 	if s.h3S != nil {
 		_ = s.h3S.Close()
 		s.h3S = nil
+	}
+	if s.quicLn != nil {
+		_ = s.quicLn.Close()
+		s.quicLn = nil
+	}
+	if s.quicTr != nil {
+		_ = s.quicTr.Close()
+		s.quicTr = nil
 	}
 	if s.udpPC != nil {
 		_ = s.udpPC.Close()
@@ -240,7 +364,6 @@ func (s *Server) closeLocked() {
 
 func (s *Server) buildHandler() http.Handler {
 	mux := http.NewServeMux()
-	// Pre-filled deterministic zero/pattern buffer for fast, low-CPU throughput streaming.
 	chunk := make([]byte, 32*1024)
 	for i := range chunk {
 		chunk[i] = byte(i%251 + 1)
@@ -294,6 +417,21 @@ func (s *Server) buildHandler() http.Handler {
 			}
 		}
 	})
+
+	mux.HandleFunc("POST /_probe/upload", func(w http.ResponseWriter, r *http.Request) {
+		grant, ok := s.checkToken(r.Header.Get(tokenHeader))
+		if !ok {
+			http.Error(w, "unauthorized", http.StatusUnauthorized)
+			return
+		}
+		limited := io.LimitReader(r.Body, grant.maxBytes)
+		n, _ := io.Copy(io.Discard, limited)
+		w.Header().Set("Cache-Control", "no-store")
+		w.Header().Set("Content-Type", "text/plain")
+		w.WriteHeader(http.StatusOK)
+		_, _ = fmt.Fprintf(w, "%d\n", n)
+	})
+
 	return mux
 }
 
