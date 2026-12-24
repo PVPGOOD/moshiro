@@ -4,8 +4,10 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"net/mail"
 	"regexp"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/alexedwards/argon2id"
@@ -15,19 +17,22 @@ import (
 const (
 	adminRole  = "admin"
 	viewerRole = "viewer"
-	memberCols = "id, username, role, created_at"
+	memberCols = "id, username, email, email_verified_at, role, created_at"
 )
 
 var (
-	errForbidden    = errors.New("administrator required")
-	errLastAdmin    = errors.New("last administrator must retain access")
-	errHasAdmin     = errors.New("an administrator already exists")
-	errInvalidRole  = errors.New("invalid role")
-	errInvalidInput = errors.New("invalid credentials format")
-	errLogin        = errors.New("invalid username or password")
-	errUsernameUsed = errors.New("username already registered")
-	errBusy         = errors.New("password requests are rate limited")
-	usernamePattern = regexp.MustCompile(`^[a-z0-9_]{3,32}$`)
+	errForbidden       = errors.New("administrator required")
+	errLastAdmin       = errors.New("last administrator must retain access")
+	errSelfAction      = errors.New("cannot delete current account")
+	errInvalidRole     = errors.New("invalid role")
+	errInvalidInput    = errors.New("invalid credentials format")
+	errInvalidEmail    = errors.New("invalid email format")
+	errEmailUsed       = errors.New("email already registered")
+	errLogin           = errors.New("invalid username or password")
+	errCurrentPassword = errors.New("current password is incorrect")
+	errUsernameUsed    = errors.New("username already registered")
+	errBusy            = errors.New("password requests are rate limited")
+	usernamePattern    = regexp.MustCompile(`^[a-z0-9_]{3,32}$`)
 )
 
 const memberSchema = `
@@ -40,10 +45,12 @@ CREATE TABLE IF NOT EXISTS members (
 );`
 
 type member struct {
-	ID        int64  `json:"id"`
-	Username  string `json:"username"`
-	Role      string `json:"role"`
-	CreatedAt string `json:"created_at"`
+	ID            int64  `json:"id"`
+	Username      string `json:"username"`
+	Email         string `json:"email"`
+	EmailVerified bool   `json:"email_verified"`
+	Role          string `json:"role"`
+	CreatedAt     string `json:"created_at"`
 }
 
 type memberCounts struct {
@@ -68,14 +75,46 @@ func normalizeUsername(username string) string {
 	return strings.ToLower(strings.TrimSpace(username))
 }
 
-func validCredentials(username, password string) bool {
+func normalizeEmail(email string) string {
+	return strings.ToLower(strings.TrimSpace(email))
+}
+
+func validEmail(email string) bool {
+	if email == "" || len(email) > 254 {
+		return false
+	}
+	parsed, err := mail.ParseAddress(email)
+	return err == nil && parsed.Name == "" && strings.EqualFold(parsed.Address, email)
+}
+
+func validPassword(password string) bool {
 	length := utf8.RuneCountInString(password)
-	return usernamePattern.MatchString(username) && length >= 15 && length <= 128
+	if length < 8 || length > 128 {
+		return false
+	}
+	var hasLetter, hasDigit bool
+	for _, r := range password {
+		if unicode.IsLetter(r) {
+			hasLetter = true
+		} else if unicode.IsDigit(r) {
+			hasDigit = true
+		}
+		if hasLetter && hasDigit {
+			return true
+		}
+	}
+	return false
+}
+
+func validCredentials(username, password string) bool {
+	return usernamePattern.MatchString(username) && validPassword(password)
 }
 
 func scanMember(row interface{ Scan(...any) error }) (member, error) {
 	var m member
-	err := row.Scan(&m.ID, &m.Username, &m.Role, &m.CreatedAt)
+	var verifiedAt string
+	err := row.Scan(&m.ID, &m.Username, &m.Email, &verifiedAt, &m.Role, &m.CreatedAt)
+	m.EmailVerified = verifiedAt != ""
 	return m, err
 }
 
@@ -96,9 +135,10 @@ func (s memberDirectory) Find(ctx context.Context, username string) (member, err
 
 func (s memberDirectory) account(ctx context.Context, username string) (member, string, error) {
 	var m member
-	var hash string
+	var verifiedAt, hash string
 	err := s.db.QueryRowContext(ctx, `SELECT `+memberCols+`, password_hash FROM members WHERE username = ?`, username).
-		Scan(&m.ID, &m.Username, &m.Role, &m.CreatedAt, &hash)
+		Scan(&m.ID, &m.Username, &m.Email, &verifiedAt, &m.Role, &m.CreatedAt, &hash)
+	m.EmailVerified = verifiedAt != ""
 	return m, hash, err
 }
 
@@ -144,6 +184,27 @@ func (s memberDirectory) acquireHashSlot() bool {
 	}
 }
 
+func (s memberDirectory) hashPassword(password string) (string, error) {
+	return argon2id.CreateHash(password, argon2id.DefaultParams)
+}
+
+func insertMember(ctx context.Context, tx *sql.Tx, username, email, hash, role string) (member, error) {
+	m, err := scanMember(tx.QueryRowContext(ctx, `
+		INSERT INTO members (username, email, password_hash, role) VALUES (?, ?, ?, ?)
+		RETURNING `+memberCols, username, email, hash, role))
+	if err != nil {
+		msg := err.Error()
+		if strings.Contains(msg, "UNIQUE constraint failed: members.username") {
+			return member{}, errUsernameUsed
+		}
+		if strings.Contains(msg, "UNIQUE constraint failed: members.email") {
+			return member{}, errEmailUsed
+		}
+		return member{}, err
+	}
+	return m, nil
+}
+
 func (s memberDirectory) Register(ctx context.Context, username, password string) (member, error) {
 	username = normalizeUsername(username)
 	if !validCredentials(username, password) {
@@ -153,7 +214,7 @@ func (s memberDirectory) Register(ctx context.Context, username, password string
 		return member{}, errBusy
 	}
 	defer func() { <-s.hashing }()
-	hash, err := argon2id.CreateHash(password, argon2id.DefaultParams)
+	hash, err := s.hashPassword(password)
 	if err != nil {
 		return member{}, err
 	}
@@ -162,12 +223,7 @@ func (s memberDirectory) Register(ctx context.Context, username, password string
 		return member{}, err
 	}
 	defer tx.Rollback()
-	m, err := scanMember(tx.QueryRowContext(ctx, `
-		INSERT INTO members (username, password_hash) VALUES (?, ?)
-		ON CONFLICT(username) DO NOTHING RETURNING `+memberCols, username, hash))
-	if errors.Is(err, sql.ErrNoRows) {
-		return member{}, errUsernameUsed
-	}
+	m, err := insertMember(ctx, tx, username, "", hash, viewerRole)
 	if err != nil {
 		return member{}, err
 	}
@@ -206,58 +262,76 @@ func (s memberDirectory) Authenticate(ctx context.Context, username, password st
 	return m, nil
 }
 
-func BootstrapAdmin(ctx context.Context, path, username string) error {
-	db, err := openStore(path)
-	if err != nil {
-		return err
+func requireAdminTx(ctx context.Context, tx *sql.Tx, actorID int64) (member, error) {
+	actor, err := getMember(ctx, tx, actorID)
+	if errors.Is(err, sql.ErrNoRows) || (err == nil && actor.Role != adminRole) {
+		return member{}, errForbidden
 	}
-	defer db.Close()
-	directory := memberDirectory{db: db, audit: auditLog{db}}
-	m, err := directory.Find(ctx, username)
-	if err != nil {
-		return err
+	return actor, err
+}
+
+func (s memberDirectory) Create(ctx context.Context, actorID int64, username, email, password, role string) (member, error) {
+	username = normalizeUsername(username)
+	email = normalizeEmail(email)
+	if !validCredentials(username, password) {
+		return member{}, errInvalidInput
 	}
-	_, err = directory.setRole(ctx, 0, m.ID, adminRole, true)
-	return err
+	if email != "" && !validEmail(email) {
+		return member{}, errInvalidEmail
+	}
+	if role != adminRole && role != viewerRole {
+		return member{}, errInvalidRole
+	}
+	if !s.acquireHashSlot() {
+		return member{}, errBusy
+	}
+	defer func() { <-s.hashing }()
+	hash, err := s.hashPassword(password)
+	if err != nil {
+		return member{}, err
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return member{}, err
+	}
+	defer tx.Rollback()
+	actor, err := requireAdminTx(ctx, tx, actorID)
+	if err != nil {
+		return member{}, err
+	}
+	m, err := insertMember(ctx, tx, username, email, hash, role)
+	if err != nil {
+		return member{}, err
+	}
+	if err := s.audit.Record(ctx, tx, auditEvent{Action: "member_created", Actor: actor.Username, Target: m.Username, Detail: role}); err != nil {
+		return member{}, err
+	}
+	return m, tx.Commit()
 }
 
 func (s memberDirectory) SetRole(ctx context.Context, actorID, targetID int64, role string) (member, error) {
 	if role != adminRole && role != viewerRole {
 		return member{}, errInvalidRole
 	}
-	return s.setRole(ctx, actorID, targetID, role, false)
-}
-
-func (s memberDirectory) setRole(ctx context.Context, actorID, targetID int64, role string, bootstrap bool) (member, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return member{}, err
 	}
 	defer tx.Rollback()
-	actorName := ""
-	if !bootstrap {
-		actor, err := getMember(ctx, tx, actorID)
-		if errors.Is(err, sql.ErrNoRows) || (err == nil && actor.Role != adminRole) {
-			return member{}, errForbidden
-		}
-		if err != nil {
-			return member{}, err
-		}
-		actorName = actor.Username
+	actor, err := requireAdminTx(ctx, tx, actorID)
+	if err != nil {
+		return member{}, err
 	}
 	m, err := getMember(ctx, tx, targetID)
 	if err != nil {
 		return member{}, err
 	}
-	if bootstrap || (m.Role == adminRole && role == viewerRole) {
+	if m.Role == adminRole && role == viewerRole {
 		counts, err := countMembers(ctx, tx)
 		if err != nil {
 			return member{}, err
 		}
-		if bootstrap && counts.Admins != 0 {
-			return member{}, errHasAdmin
-		}
-		if !bootstrap && counts.Admins == 1 {
+		if counts.Admins == 1 {
 			return member{}, errLastAdmin
 		}
 	}
@@ -267,9 +341,143 @@ func (s memberDirectory) setRole(ctx context.Context, actorID, targetID int64, r
 	if _, err := tx.ExecContext(ctx, `UPDATE members SET role = ? WHERE id = ?`, role, targetID); err != nil {
 		return member{}, err
 	}
-	if err := s.audit.Record(ctx, tx, auditEvent{Action: "role_changed", Actor: actorName, Target: m.Username, Detail: role}); err != nil {
+	if err := s.audit.Record(ctx, tx, auditEvent{Action: "role_changed", Actor: actor.Username, Target: m.Username, Detail: role}); err != nil {
 		return member{}, err
 	}
 	m.Role = role
 	return m, tx.Commit()
+}
+
+func (s memberDirectory) UpdateProfile(ctx context.Context, actorID int64, username, email string) (member, error) {
+	username = normalizeUsername(username)
+	email = normalizeEmail(email)
+	if !usernamePattern.MatchString(username) {
+		return member{}, errInvalidInput
+	}
+	if email != "" && !validEmail(email) {
+		return member{}, errInvalidEmail
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return member{}, err
+	}
+	defer tx.Rollback()
+	current, err := getMember(ctx, tx, actorID)
+	if err != nil {
+		return member{}, err
+	}
+	if current.Username == username && current.Email == email {
+		return current, nil
+	}
+	var updated member
+	var verifiedAt string
+	var query string
+	if current.Email != email {
+		query = `UPDATE members SET username = ?, email = ?, email_verified_at = '' WHERE id = ? RETURNING ` + memberCols
+	} else {
+		query = `UPDATE members SET username = ?, email = ? WHERE id = ? RETURNING ` + memberCols
+	}
+	err = tx.QueryRowContext(ctx, query, username, email, actorID).
+		Scan(&updated.ID, &updated.Username, &updated.Email, &verifiedAt, &updated.Role, &updated.CreatedAt)
+	if err != nil {
+		msg := err.Error()
+		if strings.Contains(msg, "UNIQUE constraint failed: members.username") {
+			return member{}, errUsernameUsed
+		}
+		if strings.Contains(msg, "UNIQUE constraint failed: members.email") {
+			return member{}, errEmailUsed
+		}
+		return member{}, err
+	}
+	updated.EmailVerified = verifiedAt != ""
+	detail := ""
+	if current.Username != username {
+		detail = "username:" + username
+	}
+	if current.Email != email {
+		if detail != "" {
+			detail += ","
+		}
+		detail += "email_updated"
+	}
+	if err := s.audit.Record(ctx, tx, auditEvent{Action: "profile_updated", Actor: updated.Username, Detail: detail}); err != nil {
+		return member{}, err
+	}
+	return updated, tx.Commit()
+}
+
+func (s memberDirectory) ChangePassword(ctx context.Context, actorID int64, currentPassword, newPassword string) (member, error) {
+	if !validPassword(newPassword) {
+		return member{}, errInvalidInput
+	}
+	if !s.acquireHashSlot() {
+		return member{}, errBusy
+	}
+	defer func() { <-s.hashing }()
+	var m member
+	var verifiedAt, hash string
+	err := s.db.QueryRowContext(ctx, `SELECT `+memberCols+`, password_hash FROM members WHERE id = ?`, actorID).
+		Scan(&m.ID, &m.Username, &m.Email, &verifiedAt, &m.Role, &m.CreatedAt, &hash)
+	if err != nil {
+		return member{}, err
+	}
+	m.EmailVerified = verifiedAt != ""
+	valid, err := argon2id.ComparePasswordAndHash(currentPassword, hash)
+	if err != nil {
+		return member{}, err
+	}
+	if !valid {
+		return member{}, errCurrentPassword
+	}
+	newHash, err := s.hashPassword(newPassword)
+	if err != nil {
+		return member{}, err
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return member{}, err
+	}
+	defer tx.Rollback()
+	if _, err := tx.ExecContext(ctx, `UPDATE members SET password_hash = ? WHERE id = ?`, newHash, actorID); err != nil {
+		return member{}, err
+	}
+	if err := s.audit.Record(ctx, tx, auditEvent{Action: "password_changed", Actor: m.Username}); err != nil {
+		return member{}, err
+	}
+	return m, tx.Commit()
+}
+
+func (s memberDirectory) Delete(ctx context.Context, actorID, targetID int64) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	actor, err := requireAdminTx(ctx, tx, actorID)
+	if err != nil {
+		return err
+	}
+	if actor.ID == targetID {
+		return errSelfAction
+	}
+	target, err := getMember(ctx, tx, targetID)
+	if err != nil {
+		return err
+	}
+	if target.Role == adminRole {
+		counts, err := countMembers(ctx, tx)
+		if err != nil {
+			return err
+		}
+		if counts.Admins == 1 {
+			return errLastAdmin
+		}
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM members WHERE id = ?`, targetID); err != nil {
+		return err
+	}
+	if err := s.audit.Record(ctx, tx, auditEvent{Action: "member_deleted", Actor: actor.Username, Target: target.Username}); err != nil {
+		return err
+	}
+	return tx.Commit()
 }

@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 
 	"moshiro/backend/internal/logging"
+	"moshiro/backend/internal/system"
 
 	_ "modernc.org/sqlite"
 )
@@ -101,18 +102,18 @@ func openStore(path string) (*sql.DB, error) {
 		return nil, err
 	}
 	db.SetMaxOpenConns(1)
-	if _, err := db.Exec(`PRAGMA busy_timeout = 5000; PRAGMA journal_mode = WAL;` + memberSchema + auditSchema); err != nil {
+	if _, err := db.Exec(`PRAGMA busy_timeout = 5000; PRAGMA journal_mode = WAL;` + memberSchema + auditSchema + system.Schema + sessionSchema); err != nil {
 		db.Close()
 		return nil, err
 	}
-	if err := migrateAudit(db); err != nil {
+	if err := migrateStore(db); err != nil {
 		db.Close()
 		return nil, err
 	}
 	return db, nil
 }
 
-func migrateAudit(db *sql.DB) error {
+func migrateStore(db *sql.DB) error {
 	tx, err := db.Begin()
 	if err != nil {
 		return err
@@ -122,10 +123,25 @@ func migrateAudit(db *sql.DB) error {
 	if err := tx.QueryRow(`PRAGMA user_version`).Scan(&version); err != nil {
 		return err
 	}
-	if version == 0 {
+	if version < 1 {
 		if _, err := tx.Exec(`
 			ALTER TABLE audit_events ADD COLUMN request_id TEXT NOT NULL DEFAULT '';
 			PRAGMA user_version = 1;`); err != nil {
+			return err
+		}
+	}
+	if version < 2 {
+		if _, err := tx.Exec(`
+			ALTER TABLE members ADD COLUMN email TEXT NOT NULL DEFAULT '';
+			ALTER TABLE members ADD COLUMN email_verified_at TEXT NOT NULL DEFAULT '';
+			CREATE UNIQUE INDEX IF NOT EXISTS idx_members_email ON members(email) WHERE email <> '';
+			INSERT OR IGNORE INTO system_state (id, state) VALUES (1, 'initializing');
+			PRAGMA user_version = 2;`); err != nil {
+			return err
+		}
+	}
+	if version < 3 {
+		if _, err := tx.Exec(sessionSchema + `PRAGMA user_version = 3;`); err != nil {
 			return err
 		}
 	}

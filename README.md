@@ -38,13 +38,9 @@ npm run dev
 
 展示端使用 <http://127.0.0.1:5173/>，管理端使用 <http://127.0.0.1:5174/>。两端将各自的 API 代理到 `127.0.0.1:8080`。
 
-在管理端注册账号后，从仓库根目录启用首个管理员，再登录。已有管理员可在「用户」页调整其他账号的角色。
+首次启动且系统状态为 `initializing` 时，Backend 会在运行日志中打印一次性认领码（`claim_code`）。打开管理端会自动进入 `/setup` 初始化页面，输入认领码、管理员用户名、绑定邮箱和密码即可完成初始化（公网域名 `admin_origin` 与 `display_origin` 可选，本地开发默认允许 `127.0.0.1` 和 `localhost`）。完成后系统状态切换为 `healthy`，认领码立即失效。
 
-```sh
-go run ./backend/cmd/backend -bootstrap-admin example_user
-```
-
-账号和审计存到 `data/moshiro.db`。如使用 `-db` 指定数据库，启动服务和启用管理员时使用同一路径。正式部署走 HTTPS，并使用默认的安全 Cookie。
+账号、系统状态和审计存到 `data/moshiro.db`。正式部署走 HTTPS，并使用默认的安全 Cookie。
 
 ## 检查与发布
 

@@ -1,7 +1,7 @@
 package main
 
 import (
-	"context"
+	"encoding/json"
 	"errors"
 	"flag"
 	"log/slog"
@@ -12,6 +12,7 @@ import (
 
 	"moshiro/backend/internal/console"
 	"moshiro/backend/internal/logging"
+	"moshiro/backend/internal/system"
 )
 
 func main() {
@@ -20,16 +21,7 @@ func main() {
 	webDir := flag.String("web-dir", "", "directory containing the built display frontend")
 	dbPath := flag.String("db", "data/moshiro.db", "SQLite database file")
 	secureCookies := flag.Bool("secure-cookies", true, "require HTTPS for browser session cookies")
-	bootstrap := flag.String("bootstrap-admin", "", "promote a registered username when no administrator exists")
 	flag.Parse()
-
-	if *bootstrap != "" {
-		if err := console.BootstrapAdmin(context.Background(), *dbPath, *bootstrap); err != nil {
-			fatal(err)
-		}
-		slog.Info("first administrator enabled")
-		return
-	}
 
 	if *webDir != "" {
 		if _, err := os.Stat(filepath.Join(*webDir, "index.html")); err != nil {
@@ -42,6 +34,9 @@ func main() {
 		fatal(err)
 	}
 	defer management.Close()
+	if code := management.ClaimCode(); code != "" {
+		slog.Info("system awaiting initialization", "state", system.StateInitializing, "claim_code", code)
+	}
 	server := &http.Server{
 		Addr:              *listen,
 		Handler:           routes(*webDir, management),
@@ -49,7 +44,7 @@ func main() {
 		ReadTimeout:       10 * time.Second,
 		IdleTimeout:       time.Minute,
 	}
-	slog.Info("backend listening", "address", *listen)
+	slog.Info("backend listening", "address", *listen, "state", management.SystemState())
 	if err := server.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		fatal(err)
 	}
@@ -64,16 +59,15 @@ func routes(webDir string, management *console.Console) http.Handler {
 	mux := http.NewServeMux()
 	api := http.NewServeMux()
 	health := func(w http.ResponseWriter, _ *http.Request) {
-		console.Status(w, http.StatusOK, "ok")
+		w.Header().Set("Content-Type", "application/json; charset=utf-8")
+		w.Header().Set("Cache-Control", "no-store")
+		w.WriteHeader(http.StatusOK)
+		_ = json.NewEncoder(w).Encode(map[string]string{"status": "ok", "state": management.SystemState()})
 	}
 	api.HandleFunc("GET /api/healthz", health)
 	api.HandleFunc("GET /api/v1/display/healthz", health)
 	management.Mount(api)
-	protection := http.NewCrossOriginProtection()
-	protection.SetDenyHandler(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		console.Status(w, http.StatusForbidden, "cross_origin_request")
-	}))
-	mux.Handle("/api/", logging.LogRequests(protection.Handler(api)))
+	mux.Handle("/api/", logging.LogRequests(management.OriginGuard(api)))
 	if webDir != "" {
 		mux.Handle("/", http.FileServer(http.Dir(webDir)))
 	}
