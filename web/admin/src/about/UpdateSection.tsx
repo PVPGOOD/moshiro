@@ -131,9 +131,11 @@ export function UpdateSection({ currentVersion, update, isContainer, busy, onAct
       <UpdateNoticeModal
         open={notesOpen}
         summary={{
-          fromVersion: update?.previous_version || currentVersion || '',
+          fromVersion: update?.previous_version || '',
           toVersion: update?.target_version || currentVersion || '',
+          fromNotes: update?.previous_release_notes,
           notes: update?.release_notes || update?.message || '暂无更新说明。',
+          categories: update?.changelog_categories,
         }}
         onClose={() => setNotesOpen(false)}
       />

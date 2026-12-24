@@ -51,6 +51,12 @@ export type UpdateState =
   | 'cancelled'
   | 'rolling_back'
 
+export type ChangelogCategory = {
+  code: string
+  label: string
+  tone: 'success' | 'info' | 'warning' | 'danger'
+}
+
 export type UpdateSnapshot = {
   state: UpdateState
   state_label?: string
@@ -59,6 +65,8 @@ export type UpdateSnapshot = {
   previous_version?: string
   release_url?: string
   release_notes?: string
+  previous_release_notes?: string
+  changelog_categories?: ChangelogCategory[]
   asset_name?: string
   has_backup: boolean
   agents_paused: boolean

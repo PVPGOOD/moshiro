@@ -77,9 +77,11 @@ export function AboutPage() {
         if (wasActiveRef.current && snap.state === 'succeeded') {
           wasActiveRef.current = false
           saveJustUpdated({
-            fromVersion: build?.version || snap.previous_version || snap.current_version,
+            fromVersion: snap.previous_version || build?.version || snap.current_version,
             toVersion: snap.target_version || snap.current_version,
+            fromNotes: snap.previous_release_notes,
             notes: snap.release_notes || snap.message || '',
+            categories: snap.changelog_categories,
           })
           waitForRestartAndReload()
         }

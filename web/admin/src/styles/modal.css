@@ -19,6 +19,9 @@
   border: 1px solid var(--md-sys-color-outline-variant);
   border-radius: var(--md-sys-shape-xl);
 }
+.modal-dialog.modal-wide {
+  inline-size: min(100%, 56rem);
+}
 
 .modal-header {
   display: flex;

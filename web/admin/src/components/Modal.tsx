@@ -4,11 +4,12 @@ import { AnimatePresence, motion } from 'motion/react'
 type ModalProps = {
   open: boolean
   title: string
+  size?: 'default' | 'wide'
   onClose: () => void
   children: ReactNode
 }
 
-export function Modal({ open, title, onClose, children }: ModalProps) {
+export function Modal({ open, title, size = 'default', onClose, children }: ModalProps) {
   useEffect(() => {
     if (!open) return
     function onKeyDown(event: KeyboardEvent) {
@@ -31,7 +32,7 @@ export function Modal({ open, title, onClose, children }: ModalProps) {
           }}
         >
           <motion.div
-            className="modal-dialog"
+            className={size === 'wide' ? 'modal-dialog modal-wide' : 'modal-dialog'}
             role="dialog"
             aria-modal="true"
             aria-label={title}
