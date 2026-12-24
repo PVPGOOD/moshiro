@@ -4,6 +4,28 @@
 
 ## [Unreleased]
 
+## [v0.2.0] - 2026-12-23
+
+> 本版本汇总了自 `v0.1.x` 以来的全部基础运维服务、安全风控、流量统计与管理端体验收束。
+
+### 新增
+
+- **OS 原生托管服务（PR #20）**：接入 `kardianos/service`，支持 `moshiro-backend service install / uninstall / start / stop / restart / status`，覆盖 Windows SCM、Linux `systemd` 与 macOS `launchd`（OpenWrt 继续使用 `procd` 模板）。
+- **更新前 SQLite 快照备份与回滚（PR #20）**：替换前通过 `VACUUM INTO` 自动生成 `data/moshiro.db.prev`，并在手动回滚与启动防砖守卫触发时同步恢复 `web/admin` 与数据库。
+- **流量统计与敏感接口风控（PR #21、PR #22）**：新增独立 `data/traffic.db`（WAL 异步批量写入、30 天自动清理），默认信任回环代理兼容 Cloudflare Tunnel（`CF-Connecting-IP` / `CF-IPCountry`）；管理端新增 `/traffic` 页面（总览、Top 10 API、敏感异常来源详情弹窗、接口与路径、来源与客户端、请求明细）。
+- **Webhook 通知与防刷合并（PR #21、PR #22）**：新增 `backend/internal/notify` 与 `/settings#notify-config` / `#notify-events`，兼容通用 HMAC-SHA256 Webhook 与 `ShiroBot.Plugin.Webhook`；推送附带北京时间与生产端审计直链，内置 15 秒合并与 5 分钟累计窗口、一键清空队列，并按后端分组展示订阅事件。
+- **管理端导航与设置收束（PR #22）**：主侧边栏精简为 `概览 / 流量 / 审计 / 设置` 4 项，新增内联 Material 图标与展开/收起状态记忆；版本号移至左下角并点击直达 `/settings#version`；`/settings` 统一收束个人资料、用户管理、通知与系统更新。
+
+### 安全
+
+- **单一真源敏感路由与双层鉴权（PR #21）**：`httpx.Policy.Sensitive` 统一驱动流量标记、高频告警与自动审计（`sensitive_request_blocked`）；`StepUp` 强制要求强登录态；更新与回滚等写操作在执行层通过 `requireAdminActor` 二次复核管理员身份。
+- **审计增强与日志降噪（PR #21）**：审计表迁移至 `user_version = 4`（补齐 `IP` 与 `UA`），细分 `登录成功` / `登录失败` / `注册成功` / `注册失败` 并下发 `action_tone`；普通请求日志降为 `DEBUG`，运行终端仅输出启动信息与异常。
+
+### 优化
+
+- **限流策略与审计排版（PR #21、PR #22）**：管理端已登录只读 `GET` 接口放宽限流，敏感操作继续严格限流；`/audit` 新增左侧分类、时间范围筛选、`IP`/`UA`/详情列，修复左侧裁切与中文徽章等宽字体问题。
+- **自 `v0.1.0` 以来的累计能力**：已包含多架构 Release 与容器镜像发布、跨平台异步下载/断点续传/自动更新（Backend + `web/display` + `web/admin`）、Markdown 双栏更新说明对比以及 Release 自动生成下载直链与变更日志（PR #2–#19）。
+
 ## [v0.1.7] - 2026-12-23
 
 ### 新增
