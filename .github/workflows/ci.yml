@@ -26,7 +26,8 @@ jobs:
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
-          cache: false
+          cache: true
+          cache-dependency-path: go.sum
       - name: Check formatting
         shell: bash
         run: |
@@ -66,6 +67,7 @@ jobs:
         with:
           name: web-${{ matrix.app }}-dist
           path: web/${{ matrix.app }}/dist
+          retention-days: 1
           if-no-files-found: error
 
   package:
@@ -83,7 +85,8 @@ jobs:
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
-          cache: false
+          cache: true
+          cache-dependency-path: go.sum
       - uses: actions/download-artifact@v8
         with:
           name: web-display-dist
@@ -100,6 +103,7 @@ jobs:
           path: |
             dist/*.tar.gz
             dist/*.zip
+          retention-days: 1
           if-no-files-found: error
 
   release:
