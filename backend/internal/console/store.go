@@ -51,8 +51,11 @@ var auditActionLabels = map[string]string{
 	"agent_updated":             "更新节点配置",
 	"agent_token_rotated":       "重签节点令牌",
 	"agent_deleted":             "删除节点",
+	"agent_update_triggered":    "触发节点更新",
+	"agent_display_updated":     "更新访客展示配置",
 	"agent_task_created":        "创建互测任务",
 	"agent_task_updated":        "更新互测任务",
+	"agent_task_run":            "触发互测任务",
 	"agent_task_deleted":        "删除互测任务",
 	"role_changed":              "变更角色",
 }
@@ -275,6 +278,55 @@ func migrateStore(db *sql.DB) error {
 			}
 		}
 		if _, err := tx.Exec(`PRAGMA user_version = 8;`); err != nil {
+			return err
+		}
+	}
+	if version < 9 {
+		addCols := func(table string, cols map[string]string) error {
+			existing := make(map[string]bool)
+			rows, err := tx.Query(`PRAGMA table_info(` + table + `)`)
+			if err != nil {
+				return err
+			}
+			for rows.Next() {
+				var cid int
+				var name, ctype string
+				var notnull, pk int
+				var dflt sql.NullString
+				if err := rows.Scan(&cid, &name, &ctype, &notnull, &dflt, &pk); err != nil {
+					rows.Close()
+					return err
+				}
+				existing[name] = true
+			}
+			rows.Close()
+			for col, def := range cols {
+				if !existing[col] {
+					if _, err := tx.Exec(`ALTER TABLE ` + table + ` ADD COLUMN ` + col + ` ` + def); err != nil {
+						return err
+					}
+				}
+			}
+			return nil
+		}
+		if err := addCols("agent_nodes", map[string]string{
+			"auto_update":           "INTEGER NOT NULL DEFAULT 1",
+			"probe_ready":           "INTEGER NOT NULL DEFAULT 0",
+			"update_state":          "TEXT NOT NULL DEFAULT ''",
+			"update_progress":       "INTEGER NOT NULL DEFAULT 0",
+			"update_target_version": "TEXT NOT NULL DEFAULT ''",
+			"update_message":        "TEXT NOT NULL DEFAULT ''",
+			"telemetry_json":        "TEXT NOT NULL DEFAULT ''",
+			"display_fields_json":   "TEXT NOT NULL DEFAULT ''",
+		}); err != nil {
+			return err
+		}
+		// Rebuild agent_probe_results to add rich H1/H2/H3 columns and UNIQUE(attempt_id, protocol, direction).
+		if _, err := tx.Exec(`
+			DROP TABLE IF EXISTS agent_probe_results;
+		` + agent.ResultsSchema + `
+			PRAGMA user_version = 9;
+		`); err != nil {
 			return err
 		}
 	}

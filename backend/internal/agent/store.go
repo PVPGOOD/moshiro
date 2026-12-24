@@ -11,6 +11,8 @@ import (
 	"errors"
 	"strings"
 	"time"
+
+	"moshiro/backend/internal/metrics"
 )
 
 const Schema = `
@@ -20,12 +22,14 @@ CREATE TABLE IF NOT EXISTS agent_nodes (
 	region TEXT NOT NULL DEFAULT '',
 	probe_host TEXT NOT NULL DEFAULT '',
 	probe_port INTEGER NOT NULL DEFAULT 19400,
-	protocols_json TEXT NOT NULL DEFAULT '["tcp","quic"]',
+	protocols_json TEXT NOT NULL DEFAULT '["h1","h2","h3"]',
 	heartbeat_sec INTEGER NOT NULL DEFAULT 15,
 	max_bandwidth_mb INTEGER NOT NULL DEFAULT 100,
 	max_concurrency INTEGER NOT NULL DEFAULT 2,
+	auto_update INTEGER NOT NULL DEFAULT 1,
 	paused INTEGER NOT NULL DEFAULT 0,
 	disabled INTEGER NOT NULL DEFAULT 0,
+	probe_ready INTEGER NOT NULL DEFAULT 0,
 	enroll_token_hash TEXT NOT NULL DEFAULT '',
 	enroll_token_prefix TEXT NOT NULL DEFAULT '',
 	enroll_expires_at TEXT NOT NULL DEFAULT '',
@@ -39,6 +43,12 @@ CREATE TABLE IF NOT EXISTS agent_nodes (
 	os TEXT NOT NULL DEFAULT '',
 	arch TEXT NOT NULL DEFAULT '',
 	work_state TEXT NOT NULL DEFAULT 'idle',
+	update_state TEXT NOT NULL DEFAULT '',
+	update_progress INTEGER NOT NULL DEFAULT 0,
+	update_target_version TEXT NOT NULL DEFAULT '',
+	update_message TEXT NOT NULL DEFAULT '',
+	telemetry_json TEXT NOT NULL DEFAULT '',
+	display_fields_json TEXT NOT NULL DEFAULT '',
 	last_heartbeat_at TEXT NOT NULL DEFAULT '',
 	last_error TEXT NOT NULL DEFAULT '',
 	created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now')),
@@ -52,7 +62,7 @@ CREATE TABLE IF NOT EXISTS agent_tasks (
 	name TEXT NOT NULL,
 	source_agent_id INTEGER NOT NULL REFERENCES agent_nodes(id) ON DELETE CASCADE,
 	target_agent_id INTEGER NOT NULL REFERENCES agent_nodes(id) ON DELETE CASCADE,
-	protocol TEXT NOT NULL DEFAULT 'both',
+	protocol TEXT NOT NULL DEFAULT 'all',
 	bidirectional INTEGER NOT NULL DEFAULT 1,
 	interval_sec INTEGER NOT NULL DEFAULT 300,
 	duration_sec INTEGER NOT NULL DEFAULT 10,
@@ -66,8 +76,9 @@ CREATE INDEX IF NOT EXISTS idx_agent_tasks_pair ON agent_tasks(source_agent_id, 
 `
 
 const (
-	tokenTTL         = 15 * time.Minute
-	offlineThreshold = 45 * time.Second
+	tokenTTL                = 15 * time.Minute
+	offlineThreshold        = 45 * time.Second
+	displayTelemetryFlagKey = "display_telemetry_fields"
 )
 
 var (
@@ -78,14 +89,20 @@ var (
 	ErrInvalidToken = errors.New("invalid or expired enrollment token")
 	ErrUnauthorized = errors.New("invalid agent credential")
 	ErrDisabled     = errors.New("agent is disabled")
+	ErrOffline      = errors.New("agent is offline")
 )
 
 type Service struct {
-	db *sql.DB
+	db      *sql.DB
+	metrics *metrics.Store
 }
 
 func New(db *sql.DB) *Service {
 	return &Service{db: db}
+}
+
+func (s *Service) SetMetrics(st *metrics.Store) {
+	s.metrics = st
 }
 
 func hashToken(raw string) string {
@@ -103,16 +120,32 @@ func randomHex(n int) (string, error) {
 
 func sanitizeProtocols(input []string) []string {
 	seen := make(map[string]bool)
-	out := make([]string, 0, 2)
-	for _, raw := range input {
-		p := strings.ToLower(strings.TrimSpace(raw))
-		if (p == ProtocolTCP || p == ProtocolQUIC) && !seen[p] {
+	out := make([]string, 0, 3)
+	add := func(p string) {
+		if !seen[p] {
 			seen[p] = true
 			out = append(out, p)
 		}
 	}
+	for _, raw := range input {
+		switch strings.ToLower(strings.TrimSpace(raw)) {
+		case ProtocolH1, "http/1.1", "http1":
+			add(ProtocolH1)
+		case ProtocolH2, "http/2", "http2":
+			add(ProtocolH2)
+		case ProtocolH3, "http/3", "http3", "quic":
+			add(ProtocolH3)
+		case "tcp":
+			add(ProtocolH1)
+			add(ProtocolH2)
+		case ProtocolAll, "both":
+			add(ProtocolH1)
+			add(ProtocolH2)
+			add(ProtocolH3)
+		}
+	}
 	if len(out) == 0 {
-		return []string{ProtocolTCP, ProtocolQUIC}
+		return []string{ProtocolH1, ProtocolH2, ProtocolH3}
 	}
 	return out
 }
@@ -154,7 +187,7 @@ func computeNodeState(n *Node, enrolled bool, now time.Time) {
 		t, err := time.Parse(time.RFC3339, n.LastHeartbeatAt)
 		if err != nil || now.Sub(t) > offlineThreshold {
 			n.State = StateOffline
-		} else if n.LastError != "" {
+		} else if n.LastError != "" || !n.ProbeReady {
 			n.State = StateDegraded
 		} else {
 			n.State = StateOnline
@@ -165,27 +198,43 @@ func computeNodeState(n *Node, enrolled bool, now time.Time) {
 		n.WorkState = WorkPaused
 	}
 	n.WorkStateLabel, n.WorkStateTone = workStateMeta(n.WorkState)
+	n.UpdateStateLabel, n.UpdateStateTone = UpdateStateMeta(n.UpdateState)
 }
 
 func scanNode(scanner interface{ Scan(dest ...any) error }, now time.Time) (Node, error) {
 	var n Node
-	var protocolsJSON, enrolledAt string
-	var paused, disabled int
+	var protocolsJSON, enrolledAt, telemetryJSON, displayFieldsJSON string
+	var autoUpdate, paused, disabled, probeReady int
 	err := scanner.Scan(
 		&n.ID, &n.Name, &n.Region, &n.ProbeHost, &n.ProbePort, &protocolsJSON,
-		&n.HeartbeatSec, &n.MaxBandwidthMB, &n.MaxConcurrency, &paused, &disabled,
+		&n.HeartbeatSec, &n.MaxBandwidthMB, &n.MaxConcurrency, &autoUpdate, &paused, &disabled, &probeReady,
 		&n.TokenPrefix, &n.TokenExpiresAt, &enrolledAt,
 		&n.Version, &n.Commit, &n.BuildTime, &n.GoVersion, &n.RuntimeMode, &n.OS, &n.Arch, &n.WorkState,
+		&n.UpdateState, &n.UpdateProgress, &n.UpdateTargetVersion, &n.UpdateMessage,
+		&telemetryJSON, &displayFieldsJSON,
 		&n.LastHeartbeatAt, &n.LastError, &n.CreatedAt, &n.UpdatedAt,
 	)
 	if err != nil {
 		return Node{}, err
 	}
+	n.AutoUpdate = autoUpdate != 0
 	n.Paused = paused != 0
 	n.Disabled = disabled != 0
-	_ = json.Unmarshal([]byte(protocolsJSON), &n.Protocols)
-	if len(n.Protocols) == 0 {
-		n.Protocols = []string{ProtocolTCP, ProtocolQUIC}
+	n.ProbeReady = probeReady != 0
+	var rawProtos []string
+	_ = json.Unmarshal([]byte(protocolsJSON), &rawProtos)
+	n.Protocols = sanitizeProtocols(rawProtos)
+	if strings.TrimSpace(telemetryJSON) != "" {
+		var tel Telemetry
+		if json.Unmarshal([]byte(telemetryJSON), &tel) == nil {
+			n.Telemetry = &tel
+		}
+	}
+	if strings.TrimSpace(displayFieldsJSON) != "" {
+		var df DisplayTelemetryFields
+		if json.Unmarshal([]byte(displayFieldsJSON), &df) == nil {
+			n.DisplayFields = &df
+		}
 	}
 	computeNodeState(&n, enrolledAt != "", now)
 	return n, nil
@@ -193,20 +242,60 @@ func scanNode(scanner interface{ Scan(dest ...any) error }, now time.Time) (Node
 
 const selectNodeCols = `
 	id, name, region, probe_host, probe_port, protocols_json,
-	heartbeat_sec, max_bandwidth_mb, max_concurrency, paused, disabled,
+	heartbeat_sec, max_bandwidth_mb, max_concurrency, auto_update, paused, disabled, probe_ready,
 	enroll_token_prefix, enroll_expires_at, enrolled_at,
 	version, commit_hash, build_time, go_version, runtime_mode, os, arch, work_state,
+	update_state, update_progress, update_target_version, update_message,
+	telemetry_json, display_fields_json,
 	last_heartbeat_at, last_error, created_at, updated_at`
 
+func (s *Service) GetDisplayConfig(ctx context.Context) (DisplayTelemetryFields, error) {
+	def := DefaultDisplayTelemetryFields()
+	var raw string
+	err := s.db.QueryRowContext(ctx, `SELECT value FROM feature_flags WHERE key = ?`, displayTelemetryFlagKey).Scan(&raw)
+	if errors.Is(err, sql.ErrNoRows) {
+		return def, nil
+	}
+	if err != nil {
+		// feature_flags table might not exist in isolated unit tests
+		if strings.Contains(err.Error(), "no such table") {
+			return def, nil
+		}
+		return def, err
+	}
+	cfg := def
+	if json.Unmarshal([]byte(raw), &cfg) != nil {
+		return def, nil
+	}
+	return cfg, nil
+}
+
+func (s *Service) SaveDisplayConfig(ctx context.Context, cfg DisplayTelemetryFields) (DisplayTelemetryFields, error) {
+	_, _ = s.db.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS feature_flags (key TEXT PRIMARY KEY, value TEXT NOT NULL)`)
+	raw, err := json.Marshal(cfg)
+	if err != nil {
+		return DisplayTelemetryFields{}, err
+	}
+	if _, err := s.db.ExecContext(ctx, `
+		INSERT INTO feature_flags (key, value) VALUES (?, ?)
+		ON CONFLICT(key) DO UPDATE SET value = excluded.value
+	`, displayTelemetryFlagKey, string(raw)); err != nil {
+		return DisplayTelemetryFields{}, err
+	}
+	return cfg, nil
+}
+
 type CreateNodeInput struct {
-	Name           string   `json:"name"`
-	Region         string   `json:"region"`
-	ProbeHost      string   `json:"probe_host"`
-	ProbePort      int      `json:"probe_port"`
-	Protocols      []string `json:"protocols"`
-	HeartbeatSec   int      `json:"heartbeat_sec"`
-	MaxBandwidthMB int      `json:"max_bandwidth_mb"`
-	MaxConcurrency int      `json:"max_concurrency"`
+	Name           string                  `json:"name"`
+	Region         string                  `json:"region"`
+	ProbeHost      string                  `json:"probe_host"`
+	ProbePort      int                     `json:"probe_port"`
+	Protocols      []string                `json:"protocols"`
+	HeartbeatSec   int                     `json:"heartbeat_sec"`
+	MaxBandwidthMB int                     `json:"max_bandwidth_mb"`
+	MaxConcurrency int                     `json:"max_concurrency"`
+	AutoUpdate     *bool                   `json:"auto_update,omitempty"`
+	DisplayFields  *DisplayTelemetryFields `json:"display_fields,omitempty"`
 }
 
 func (s *Service) CreateNode(ctx context.Context, origin string, input CreateNodeInput) (CreatedNode, error) {
@@ -217,6 +306,16 @@ func (s *Service) CreateNode(ctx context.Context, origin string, input CreateNod
 	port, hb, bw, conc := clampDefaults(input.ProbePort, input.HeartbeatSec, input.MaxBandwidthMB, input.MaxConcurrency)
 	protocols := sanitizeProtocols(input.Protocols)
 	protocolsJSON, _ := json.Marshal(protocols)
+	autoUpdate := 1
+	if input.AutoUpdate != nil && !*input.AutoUpdate {
+		autoUpdate = 0
+	}
+	displayFieldsJSON := ""
+	if input.DisplayFields != nil {
+		if b, err := json.Marshal(input.DisplayFields); err == nil {
+			displayFieldsJSON = string(b)
+		}
+	}
 
 	tokHex, err := randomHex(12)
 	if err != nil {
@@ -232,12 +331,12 @@ func (s *Service) CreateNode(ctx context.Context, origin string, input CreateNod
 	res, err := s.db.ExecContext(ctx, `
 		INSERT INTO agent_nodes (
 			name, region, probe_host, probe_port, protocols_json,
-			heartbeat_sec, max_bandwidth_mb, max_concurrency,
-			enroll_token_hash, enroll_token_prefix, enroll_expires_at,
+			heartbeat_sec, max_bandwidth_mb, max_concurrency, auto_update,
+			display_fields_json, enroll_token_hash, enroll_token_prefix, enroll_expires_at,
 			created_at, updated_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 	`, name, strings.TrimSpace(input.Region), strings.TrimSpace(input.ProbeHost), port, string(protocolsJSON),
-		hb, bw, conc, tokenHash, tokenPrefix, expiresAt, nowStr, nowStr)
+		hb, bw, conc, autoUpdate, displayFieldsJSON, tokenHash, tokenPrefix, expiresAt, nowStr, nowStr)
 	if err != nil {
 		if strings.Contains(err.Error(), "UNIQUE") {
 			return CreatedNode{}, ErrConflict
@@ -263,6 +362,15 @@ func (s *Service) GetNode(ctx context.Context, id int64) (Node, error) {
 	return n, err
 }
 
+func (s *Service) GetNodeByName(ctx context.Context, name string) (Node, error) {
+	row := s.db.QueryRowContext(ctx, `SELECT `+selectNodeCols+` FROM agent_nodes WHERE name = ?`, strings.TrimSpace(name))
+	n, err := scanNode(row, time.Now().UTC())
+	if errors.Is(err, sql.ErrNoRows) {
+		return Node{}, ErrNotFound
+	}
+	return n, err
+}
+
 func (s *Service) ListNodes(ctx context.Context) (NodeListView, error) {
 	rows, err := s.db.QueryContext(ctx, `SELECT `+selectNodeCols+` FROM agent_nodes ORDER BY id DESC`)
 	if err != nil {
@@ -278,11 +386,13 @@ func (s *Service) ListNodes(ctx context.Context) (NodeListView, error) {
 		}
 		items = append(items, n)
 	}
+	defaults, _ := s.GetDisplayConfig(ctx)
 	return NodeListView{
 		Items:            items,
 		StateOptions:     StateOptions(),
 		WorkStateOptions: WorkStateOptions(),
-		ProtocolOptions:  ProtocolOptions(),
+		ProtocolOptions:  NodeProtocolOptions(),
+		DisplayDefaults:  defaults,
 	}, nil
 }
 
@@ -291,6 +401,7 @@ func (s *Service) ListPublicNodes(ctx context.Context) (PublicNodeListView, erro
 	if err != nil {
 		return PublicNodeListView{}, err
 	}
+	globalFields := view.DisplayDefaults
 	var sum PublicSummary
 	items := make([]PublicNode, 0, len(view.Items))
 	for _, n := range view.Items {
@@ -308,7 +419,15 @@ func (s *Service) ListPublicNodes(ctx context.Context) (PublicNodeListView, erro
 		case StatePending:
 			sum.Pending++
 		}
-		items = append(items, PublicNode{
+		effectiveFields := globalFields
+		if n.DisplayFields != nil {
+			effectiveFields = *n.DisplayFields
+		}
+		var pubTel *PublicTelemetry
+		if n.State == StateOnline || n.State == StateDegraded || n.State == StateUpdating {
+			pubTel = FilterPublicTelemetry(n.Telemetry, effectiveFields)
+		}
+		pubNode := PublicNode{
 			Name:            n.Name,
 			Region:          n.Region,
 			State:           n.State,
@@ -318,8 +437,18 @@ func (s *Service) ListPublicNodes(ctx context.Context) (PublicNodeListView, erro
 			WorkStateLabel:  n.WorkStateLabel,
 			WorkStateTone:   n.WorkStateTone,
 			Protocols:       n.Protocols,
+			Telemetry:       pubTel,
 			LastHeartbeatAt: n.LastHeartbeatAt,
-		})
+		}
+		if effectiveFields.System {
+			pubNode.OS = n.OS
+			if n.Telemetry != nil && n.Telemetry.OSName != "" {
+				pubNode.OSName = n.Telemetry.OSName
+			}
+			pubNode.Arch = n.Arch
+			pubNode.RuntimeMode = n.RuntimeMode
+		}
+		items = append(items, pubNode)
 	}
 	return PublicNodeListView{
 		Summary: sum,
@@ -330,20 +459,24 @@ func (s *Service) ListPublicNodes(ctx context.Context) (PublicNodeListView, erro
 			{Code: StateOffline, Label: "离线", Tone: "danger"},
 			{Code: StatePending, Label: "待接入", Tone: "warning"},
 		},
+		DisplayFields: globalFields,
 	}, nil
 }
 
 type UpdateNodeInput struct {
-	Name           *string  `json:"name,omitempty"`
-	Region         *string  `json:"region,omitempty"`
-	ProbeHost      *string  `json:"probe_host,omitempty"`
-	ProbePort      *int     `json:"probe_port,omitempty"`
-	Protocols      []string `json:"protocols,omitempty"`
-	HeartbeatSec   *int     `json:"heartbeat_sec,omitempty"`
-	MaxBandwidthMB *int     `json:"max_bandwidth_mb,omitempty"`
-	MaxConcurrency *int     `json:"max_concurrency,omitempty"`
-	Paused         *bool    `json:"paused,omitempty"`
-	Disabled       *bool    `json:"disabled,omitempty"`
+	Name               *string                 `json:"name,omitempty"`
+	Region             *string                 `json:"region,omitempty"`
+	ProbeHost          *string                 `json:"probe_host,omitempty"`
+	ProbePort          *int                    `json:"probe_port,omitempty"`
+	Protocols          []string                `json:"protocols,omitempty"`
+	HeartbeatSec       *int                    `json:"heartbeat_sec,omitempty"`
+	MaxBandwidthMB     *int                    `json:"max_bandwidth_mb,omitempty"`
+	MaxConcurrency     *int                    `json:"max_concurrency,omitempty"`
+	AutoUpdate         *bool                   `json:"auto_update,omitempty"`
+	Paused             *bool                   `json:"paused,omitempty"`
+	Disabled           *bool                   `json:"disabled,omitempty"`
+	DisplayFields      *DisplayTelemetryFields `json:"display_fields,omitempty"`
+	ResetDisplayFields bool                    `json:"reset_display_fields,omitempty"`
 }
 
 func (s *Service) UpdateNode(ctx context.Context, id int64, input UpdateNodeInput) (Node, error) {
@@ -387,6 +520,10 @@ func (s *Service) UpdateNode(ctx context.Context, id int64, input UpdateNodeInpu
 	}
 	protocolsJSON, _ := json.Marshal(protocols)
 
+	autoUpdate := cur.AutoUpdate
+	if input.AutoUpdate != nil {
+		autoUpdate = *input.AutoUpdate
+	}
 	paused := cur.Paused
 	if input.Paused != nil {
 		paused = *input.Paused
@@ -395,21 +532,36 @@ func (s *Service) UpdateNode(ctx context.Context, id int64, input UpdateNodeInpu
 	if input.Disabled != nil {
 		disabled = *input.Disabled
 	}
-	pausedInt, disabledInt := 0, 0
+	autoInt, pausedInt, disabledInt := 0, 0, 0
+	if autoUpdate {
+		autoInt = 1
+	}
 	if paused {
 		pausedInt = 1
 	}
 	if disabled {
 		disabledInt = 1
 	}
+	displayFieldsJSON := ""
+	if !input.ResetDisplayFields {
+		if input.DisplayFields != nil {
+			if b, err := json.Marshal(input.DisplayFields); err == nil {
+				displayFieldsJSON = string(b)
+			}
+		} else if cur.DisplayFields != nil {
+			if b, err := json.Marshal(cur.DisplayFields); err == nil {
+				displayFieldsJSON = string(b)
+			}
+		}
+	}
 	nowStr := time.Now().UTC().Format(time.RFC3339)
 	_, err = s.db.ExecContext(ctx, `
 		UPDATE agent_nodes SET
 			name = ?, region = ?, probe_host = ?, probe_port = ?, protocols_json = ?,
 			heartbeat_sec = ?, max_bandwidth_mb = ?, max_concurrency = ?,
-			paused = ?, disabled = ?, updated_at = ?
+			auto_update = ?, paused = ?, disabled = ?, display_fields_json = ?, updated_at = ?
 		WHERE id = ?
-	`, name, region, host, port, string(protocolsJSON), hb, bw, conc, pausedInt, disabledInt, nowStr, id)
+	`, name, region, host, port, string(protocolsJSON), hb, bw, conc, autoInt, pausedInt, disabledInt, displayFieldsJSON, nowStr, id)
 	if err != nil {
 		if strings.Contains(err.Error(), "UNIQUE") {
 			return Node{}, ErrConflict
@@ -492,7 +644,7 @@ type EnrollInput struct {
 	Commit  string `json:"commit"`
 }
 
-func (s *Service) Enroll(ctx context.Context, input EnrollInput) (EnrollResult, error) {
+func (s *Service) Enroll(ctx context.Context, origin string, input EnrollInput) (EnrollResult, error) {
 	trimmed := strings.TrimSpace(input.Token)
 	if !strings.HasPrefix(trimmed, "mst_") || len(trimmed) < 16 {
 		return EnrollResult{}, ErrInvalidToken
@@ -500,12 +652,12 @@ func (s *Service) Enroll(ctx context.Context, input EnrollInput) (EnrollResult, 
 	wantHash := hashToken(trimmed)
 	var id int64
 	var name, storedHash, expiresAt, protocolsJSON string
-	var port, hb, bw, conc, paused, disabled int
+	var port, hb, bw, conc, autoUpdate, paused, disabled int
 	err := s.db.QueryRowContext(ctx, `
 		SELECT id, name, enroll_token_hash, enroll_expires_at, probe_port, protocols_json,
-		       heartbeat_sec, max_bandwidth_mb, max_concurrency, paused, disabled
+		       heartbeat_sec, max_bandwidth_mb, max_concurrency, auto_update, paused, disabled
 		FROM agent_nodes WHERE enroll_token_hash = ?
-	`, wantHash).Scan(&id, &name, &storedHash, &expiresAt, &port, &protocolsJSON, &hb, &bw, &conc, &paused, &disabled)
+	`, wantHash).Scan(&id, &name, &storedHash, &expiresAt, &port, &protocolsJSON, &hb, &bw, &conc, &autoUpdate, &paused, &disabled)
 	if errors.Is(err, sql.ErrNoRows) {
 		return EnrollResult{}, ErrInvalidToken
 	}
@@ -538,12 +690,11 @@ func (s *Service) Enroll(ctx context.Context, input EnrollInput) (EnrollResult, 
 		strings.TrimSpace(input.Version), strings.TrimSpace(input.Commit), nowStr, id); err != nil {
 		return EnrollResult{}, err
 	}
-	var protocols []string
-	_ = json.Unmarshal([]byte(protocolsJSON), &protocols)
-	if len(protocols) == 0 {
-		protocols = []string{ProtocolTCP, ProtocolQUIC}
-	}
+	var rawProtos []string
+	_ = json.Unmarshal([]byte(protocolsJSON), &rawProtos)
+	protocols := sanitizeProtocols(rawProtos)
 	return EnrollResult{
+		BackendURL:     strings.TrimRight(strings.TrimSpace(origin), "/"),
 		NodeID:         id,
 		Name:           name,
 		Credential:     cred,
@@ -552,6 +703,7 @@ func (s *Service) Enroll(ctx context.Context, input EnrollInput) (EnrollResult, 
 		HeartbeatSec:   hb,
 		MaxBandwidthMB: bw,
 		MaxConcurrency: conc,
+		AutoUpdate:     autoUpdate != 0,
 		Paused:         paused != 0,
 	}, nil
 }
@@ -583,40 +735,126 @@ func (s *Service) VerifyCredential(ctx context.Context, raw string) (Node, error
 }
 
 type HelloPayload struct {
-	Version     string   `json:"version"`
-	Commit      string   `json:"commit"`
-	BuildTime   string   `json:"build_time"`
-	GoVersion   string   `json:"go_version"`
-	RuntimeMode string   `json:"runtime_mode"`
-	OS          string   `json:"os"`
-	Arch        string   `json:"arch"`
-	Protocols   []string `json:"protocols"`
-	ProbePort   int      `json:"probe_port"`
+	Version     string     `json:"version"`
+	Commit      string     `json:"commit"`
+	BuildTime   string     `json:"build_time"`
+	GoVersion   string     `json:"go_version"`
+	RuntimeMode string     `json:"runtime_mode"`
+	OS          string     `json:"os"`
+	Arch        string     `json:"arch"`
+	Protocols   []string   `json:"protocols"`
+	ProbePort   int        `json:"probe_port"`
+	ProbeReady  bool       `json:"probe_ready"`
+	Telemetry   *Telemetry `json:"telemetry,omitempty"`
 }
 
 func (s *Service) RecordHello(ctx context.Context, id int64, p HelloPayload) error {
 	nowStr := time.Now().UTC().Format(time.RFC3339)
+	readyInt := 0
+	if p.ProbeReady {
+		readyInt = 1
+	}
+	if p.Telemetry != nil {
+		if s.metrics != nil {
+			_ = s.metrics.RecordTelemetry(ctx, metrics.TelemetrySample{
+				NodeID:           id,
+				TS:               time.Now().UTC().Unix(),
+				CPUPercent:       p.Telemetry.CPUPercent,
+				MemPercent:       p.Telemetry.MemPercent,
+				DiskPercent:      p.Telemetry.DiskPercent,
+				ProcessCount:     p.Telemetry.ProcessCount,
+				NetRxBytesPerSec: p.Telemetry.NetRxBytesPerSec,
+				NetTxBytesPerSec: p.Telemetry.NetTxBytesPerSec,
+			})
+		}
+		if b, err := json.Marshal(p.Telemetry); err == nil {
+			_, err = s.db.ExecContext(ctx, `
+				UPDATE agent_nodes SET
+					version = ?, commit_hash = ?, build_time = ?, go_version = ?, runtime_mode = ?,
+					os = ?, arch = ?, probe_ready = ?, telemetry_json = ?, last_heartbeat_at = ?, updated_at = ?
+				WHERE id = ?
+			`, strings.TrimSpace(p.Version), strings.TrimSpace(p.Commit), strings.TrimSpace(p.BuildTime),
+				strings.TrimSpace(p.GoVersion), strings.TrimSpace(p.RuntimeMode),
+				strings.TrimSpace(p.OS), strings.TrimSpace(p.Arch), readyInt, string(b), nowStr, nowStr, id)
+			return err
+		}
+	}
 	_, err := s.db.ExecContext(ctx, `
 		UPDATE agent_nodes SET
 			version = ?, commit_hash = ?, build_time = ?, go_version = ?, runtime_mode = ?,
-			os = ?, arch = ?, last_heartbeat_at = ?, updated_at = ?
+			os = ?, arch = ?, probe_ready = ?, last_heartbeat_at = ?, updated_at = ?
 		WHERE id = ?
 	`, strings.TrimSpace(p.Version), strings.TrimSpace(p.Commit), strings.TrimSpace(p.BuildTime),
 		strings.TrimSpace(p.GoVersion), strings.TrimSpace(p.RuntimeMode),
-		strings.TrimSpace(p.OS), strings.TrimSpace(p.Arch), nowStr, nowStr, id)
+		strings.TrimSpace(p.OS), strings.TrimSpace(p.Arch), readyInt, nowStr, nowStr, id)
 	return err
 }
 
-func (s *Service) RecordHeartbeat(ctx context.Context, id int64, workState, lastError string) error {
+func (s *Service) RecordHeartbeat(ctx context.Context, id int64, workState string, probeReady bool, lastError string, telemetry *Telemetry) error {
 	nowStr := time.Now().UTC().Format(time.RFC3339)
 	ws := strings.TrimSpace(workState)
 	if ws != WorkIdle && ws != WorkProbing && ws != WorkUpdating && ws != WorkPaused {
 		ws = WorkIdle
 	}
+	readyInt := 0
+	if probeReady {
+		readyInt = 1
+	}
+	if telemetry != nil {
+		if s.metrics != nil {
+			_ = s.metrics.RecordTelemetry(ctx, metrics.TelemetrySample{
+				NodeID:           id,
+				TS:               time.Now().UTC().Unix(),
+				CPUPercent:       telemetry.CPUPercent,
+				MemPercent:       telemetry.MemPercent,
+				DiskPercent:      telemetry.DiskPercent,
+				ProcessCount:     telemetry.ProcessCount,
+				NetRxBytesPerSec: telemetry.NetRxBytesPerSec,
+				NetTxBytesPerSec: telemetry.NetTxBytesPerSec,
+			})
+		}
+		if b, err := json.Marshal(telemetry); err == nil {
+			_, err = s.db.ExecContext(ctx, `
+				UPDATE agent_nodes SET
+					work_state = ?, probe_ready = ?, telemetry_json = ?, last_heartbeat_at = ?, last_error = ?, updated_at = ?
+				WHERE id = ?
+			`, ws, readyInt, string(b), nowStr, strings.TrimSpace(lastError), nowStr, id)
+			return err
+		}
+	}
 	_, err := s.db.ExecContext(ctx, `
-		UPDATE agent_nodes SET work_state = ?, last_heartbeat_at = ?, last_error = ?, updated_at = ?
+		UPDATE agent_nodes SET work_state = ?, probe_ready = ?, last_heartbeat_at = ?, last_error = ?, updated_at = ?
 		WHERE id = ?
-	`, ws, nowStr, strings.TrimSpace(lastError), nowStr, id)
+	`, ws, readyInt, nowStr, strings.TrimSpace(lastError), nowStr, id)
+	return err
+}
+
+type UpdateStatusPayload struct {
+	State         string `json:"state"`
+	Progress      int    `json:"progress"`
+	TargetVersion string `json:"target_version,omitempty"`
+	Message       string `json:"message,omitempty"`
+}
+
+func (s *Service) RecordUpdateStatus(ctx context.Context, id int64, p UpdateStatusPayload) error {
+	nowStr := time.Now().UTC().Format(time.RFC3339)
+	st := strings.TrimSpace(p.State)
+	prog := p.Progress
+	if prog < 0 {
+		prog = 0
+	} else if prog > 100 {
+		prog = 100
+	}
+	workState := WorkIdle
+	if st == "checking" || st == "downloading" || st == "applying" {
+		workState = WorkUpdating
+	}
+	_, err := s.db.ExecContext(ctx, `
+		UPDATE agent_nodes SET
+			update_state = ?, update_progress = ?, update_target_version = ?, update_message = ?,
+			work_state = ?, last_heartbeat_at = ?, updated_at = ?
+		WHERE id = ?
+	`, st, prog, strings.TrimSpace(p.TargetVersion), strings.TrimSpace(p.Message), workState, nowStr, nowStr, id)
 	return err
 }
 
@@ -635,8 +873,17 @@ type CreateTaskInput struct {
 
 func sanitizeTaskParams(proto string, interval, duration, maxBytes int) (string, int, int, int) {
 	p := strings.ToLower(strings.TrimSpace(proto))
-	if p != ProtocolTCP && p != ProtocolQUIC && p != ProtocolBoth {
-		p = ProtocolBoth
+	switch p {
+	case ProtocolH1, "http/1.1", "http1":
+		p = ProtocolH1
+	case ProtocolH2, "http/2", "http2":
+		p = ProtocolH2
+	case ProtocolH3, "http/3", "http3", "quic":
+		p = ProtocolH3
+	case ProtocolAll, "both", "tcp", "":
+		p = ProtocolAll
+	default:
+		p = ProtocolAll
 	}
 	if interval < 0 {
 		interval = 300
@@ -701,6 +948,7 @@ func scanTask(scanner interface{ Scan(dest ...any) error }) (Task, error) {
 	if err != nil {
 		return Task{}, err
 	}
+	t.Protocol, _, _, _ = sanitizeTaskParams(t.Protocol, t.IntervalSec, t.DurationSec, t.MaxBytesMB)
 	t.Bidirectional = bidir != 0
 	t.Enabled = enabled != 0
 	t.ProtocolLabel = protocolLabel(t.Protocol)
@@ -752,6 +1000,34 @@ func (s *Service) ListTasks(ctx context.Context) (TaskListView, error) {
 		Items:           items,
 		ProtocolOptions: ProtocolOptions(),
 	}, nil
+}
+
+func (s *Service) ListDueTasks(ctx context.Context, now time.Time) ([]Task, error) {
+	view, err := s.ListTasks(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var due []Task
+	for _, t := range view.Items {
+		if !t.Enabled || t.IntervalSec <= 0 {
+			continue
+		}
+		if t.LastRunAt == "" {
+			due = append(due, t)
+			continue
+		}
+		last, err := time.Parse(time.RFC3339, t.LastRunAt)
+		if err != nil || now.Sub(last) >= time.Duration(t.IntervalSec)*time.Second {
+			due = append(due, t)
+		}
+	}
+	return due, nil
+}
+
+func (s *Service) MarkTaskRun(ctx context.Context, id int64) error {
+	nowStr := time.Now().UTC().Format(time.RFC3339)
+	_, err := s.db.ExecContext(ctx, `UPDATE agent_tasks SET last_run_at = ?, updated_at = ? WHERE id = ?`, nowStr, nowStr, id)
+	return err
 }
 
 type UpdateTaskInput struct {
@@ -808,9 +1084,8 @@ func (s *Service) UpdateTask(ctx context.Context, id int64, input UpdateTaskInpu
 	nowStr := time.Now().UTC().Format(time.RFC3339)
 	if _, err := s.db.ExecContext(ctx, `
 		UPDATE agent_tasks SET
-			name = ?, protocol = ?, bidirectional = ?,
-			interval_sec = ?, duration_sec = ?, max_bytes_mb = ?,
-			enabled = ?, updated_at = ?
+			name = ?, protocol = ?, bidirectional = ?, interval_sec = ?,
+			duration_sec = ?, max_bytes_mb = ?, enabled = ?, updated_at = ?
 		WHERE id = ?
 	`, name, proto, bidirInt, interval, duration, maxBytes, enabledInt, nowStr, id); err != nil {
 		return Task{}, err
