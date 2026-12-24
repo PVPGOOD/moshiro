@@ -19,7 +19,7 @@ trap 'rm -rf -- "$staging"' EXIT
 for target in linux/amd64 linux/arm64 windows/amd64 windows/arm64; do
   os=${target%/*}
   arch=${target#*/}
-  name="moshiro-$version-$os-$arch"
+  name="moshiro-$os-$arch"
   package="$staging/$name"
   mkdir -p "$package/web"
   cp -R web/display/dist "$package/web/display"

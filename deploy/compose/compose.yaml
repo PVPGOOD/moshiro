@@ -1,0 +1,28 @@
+services:
+  backend:
+    image: ghcr.io/pvpgood/moshiro-backend:${MOSHIRO_VERSION:-latest}
+    container_name: moshiro-backend
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8080:8080"
+    volumes:
+      - moshiro-data:/data
+    command:
+      - -listen
+      - 0.0.0.0:8080
+      - -db
+      - /data/moshiro.db
+      - -web-dir
+      - /app/web/display
+
+  agent:
+    image: ghcr.io/pvpgood/moshiro-agent:${MOSHIRO_VERSION:-latest}
+    container_name: moshiro-agent
+    profiles: ["agent"]
+    restart: on-failure
+    command:
+      - -backend
+      - ${MOSHIRO_BACKEND_URL:-http://backend:8080}
+
+volumes:
+  moshiro-data:

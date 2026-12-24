@@ -1,65 +1,62 @@
 # Moshiro
 
-Go 编写的双向 UDP/TCP 质量测量项目。首版 `v0.1.0` 先打通 Agent、一个 Backend、两个独立 React 前端和发布流程。
+Go 编写的双向 UDP/TCP 网络质量测量项目。
 
-- [开发与 Git 约定](AGENTS.md)
-- [项目框架与双向测量设计](docs/architecture.md)
-- [Backend 设计与登录选型](docs/backend.md)
+## 原生运行
 
-## 本地运行
+Backend 前往 [Releases](https://github.com/PVPGOOD/moshiro/releases) 下载对应发行包（内含 `moshiro-backend`、`moshiro-agent` 及构建好的 `web/display/`、`web/admin/`）：
 
-需要 Go 1.26.12 或更新版本和 Node.js 24。
+- **Linux**：[amd64](https://github.com/PVPGOOD/moshiro/releases/latest/download/moshiro-linux-amd64.tar.gz) | [arm64](https://github.com/PVPGOOD/moshiro/releases/latest/download/moshiro-linux-arm64.tar.gz)
+- **Windows**：[amd64](https://github.com/PVPGOOD/moshiro/releases/latest/download/moshiro-windows-amd64.zip) | [arm64](https://github.com/PVPGOOD/moshiro/releases/latest/download/moshiro-windows-arm64.zip)
+- **macOS**：暂未提供预构建发行包，可使用 Go 从源码运行
 
-在仓库根目录启动 Backend。
+解压后启动 Backend（首次启动会在运行日志打印认领码 `claim_code`）：
+
+```sh
+./moshiro-backend -web-dir web/display
+# Windows: .\moshiro-backend.exe -web-dir web/display
+```
+
+管理站单独托管 `web/admin/` 并代理 `/api/v1/admin/` 与 `/api/v1/auth/`，访问管理端进入 `/setup` 完成初始化。Agent 后续支持在 Backend 管理端生成一键部署链接接入。
+
+## 容器运行
+
+提供多架构镜像（Docker Compose / Podman Quadlet），镜像地址与部署步骤见 [容器与部署说明](docs/deploy.md)。
+
+```sh
+# Docker Compose
+docker compose -f deploy/compose/compose.yaml up -d
+
+# Podman Quadlet
+cp deploy/quadlet/moshiro-*.container deploy/quadlet/moshiro-data.volume ~/.config/containers/systemd/
+systemctl --user daemon-reload && systemctl --user start moshiro-backend.service
+```
+
+## 本地开发
+
+需要 Go 1.26.12+ 与 Node.js 24。
 
 ```sh
 go run ./backend/cmd/backend -secure-cookies=false
-```
-
-在第二个终端检查 Agent 到 Backend 的连通性。
-
-```sh
+npm --prefix web/display ci && npm --prefix web/display run dev   # http://127.0.0.1:5173/
+npm --prefix web/admin ci && npm --prefix web/admin run dev       # http://127.0.0.1:5174/
 go run ./agent/cmd/agent -backend http://127.0.0.1:8080
 ```
 
-分别在两个终端启动展示和管理前端。从仓库根目录执行。
+相关文档：[项目框架设计](docs/architecture.md) · [Backend 设计](docs/backend.md) · [开发与 Git 约定](AGENTS.md)
 
-```sh
-cd web/display
-npm ci
-npm run dev
-```
+## 说明
 
-```sh
-cd web/admin
-npm ci
-npm run dev
-```
+本项目处于早期开发阶段，Agent 长连接与实际 UDP/TCP 测量能力按文档逐步完善。部署至公网时请使用 HTTPS 并保留默认安全 Cookie 设置。
 
-展示端使用 <http://127.0.0.1:5173/>，管理端使用 <http://127.0.0.1:5174/>。两端将各自的 API 代理到 `127.0.0.1:8080`。
+## 贡献者
 
-首次启动且系统状态为 `initializing` 时，Backend 会在运行日志中打印一次性认领码（`claim_code`）。打开管理端会自动进入 `/setup` 初始化页面，输入认领码、管理员用户名、绑定邮箱和密码即可完成初始化（公网域名 `admin_origin` 与 `display_origin` 可选，本地开发默认允许 `127.0.0.1` 和 `localhost`）。完成后系统状态切换为 `healthy`，认领码立即失效。
+感谢每一位为本项目贡献代码、反馈问题的朋友。
 
-账号、系统状态和审计存到 `data/moshiro.db`。正式部署走 HTTPS，并使用默认的安全 Cookie。
+<a href="https://github.com/PVPGOOD/moshiro/graphs/contributors">
+  <img src="https://contrib.rocks/image?repo=PVPGOOD/moshiro" alt="贡献者" />
+</a>
 
-## 检查与发布
+## 许可证
 
-在 Windows x64 和 Linux x64 上运行下列检查。Windows PowerShell 如限制了 `npm.ps1`，使用 `npm.cmd`。
-
-```sh
-gofmt -l agent backend
-go vet ./...
-go test ./...
-go build ./...
-
-npm --prefix web/display ci
-npm --prefix web/display run typecheck
-npm --prefix web/display run build
-npm --prefix web/admin ci
-npm --prefix web/admin run typecheck
-npm --prefix web/admin run build
-```
-
-PR 和 `main` 更新会触发 GitHub Actions。向 GitHub 推送 `main` 上的 `v0.1.0` 标签后，工作流通过检查才会发布 GitHub Release。发布包覆盖 Windows 和 Linux 的 x64 与 ARM64，内含两个 Go 程序和分别构建的 `web/display/`、`web/admin/`。
-
-解压后在包目录运行 `./moshiro-backend -web-dir web/display`，然后访问 <http://127.0.0.1:8080/>。Windows 上使用 `.\moshiro-backend.exe -web-dir web/display`。管理站在独立入口托管 `web/admin/` 并代理管理和登录 API，展示站只部署 `web/display/`。站点边界见 [Backend 设计](docs/backend.md)。
+[Apache License 2.0](./LICENSE)
