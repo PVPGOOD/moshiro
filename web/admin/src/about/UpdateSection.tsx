@@ -3,7 +3,7 @@ import { type UpdateSnapshot } from '../api'
 import { formatLocalTime } from '../time'
 import { UpdateNoticeModal } from './UpdateNoticeModal'
 
-export type UpdateAction = 'check' | 'apply' | 'pause' | 'resume' | 'cancel' | 'rollback' | 'agents'
+export type UpdateAction = 'check' | 'download' | 'apply' | 'pause' | 'resume' | 'cancel' | 'rollback' | 'agents'
 
 function formatBytes(bytes?: number) {
   if (!bytes || bytes <= 0) return '0 B'
@@ -30,13 +30,14 @@ export function UpdateSection({ currentVersion, update, isContainer, busy, onAct
   }
 
   const isActive = update?.state === 'downloading' || update?.state === 'applying'
-  const showProgress = isActive || update?.state === 'paused'
-  const canApply = (update?.state === 'available' || update?.state === 'cancelled') && !isContainer
+  const showProgress = isActive || update?.state === 'paused' || update?.state === 'pending'
+  const canDownload = (update?.state === 'available' || update?.state === 'cancelled') && !isContainer
+  const canApply = update?.state === 'pending' && !isContainer
   const canPause = update?.state === 'downloading'
   const canResume = update?.state === 'paused' && !isContainer
-  const canCancel = update?.state === 'downloading' || update?.state === 'paused'
+  const canCancel = update?.state === 'downloading' || update?.state === 'paused' || update?.state === 'pending'
   const canRollback = Boolean(update?.has_backup) && !isContainer
-  const hasNewVersion = update?.state === 'available' && update.target_version && currentVersion
+  const hasNewVersion = (update?.state === 'available' || update?.state === 'pending' || update?.state === 'downloading' || update?.state === 'paused') && update.target_version && currentVersion
 
   return (
     <section className="about-card" aria-labelledby="about-update">
@@ -87,9 +88,14 @@ export function UpdateSection({ currentVersion, update, isContainer, busy, onAct
           <button type="button" className="button secondary" disabled={busy !== null || isActive} onClick={() => onAction('check')}>
             {busy === 'check' ? '检查中…' : '检查更新'}
           </button>
+          {canDownload && (
+            <button type="button" className="button primary" disabled={busy !== null} onClick={() => onAction('download')}>
+              {busy === 'download' ? '启动下载…' : '下载更新'}
+            </button>
+          )}
           {canApply && (
             <button type="button" className="button primary" disabled={busy !== null} onClick={() => onAction('apply')}>
-              {busy === 'apply' ? '启动中…' : '立即更新'}
+              {busy === 'apply' ? '正在安装…' : '立即安装'}
             </button>
           )}
           {canPause && (

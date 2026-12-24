@@ -1,5 +1,8 @@
+import packageInfo from '../../package.json'
 import { type BuildInfo, type RuntimeInfo, type SystemState } from '../api'
 import { formatLocalTime } from '../time'
+
+const frontendVersion = `v${packageInfo.version}`
 
 export function VersionSection({ build, runtime, state, stateLabel }: {
   build: BuildInfo | null
@@ -15,7 +18,8 @@ export function VersionSection({ build, runtime, state, stateLabel }: {
           {state && <span className="role">{stateLabel ?? state}</span>}
         </div>
         <dl className="about-list">
-          <div><dt>当前版本</dt><dd>{build ? <code>{build.version}</code> : '加载中…'}</dd></div>
+          <div><dt>后端版本</dt><dd>{build ? <code>{build.version}</code> : '加载中…'}</dd></div>
+          <div><dt>前端版本</dt><dd><code>{frontendVersion}</code></dd></div>
           <div><dt>Commit Hash</dt><dd>{build ? <code>{build.commit}</code> : '—'}</dd></div>
           <div><dt>构建时间</dt><dd>{build ? <time dateTime={build.build_time}><code>{formatLocalTime(build.build_time)}</code></time> : '—'}</dd></div>
         </dl>

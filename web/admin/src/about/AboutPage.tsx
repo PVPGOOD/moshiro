@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { AnimatePresence, motion } from 'motion/react'
 import { api, errorMessage, type BuildInfo, type RuntimeInfo, type SystemState, type UpdateSnapshot } from '../api'
 import { VersionSection } from './VersionSection'
@@ -14,14 +14,27 @@ const sections: { id: Section; label: string }[] = [
 ]
 
 export function AboutPage() {
-  const [section, setSection] = useState<Section>('version')
+  const [section, setSection] = useState<Section>(() => (
+    window.location.hash === '#update' ? 'update' : 'version'
+  ))
   const [build, setBuild] = useState<BuildInfo | null>(null)
   const [runtime, setRuntime] = useState<RuntimeInfo | null>(null)
   const [state, setState] = useState<SystemState | null>(null)
   const [stateLabel, setStateLabel] = useState<string | undefined>(undefined)
   const [update, setUpdate] = useState<UpdateSnapshot | null>(null)
+  const [loaded, setLoaded] = useState(false)
   const [busy, setBusy] = useState<UpdateAction | null>(null)
   const [error, setError] = useState('')
+  const autoCheckedRef = useRef(false)
+  const wasActiveRef = useRef(false)
+  const updateStateRef = useRef<UpdateSnapshot['state'] | undefined>(undefined)
+  updateStateRef.current = update?.state
+
+  function selectSection(next: Section) {
+    setSection(next)
+    const target = next === 'update' ? `${window.location.pathname}#update` : window.location.pathname
+    window.history.replaceState(null, '', target)
+  }
 
   useEffect(() => {
     const controller = new AbortController()
@@ -32,21 +45,48 @@ export function AboutPage() {
         setState(health.state)
         setStateLabel(health.state_label)
         setUpdate(snap)
+        setLoaded(true)
       })
       .catch(err => {
-        if (!controller.signal.aborted) setError(errorMessage(err))
+        if (!controller.signal.aborted) {
+          setError(errorMessage(err))
+          setLoaded(true)
+        }
       })
     return () => controller.abort()
   }, [])
 
+  useEffect(() => {
+    if (section !== 'update' || !loaded) {
+      autoCheckedRef.current = false
+      return
+    }
+    if (autoCheckedRef.current) return
+    if (updateStateRef.current === 'downloading' || updateStateRef.current === 'applying') return
+    autoCheckedRef.current = true
+    void runAction('check')
+  }, [section, loaded])
+
   const isActive = update?.state === 'downloading' || update?.state === 'applying'
   useEffect(() => {
     if (!isActive) return
+    wasActiveRef.current = true
     const timer = window.setInterval(() => {
-      api.updateStatus().then(setUpdate).catch(() => {})
+      api.updateStatus().then(snap => {
+        setUpdate(snap)
+        if (wasActiveRef.current && snap.state === 'succeeded') {
+          wasActiveRef.current = false
+          saveJustUpdated({
+            fromVersion: build?.version || snap.previous_version || snap.current_version,
+            toVersion: snap.target_version || snap.current_version,
+            notes: snap.release_notes || snap.message || '',
+          })
+          waitForRestartAndReload()
+        }
+      }).catch(() => {})
     }, 500)
     return () => window.clearInterval(timer)
-  }, [isActive])
+  }, [isActive, build?.version])
 
   async function runAction(kind: UpdateAction) {
     setBusy(kind)
@@ -56,6 +96,9 @@ export function AboutPage() {
       switch (kind) {
         case 'check':
           snap = await api.checkUpdate()
+          break
+        case 'download':
+          snap = await api.downloadUpdate()
           break
         case 'apply':
           snap = await api.applyUpdate()
@@ -127,7 +170,7 @@ export function AboutPage() {
               type="button"
               className="about-nav-item"
               aria-current={section === item.id ? 'page' : undefined}
-              onClick={() => setSection(item.id)}
+              onClick={() => selectSection(item.id)}
             >
               {item.label}
             </button>
