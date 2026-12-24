@@ -2,14 +2,19 @@ import { useEffect, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import './style.css'
 
-const statusText = {
+const statusText: Record<string, string> = {
   checking: '检查中',
+  initializing: '初始化中',
+  healthy: '健康中',
+  updating: '更新中',
+  maintenance: '维护中',
+  degraded: '降级',
   online: '已连接',
   offline: '连接失败',
 }
 
 function App() {
-  const [status, setStatus] = useState<keyof typeof statusText>('checking')
+  const [status, setStatus] = useState<string>('checking')
 
   async function checkBackend() {
     setStatus('checking')
@@ -17,7 +22,11 @@ function App() {
       const response = await fetch('/api/v1/display/healthz', { signal: AbortSignal.timeout(5000) })
       if (!response.ok) throw new Error(`HTTP ${response.status}`)
       const health = await response.json()
-      setStatus(health.status === 'ok' ? 'online' : 'offline')
+      if (health.status !== 'ok') {
+        setStatus('offline')
+      } else {
+        setStatus(typeof health.state === 'string' && health.state in statusText ? health.state : 'online')
+      }
     } catch {
       setStatus('offline')
     }
