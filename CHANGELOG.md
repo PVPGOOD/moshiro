@@ -4,6 +4,18 @@
 
 ## [Unreleased]
 
+## [v0.1.5] - 2026-12-23
+
+### 新增
+
+- **更新覆盖层与更新说明弹窗（PR #12）**：管理端更新进行时弹出置灰遮罩与顶部进度条，完成后自动刷新回到概览；新增更新说明弹窗（版本对比、更新内容、今日不弹出、关闭按钮与轻量烟花），并支持在更新页手动重新打开。
+- **静默更新选项（PR #12）**：更新页面支持勾选静默更新，精简展示当前版本与目标版本，移除「查看 Releases」链接。
+- **Release 说明透传（PR #11）**：更新状态新增 `release_notes` 字段，从 GitHub Release 正文透传至管理端。
+
+### 修复
+
+- **跨平台脱离重启与日志（PR #11）**：拆分 `restart.go` 为 `restart_windows.go` 与 `restart_other.go`，Windows 使用 `CREATE_NEW_PROCESS_GROUP | DETACHED_PROCESS` 脱离父进程重启，Unix 使用 `Setsid`，并将重启输出记录到程序同目录 `restart.log`。
+
 ## [v0.1.4] - 2026-12-23
 
 ### 优化
