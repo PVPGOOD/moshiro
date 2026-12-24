@@ -1,0 +1,72 @@
+//go:build windows
+
+package diag
+
+import (
+	"context"
+	"net"
+	"sync"
+	"time"
+)
+
+// executeTrace probes TTL 1..maxHops concurrently in waves using Windows iphlpapi.dll
+// (no Administrator privileges required).
+func executeTrace(ctx context.Context, targetIP net.IP, maxHops, queries int) (*TraceResult, error) {
+	hops := make([]TraceHop, maxHops)
+	reachedHop := 0
+	var mu sync.Mutex
+
+	// Probe in waves of 6 TTLs for speed without overwhelming intermediate routers.
+	const waveSize = 6
+	for startTTL := 1; startTTL <= maxHops && ctx.Err() == nil; startTTL += waveSize {
+		endTTL := startTTL + waveSize - 1
+		if endTTL > maxHops {
+			endTTL = maxHops
+		}
+		var wg sync.WaitGroup
+		for ttl := startTTL; ttl <= endTTL; ttl++ {
+			curTTL := ttl
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				var hopIP string
+				var rtts []float64
+				reached := false
+				for q := 0; q < queries && ctx.Err() == nil; q++ {
+					rep, err := sendICMPEcho(ctx, targetIP, curTTL*10+q, curTTL, 1200*time.Millisecond)
+					if err != nil {
+						continue
+					}
+					if rep.Status == "ok" || rep.Status == "ttl_exceeded" {
+						if hopIP == "" && rep.PeerIP != "" {
+							hopIP = rep.PeerIP
+						}
+						rtts = append(rtts, rep.RTTMS)
+						if rep.Status == "ok" || rep.PeerIP == targetIP.String() {
+							reached = true
+						}
+					}
+				}
+				mu.Lock()
+				hops[curTTL-1] = finalizeHop(curTTL, queries, hopIP, rtts)
+				if reached && (reachedHop == 0 || curTTL < reachedHop) {
+					reachedHop = curTTL
+				}
+				mu.Unlock()
+			}()
+		}
+		wg.Wait()
+		if reachedHop > 0 {
+			hops = hops[:reachedHop]
+			break
+		}
+	}
+
+	return &TraceResult{
+		ProtocolUsed: "icmp",
+		Reached:      reachedHop > 0,
+		TotalHops:    len(hops),
+		MaxHops:      maxHops,
+		Hops:         hops,
+	}, nil
+}

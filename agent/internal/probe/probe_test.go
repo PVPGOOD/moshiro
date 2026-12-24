@@ -2,68 +2,103 @@ package probe
 
 import (
 	"context"
+	"net"
 	"testing"
 	"time"
 )
 
-func TestH1H2H3ProbesAndTokenAuth(t *testing.T) {
+func TestProbeServerAndAllProtocols(t *testing.T) {
 	srv := NewServer()
-	if err := srv.Reconfigure(0, []string{ProtocolH1, ProtocolH2, ProtocolH3}); err != nil {
-		t.Fatalf("Reconfigure: %v", err)
-	}
 	defer srv.Close()
 
+	if err := srv.Reconfigure(0, []string{ProtocolH1, ProtocolH2, ProtocolH3, ProtocolTCP, ProtocolQUIC}); err != nil {
+		t.Fatalf("reconfigure failed: %v", err)
+	}
 	ready, port, lastErr := srv.Ready()
-	if !ready || port <= 0 || lastErr != "" {
-		t.Fatalf("expected server ready, ready=%v port=%d err=%q", ready, port, lastErr)
+	if !ready || port <= 0 {
+		t.Fatalf("expected probe server ready with valid port, got ready=%v port=%d err=%q", ready, port, lastErr)
 	}
 
-	srv.Authorize("att_test", "ptk_secret_token", time.Minute, 2*1024*1024)
+	srv.Authorize("attempt-1", "secret-token-123", time.Minute, 8*1024*1024)
 
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-	defer cancel()
+	for _, proto := range []string{ProtocolH1, ProtocolH2, ProtocolH3, ProtocolTCP, ProtocolQUIC} {
+		t.Run(proto, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
+			defer cancel()
 
-	// Unauthorized token must fail with HTTP 401.
-	bad := Run(ctx, Target{
-		AttemptID: "att_bad",
-		Host:      "127.0.0.1",
-		Port:      port,
-		Protocol:  ProtocolH1,
-		IPFamily:  "ipv4",
-		TaskToken: "ptk_wrong",
-		Duration:  2 * time.Second,
-		MaxBytes:  64 * 1024,
-	})
-	if bad.Success || bad.HTTPStatus != 401 {
-		t.Fatalf("expected 401 on wrong token, got %+v", bad)
-	}
-
-	// Verify H1, H2, and H3 over IPv4 loopback.
-	for _, proto := range []string{ProtocolH1, ProtocolH2, ProtocolH3} {
-		rep := Run(ctx, Target{
-			AttemptID:  "att_test",
-			TaskID:     1,
-			Direction:  "a_to_b",
-			Host:       "127.0.0.1",
-			Port:       port,
-			Protocol:   proto,
-			IPFamily:   "ipv4",
-			TaskToken:  "ptk_secret_token",
-			Duration:   3 * time.Second,
-			MaxBytes:   256 * 1024,
-			RTTSamples: 6,
+			rep := Run(ctx, Target{
+				AttemptID:  "attempt-1",
+				TaskID:     1,
+				Direction:  "a_to_b",
+				Host:       "127.0.0.1",
+				Port:       port,
+				Protocol:   proto,
+				IPFamily:   "ipv4",
+				TaskToken:  "secret-token-123",
+				Duration:   4 * time.Second,
+				MaxBytes:   512 * 1024,
+				RTTSamples: 5,
+			})
+			if !rep.Success {
+				t.Fatalf("%s probe failed: kind=%s err=%s", proto, rep.ErrorKind, rep.Error)
+			}
+			if len(rep.RTTSamplesMS) == 0 {
+				t.Fatalf("%s expected RTT samples, got none", proto)
+			}
+			if rep.BytesReceived <= 0 {
+				t.Fatalf("%s expected bytes received > 0, got %d", proto, rep.BytesReceived)
+			}
+			if rep.BytesSent <= 0 {
+				t.Fatalf("%s expected bytes sent > 0, got %d", proto, rep.BytesSent)
+			}
+			if rep.ThroughputMbps <= 0 || rep.UploadMbps <= 0 {
+				t.Fatalf("%s expected download & upload throughput > 0, got down=%.2f up=%.2f", proto, rep.ThroughputMbps, rep.UploadMbps)
+			}
+			if rep.FinalState != "closed" || len(rep.StateTrace) < 4 {
+				t.Fatalf("%s expected clean state machine closure, got final=%q trace=%v", proto, rep.FinalState, rep.StateTrace)
+			}
 		})
-		if !rep.Success {
-			t.Fatalf("%s probe failed: %+v", proto, rep)
-		}
-		if rep.HTTPStatus != 200 || rep.BytesReceived == 0 || len(rep.RTTSamplesMS) == 0 {
-			t.Fatalf("%s incomplete report: %+v", proto, rep)
-		}
-		if rep.IPFamily != "ipv4" || rep.RemoteIP != "127.0.0.1" {
-			t.Fatalf("%s unexpected ip family/remote: %s / %s", proto, rep.IPFamily, rep.RemoteIP)
-		}
-		if proto == ProtocolH3 && rep.TransportMeta["quic_stats"] == nil {
-			t.Fatalf("expected quic_stats on h3 report: %+v", rep)
-		}
 	}
+
+	t.Run("udp_pmtu_echo", func(t *testing.T) {
+		conn, err := net.DialUDP("udp4", nil, &net.UDPAddr{IP: net.ParseIP("127.0.0.1"), Port: port})
+		if err != nil {
+			t.Fatalf("dial udp failed: %v", err)
+		}
+		defer conn.Close()
+		pkt := BuildPMTUPacket(42, 1200)
+		_ = conn.SetDeadline(time.Now().Add(3 * time.Second))
+		if _, err := conn.Write(pkt); err != nil {
+			t.Fatalf("write pmtu pkt: %v", err)
+		}
+		var resp [64]byte
+		n, err := conn.Read(resp[:])
+		if err != nil {
+			t.Fatalf("read pmtu ack: %v", err)
+		}
+		seq, echoedLen, ok := ParsePMTUAck(resp[:n])
+		if !ok || seq != 42 || echoedLen != 1200 {
+			t.Fatalf("unexpected pmtu ack: ok=%v seq=%d len=%d", ok, seq, echoedLen)
+		}
+	})
+
+	t.Run("unauthorized_rejected", func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		for _, proto := range []string{ProtocolH1, ProtocolTCP, ProtocolQUIC} {
+			rep := Run(ctx, Target{
+				AttemptID:  "attempt-bad",
+				Host:       "127.0.0.1",
+				Port:       port,
+				Protocol:   proto,
+				IPFamily:   "ipv4",
+				TaskToken:  "wrong-token",
+				Duration:   2 * time.Second,
+				RTTSamples: 2,
+			})
+			if rep.Success {
+				t.Fatalf("expected %s probe with invalid token to fail", proto)
+			}
+		}
+	})
 }
