@@ -300,7 +300,7 @@ func (c *Console) Mount(api *http.ServeMux) {
 			_, _ = w.Write([]byte(`{"jsonrpc":"2.0","id":null,"error":{"code":-32000,"message":"MCP service is disabled"}}`))
 			return
 		}
-		c.mcp.ServeHTTP(w, r)
+		c.mcp.ServeHTTP(w, r.WithContext(withRequestOrigin(r.Context(), c.requestOrigin(r))))
 	}))
 	var rules []traffic.SensitiveRule
 	for _, ep := range router.SensitiveEndpoints() {
