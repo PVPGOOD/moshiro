@@ -4,13 +4,15 @@ Go 编写的双向 UDP/TCP 网络质量测量项目。
 
 ## 原生运行
 
-Backend 前往 [Releases](https://github.com/PVPGOOD/moshiro/releases) 下载对应发行包（内含 `moshiro-backend`、`moshiro-agent` 及构建好的 `web/display/`、`web/admin/`）：
+Backend 前往 [Releases](https://github.com/PVPGOOD/moshiro/releases) 下载对应发行包：
 
 - **Linux**：[amd64](https://github.com/PVPGOOD/moshiro/releases/latest/download/moshiro-linux-amd64.tar.gz) | [arm64](https://github.com/PVPGOOD/moshiro/releases/latest/download/moshiro-linux-arm64.tar.gz)
 - **Windows**：[amd64](https://github.com/PVPGOOD/moshiro/releases/latest/download/moshiro-windows-amd64.zip) | [arm64](https://github.com/PVPGOOD/moshiro/releases/latest/download/moshiro-windows-arm64.zip)
 - **macOS**：暂未提供预构建发行包，可使用 Go 从源码运行
 
-解压后启动 Backend（首次启动会在运行日志打印认领码 `claim_code`）：
+解压后启动 Backend：
+
+首次启动会在运行日志打印认领码 `claim_code`。
 
 ```sh
 ./moshiro-backend -web-dir web/display
