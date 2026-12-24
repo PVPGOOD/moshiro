@@ -4,6 +4,15 @@
 
 ## [Unreleased]
 
+## [v0.6.1] - 2026-12-24
+
+> 本版本补齐 Agent 安装脚本按平台自动下载与校验流程，并修复 MCP 节点创建与令牌重签接口的源地址透传问题。
+
+### 修复
+
+- **安装脚本按平台自动下载与 SHA-256 校验（PR #43）**：Shell 与 PowerShell 安装脚本在本地未安装 `moshiro-agent` 时，按平台自动下载对应发行包（Linux `.tar.gz`、Windows `.zip`），校验 `SHA256SUMS` 后提取二进制并执行 `-enroll-token` 认领；支持 `MOSHIRO_AGENT_DIR`、`MOSHIRO_CONFIG_DIR` 与 `MOSHIRO_DOWNLOAD_BASE` 环境变量覆盖。
+- **MCP 节点安装指令源地址透传（PR #43）**：在 `/api/v1/mcp` 入口将请求 `Origin` 写入上下文，供 `agents_create` 与 `agents_rotate_token` 使用，修复未配置 `admin_origin` 时安装指令回退到默认 `127.0.0.1:8080` 的问题。
+
 ## [v0.6.0] - 2026-12-24
 
 > 本版本补齐 Raw TCP / Raw QUIC 双向测量状态机、IPv4/IPv6 严格分栈统计与单节点外网诊断工具集，重构访客页平铺卡片、壁纸下雪外观面板与节点详情双栏布局，并优化 CI 跨平台构建缓存。
