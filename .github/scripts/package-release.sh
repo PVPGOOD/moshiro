@@ -18,7 +18,8 @@ trap 'rm -rf -- "$staging"' EXIT
 
 commit=$(git rev-parse --short=7 HEAD 2>/dev/null || echo "dev")
 build_time=$(date -u +"%Y-%m-%dT%H:%M:%SZ")
-ldflags="-s -w -X moshiro/internal/buildinfo.Version=$version -X moshiro/internal/buildinfo.Commit=$commit -X moshiro/internal/buildinfo.BuildTime=$build_time"
+backend_ldflags="-s -w -X moshiro/internal/buildinfo.Version=$version -X moshiro/internal/buildinfo.Commit=$commit -X moshiro/internal/buildinfo.BuildTime=$build_time"
+agent_ldflags="-s -w -X moshiro-agent/internal/buildinfo.Version=$version -X moshiro-agent/internal/buildinfo.Commit=$commit -X moshiro-agent/internal/buildinfo.BuildTime=$build_time"
 
 for target in linux/amd64 linux/arm64 windows/amd64 windows/arm64; do
   os=${target%/*}
@@ -35,8 +36,11 @@ for target in linux/amd64 linux/arm64 windows/amd64 windows/arm64; do
   fi
   for component in agent backend; do
     out="$package/moshiro-$component$extension"
-    CGO_ENABLED=0 GOOS=$os GOARCH=$arch go build -trimpath -ldflags "$ldflags" \
-      -o "$out" "./$component/cmd/$component"
+    if [[ $component == agent ]]; then
+      (cd agent && CGO_ENABLED=0 GOOS=$os GOARCH=$arch go build -trimpath -ldflags "$agent_ldflags" -o "$out" ./cmd/agent)
+    else
+      CGO_ENABLED=0 GOOS=$os GOARCH=$arch go build -trimpath -ldflags "$backend_ldflags" -o "$out" ./backend/cmd/backend
+    fi
     if [[ $os == linux ]]; then
       mkdir -p "$output_dir/bin/linux-$arch"
       cp "$out" "$output_dir/bin/linux-$arch/moshiro-$component"

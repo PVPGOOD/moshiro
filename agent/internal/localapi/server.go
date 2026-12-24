@@ -1,0 +1,130 @@
+package localapi
+
+import (
+	"encoding/json"
+	"net/http"
+	"sync"
+	"time"
+)
+
+// Snapshot contains the safe, credential-free runtime state exposed by the local REST API.
+type Snapshot struct {
+	NodeID          int64    `json:"node_id"`
+	Name            string   `json:"name"`
+	Version         string   `json:"version"`
+	Commit          string   `json:"commit"`
+	OS              string   `json:"os"`
+	Arch            string   `json:"arch"`
+	Connected       bool     `json:"connected"`
+	WorkState       string   `json:"work_state"`
+	ProbePort       int      `json:"probe_port"`
+	ProbeReady      bool     `json:"probe_ready"`
+	Protocols       []string `json:"protocols"`
+	LastHeartbeatAt string   `json:"last_heartbeat_at,omitempty"`
+	LastError       string   `json:"last_error,omitempty"`
+}
+
+// ConfigView is the read-only effective config view (must never carry credentials).
+type ConfigView struct {
+	BackendURL     string   `json:"backend_url"`
+	ProbePort      int      `json:"probe_port"`
+	Protocols      []string `json:"protocols"`
+	HeartbeatSec   int      `json:"heartbeat_sec"`
+	MaxBandwidthMB int      `json:"max_bandwidth_mb"`
+	MaxConcurrency int      `json:"max_concurrency"`
+	Paused         bool     `json:"paused"`
+}
+
+type Server struct {
+	mu        sync.RWMutex
+	startedAt time.Time
+	status    Snapshot
+	config    ConfigView
+	mux       *http.ServeMux
+}
+
+func New(status Snapshot, cfg ConfigView) *Server {
+	if status.WorkState == "" {
+		status.WorkState = "idle"
+	}
+	s := &Server{
+		startedAt: time.Now(),
+		status:    status,
+		config:    cfg,
+		mux:       http.NewServeMux(),
+	}
+	s.mux.HandleFunc("GET /healthz", s.handleHealthz)
+	s.mux.HandleFunc("GET /status", s.handleStatus)
+	s.mux.HandleFunc("GET /config", s.handleConfig)
+	return s
+}
+
+func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	s.mux.ServeHTTP(w, r)
+}
+
+func (s *Server) UpdateStatus(fn func(*Snapshot)) {
+	s.mu.Lock()
+	fn(&s.status)
+	s.mu.Unlock()
+}
+
+func (s *Server) UpdateConfig(cfg ConfigView) {
+	s.mu.Lock()
+	s.config = cfg
+	s.mu.Unlock()
+}
+
+func writeJSON(w http.ResponseWriter, status int, payload any) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(payload)
+}
+
+func (s *Server) handleHealthz(w http.ResponseWriter, _ *http.Request) {
+	s.mu.RLock()
+	st := s.status
+	s.mu.RUnlock()
+	code := http.StatusOK
+	health := "ok"
+	if !st.Connected {
+		code = http.StatusServiceUnavailable
+		health = "degraded"
+	}
+	writeJSON(w, code, map[string]any{
+		"status":     health,
+		"version":    st.Version,
+		"connected":  st.Connected,
+		"work_state": st.WorkState,
+	})
+}
+
+func (s *Server) handleStatus(w http.ResponseWriter, _ *http.Request) {
+	s.mu.RLock()
+	st := s.status
+	started := s.startedAt
+	s.mu.RUnlock()
+	writeJSON(w, http.StatusOK, map[string]any{
+		"node_id":           st.NodeID,
+		"name":              st.Name,
+		"version":           st.Version,
+		"commit":            st.Commit,
+		"os":                st.OS,
+		"arch":              st.Arch,
+		"connected":         st.Connected,
+		"work_state":        st.WorkState,
+		"probe_port":        st.ProbePort,
+		"probe_ready":       st.ProbeReady,
+		"protocols":         st.Protocols,
+		"uptime_sec":        int64(time.Since(started).Seconds()),
+		"last_heartbeat_at": st.LastHeartbeatAt,
+		"last_error":        st.LastError,
+	})
+}
+
+func (s *Server) handleConfig(w http.ResponseWriter, _ *http.Request) {
+	s.mu.RLock()
+	cfg := s.config
+	s.mu.RUnlock()
+	writeJSON(w, http.StatusOK, cfg)
+}

@@ -1,0 +1,89 @@
+package enroll
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+)
+
+type Request struct {
+	Token   string `json:"token"`
+	OS      string `json:"os"`
+	Arch    string `json:"arch"`
+	Version string `json:"version"`
+	Commit  string `json:"commit"`
+}
+
+// Config is the persisted agent config received from POST /api/v1/agent/enroll.
+type Config struct {
+	BackendURL     string   `json:"backend_url,omitempty"`
+	NodeID         int64    `json:"node_id"`
+	Name           string   `json:"name"`
+	Credential     string   `json:"credential"`
+	ProbePort      int      `json:"probe_port"`
+	Protocols      []string `json:"protocols"`
+	HeartbeatSec   int      `json:"heartbeat_sec"`
+	MaxBandwidthMB int      `json:"max_bandwidth_mb"`
+	MaxConcurrency int      `json:"max_concurrency"`
+	Paused         bool     `json:"paused"`
+}
+
+func Run(ctx context.Context, client *http.Client, backendURL, token, version, commit string) (Config, error) {
+	base := strings.TrimRight(strings.TrimSpace(backendURL), "/")
+	endpoint, err := url.JoinPath(base, "api", "v1", "agent", "enroll")
+	if err != nil {
+		return Config{}, fmt.Errorf("invalid backend URL: %w", err)
+	}
+	body, err := json.Marshal(Request{
+		Token:   strings.TrimSpace(token),
+		OS:      runtime.GOOS,
+		Arch:    runtime.GOARCH,
+		Version: version,
+		Commit:  commit,
+	})
+	if err != nil {
+		return Config{}, err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(body))
+	if err != nil {
+		return Config{}, err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := client.Do(req)
+	if err != nil {
+		return Config{}, fmt.Errorf("enroll request: %w", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return Config{}, fmt.Errorf("enroll failed: HTTP %d", resp.StatusCode)
+	}
+	var cfg Config
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 8192)).Decode(&cfg); err != nil {
+		return Config{}, fmt.Errorf("decode enroll response: %w", err)
+	}
+	if cfg.Credential == "" {
+		return Config{}, fmt.Errorf("enroll response missing credential")
+	}
+	cfg.BackendURL = base
+	return cfg, nil
+}
+
+// Save writes the enrolled config with restrictive 0600 permissions.
+func Save(path string, cfg Config) error {
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return err
+	}
+	data, err := json.MarshalIndent(cfg, "", "  ")
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(path, append(data, '\n'), 0o600)
+}

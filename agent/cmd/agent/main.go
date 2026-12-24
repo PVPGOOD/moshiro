@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"flag"
 	"fmt"
@@ -8,21 +9,106 @@ import (
 	"log"
 	"net/http"
 	"net/url"
+	"os"
+	"os/signal"
+	"runtime"
+	"syscall"
 	"time"
 
-	"moshiro/internal/buildinfo"
+	"moshiro-agent/internal/buildinfo"
+	"moshiro-agent/internal/control"
+	"moshiro-agent/internal/enroll"
+	"moshiro-agent/internal/localapi"
 )
 
 func main() {
 	backend := flag.String("backend", "http://127.0.0.1:8080", "backend base URL")
+	configPath := flag.String("config", "", "path to enrolled agent.json")
+	enrollToken := flag.String("enroll-token", "", "one-time enrollment token (mst_...)")
+	listen := flag.String("listen", "127.0.0.1:19401", "local loopback REST API address")
 	flag.Parse()
 
-	fmt.Printf("moshiro-agent %s\n", buildinfo.String())
+	fmt.Printf("moshiro-agent %s (%s/%s, %s)\n", buildinfo.String(), runtime.GOOS, runtime.GOARCH, runtime.Version())
+
+	// One-time enrollment mode.
+	if *enrollToken != "" {
+		if *configPath == "" {
+			*configPath = "agent.json"
+		}
+		client := &http.Client{Timeout: 10 * time.Second}
+		cfg, err := enroll.Run(context.Background(), client, *backend, *enrollToken, buildinfo.Version, buildinfo.Commit)
+		if err != nil {
+			log.Fatal(err)
+		}
+		if err := enroll.Save(*configPath, cfg); err != nil {
+			log.Fatal(err)
+		}
+		fmt.Printf("Enrolled node %q (id=%d), saved to %s\n", cfg.Name, cfg.NodeID, *configPath)
+		return
+	}
+
+	// Daemon mode when -config is provided.
+	if *configPath != "" {
+		cfg, err := loadConfig(*configPath)
+		if err != nil {
+			log.Fatal(err)
+		}
+		api := localapi.New(localapi.Snapshot{
+			NodeID:     cfg.NodeID,
+			Name:       cfg.Name,
+			Version:    buildinfo.Version,
+			Commit:     buildinfo.Commit,
+			OS:         runtime.GOOS,
+			Arch:       runtime.GOARCH,
+			Connected:  false,
+			WorkState:  "idle",
+			ProbePort:  cfg.ProbePort,
+			ProbeReady: true,
+			Protocols:  cfg.Protocols,
+		}, localapi.ConfigView{
+			BackendURL:     cfg.BackendURL,
+			ProbePort:      cfg.ProbePort,
+			Protocols:      cfg.Protocols,
+			HeartbeatSec:   cfg.HeartbeatSec,
+			MaxBandwidthMB: cfg.MaxBandwidthMB,
+			MaxConcurrency: cfg.MaxConcurrency,
+			Paused:         cfg.Paused,
+		})
+
+		srv := &http.Server{Addr: *listen, Handler: api}
+		go func() {
+			if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+				log.Printf("local api error: %v", err)
+			}
+		}()
+
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		defer stop()
+		control.Run(ctx, cfg, api)
+		shutdownCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		_ = srv.Shutdown(shutdownCtx)
+		return
+	}
+
+	// Simple connectivity check mode.
 	client := &http.Client{Timeout: 5 * time.Second}
 	if err := checkBackend(client, *backend); err != nil {
 		log.Fatal(err)
 	}
 	fmt.Println("Backend OK")
+}
+
+func loadConfig(path string) (enroll.Config, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return enroll.Config{}, err
+	}
+	var cfg enroll.Config
+	if err := json.Unmarshal(data, &cfg); err != nil {
+		return enroll.Config{}, err
+	}
+	return cfg, nil
 }
 
 func checkBackend(client *http.Client, backend string) error {
