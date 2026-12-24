@@ -5,11 +5,14 @@ import (
 	"database/sql"
 	"errors"
 	"net/http"
+	"os"
 	"time"
 
 	"github.com/alexedwards/scs/v2"
 	"moshiro/backend/internal/httpx"
 	"moshiro/backend/internal/system"
+	"moshiro/backend/internal/updater"
+	"moshiro/internal/buildinfo"
 )
 
 const sessionMember = "member_id"
@@ -19,6 +22,7 @@ type Console struct {
 	members  memberDirectory
 	audit    auditLog
 	system   *system.Service
+	updater  *updater.Service
 	sessions *scs.SessionManager
 }
 
@@ -38,6 +42,12 @@ func Open(path string, secureCookies bool) (*Console, error) {
 		db.Close()
 		return nil, err
 	}
+	exePath, _ := os.Executable()
+	upd := updater.New(updater.Config{
+		CurrentVersion: buildinfo.Version,
+		RuntimeMode:    system.DetectRuntime().Mode,
+		BinaryPath:     exePath,
+	})
 	sessions := scs.New()
 	sessions.Store = sqliteSessionStore{db}
 	sessions.Lifetime = 14 * 24 * time.Hour
@@ -46,7 +56,7 @@ func Open(path string, secureCookies bool) (*Console, error) {
 	sessions.Cookie.SameSite = http.SameSiteLaxMode
 	sessions.Cookie.Secure = secureCookies
 	sessions.Cookie.Persist = false
-	return &Console{db: db, members: members, audit: audit, system: sys, sessions: sessions}, nil
+	return &Console{db: db, members: members, audit: audit, system: sys, updater: upd, sessions: sessions}, nil
 }
 
 func (c *Console) Close() error { return c.db.Close() }
@@ -56,6 +66,17 @@ func (c *Console) ClaimCode() string { return c.system.ClaimCode() }
 func (c *Console) SystemState() string { return c.system.State() }
 
 func (c *Console) OriginGuard(next http.Handler) http.Handler { return c.system.OriginGuard(next) }
+
+func (c *Console) ConfigureUpdater(webDir string, onRestart func()) {
+	exePath, _ := os.Executable()
+	c.updater = updater.New(updater.Config{
+		CurrentVersion: buildinfo.Version,
+		RuntimeMode:    system.DetectRuntime().Mode,
+		BinaryPath:     exePath,
+		WebDir:         webDir,
+		OnRestart:      onRestart,
+	})
+}
 
 // Authenticate implements httpx.Authenticator using SCS sessions backed by members lookup.
 func (c *Console) Authenticate(r *http.Request) (httpx.Principal, bool, error) {
@@ -100,5 +121,13 @@ func (c *Console) Mount(api *http.ServeMux) {
 		httpx.Endpoint{Method: "POST", Path: "/api/v1/admin/members", Policy: httpx.Policy{Role: adminRole, RateLimit: httpx.RateWrite}, Handler: c.createMember},
 		httpx.Endpoint{Method: "PATCH", Path: "/api/v1/admin/members/{id}", Policy: httpx.Policy{Role: adminRole, RateLimit: httpx.RateWrite, StepUp: true}, Handler: c.updateMember},
 		httpx.Endpoint{Method: "DELETE", Path: "/api/v1/admin/members/{id}", Policy: httpx.Policy{Role: adminRole, RateLimit: httpx.RateWrite, StepUp: true}, Handler: c.deleteMember},
+		httpx.Endpoint{Method: "GET", Path: "/api/v1/admin/update", Policy: httpx.Policy{Role: adminRole, RateLimit: httpx.RateRead}, Handler: c.updateStatus},
+		httpx.Endpoint{Method: "POST", Path: "/api/v1/admin/update/check", Policy: httpx.Policy{Role: adminRole, RateLimit: httpx.RateWrite}, Handler: c.checkUpdate},
+		httpx.Endpoint{Method: "POST", Path: "/api/v1/admin/update/apply", Policy: httpx.Policy{Role: adminRole, RateLimit: httpx.RateWrite, StepUp: true}, Handler: c.applyUpdate},
+		httpx.Endpoint{Method: "POST", Path: "/api/v1/admin/update/pause", Policy: httpx.Policy{Role: adminRole, RateLimit: httpx.RateWrite}, Handler: c.pauseUpdate},
+		httpx.Endpoint{Method: "POST", Path: "/api/v1/admin/update/resume", Policy: httpx.Policy{Role: adminRole, RateLimit: httpx.RateWrite, StepUp: true}, Handler: c.applyUpdate},
+		httpx.Endpoint{Method: "POST", Path: "/api/v1/admin/update/cancel", Policy: httpx.Policy{Role: adminRole, RateLimit: httpx.RateWrite}, Handler: c.cancelUpdate},
+		httpx.Endpoint{Method: "POST", Path: "/api/v1/admin/update/agents-pause", Policy: httpx.Policy{Role: adminRole, RateLimit: httpx.RateWrite}, Handler: c.setAgentsPaused},
+		httpx.Endpoint{Method: "POST", Path: "/api/v1/admin/update/rollback", Policy: httpx.Policy{Role: adminRole, RateLimit: httpx.RateWrite, StepUp: true}, Handler: c.rollbackUpdate},
 	)
 }

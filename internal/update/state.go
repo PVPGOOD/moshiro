@@ -1,0 +1,125 @@
+package update
+
+import (
+	"strconv"
+	"strings"
+)
+
+// State represents a lifecycle stage in the update state machine.
+type State string
+
+const (
+	StateIdle        State = "idle"
+	StateAvailable   State = "available"
+	StatePending     State = "pending"
+	StateDownloading State = "downloading"
+	StateApplying    State = "applying"
+	StateRunning     State = "running"
+	StateSucceeded   State = "succeeded"
+	StateFailed      State = "failed"
+	StateHealthy     State = "healthy"
+	StatePaused      State = "paused"
+	StateCancelled   State = "cancelled"
+	StateRollingBack State = "rolling_back"
+)
+
+var allowedTransitions = map[State]map[State]bool{
+	StateIdle:        {StateAvailable: true, StateHealthy: true, StateFailed: true},
+	StateHealthy:     {StateAvailable: true, StateIdle: true, StateRollingBack: true, StateFailed: true},
+	StateAvailable:   {StatePending: true, StateDownloading: true, StateIdle: true, StateHealthy: true, StateFailed: true},
+	StatePending:     {StateDownloading: true, StatePaused: true, StateCancelled: true, StateFailed: true, StateAvailable: true},
+	StateDownloading: {StateApplying: true, StatePaused: true, StateCancelled: true, StateFailed: true},
+	StatePaused:      {StateDownloading: true, StateCancelled: true, StateAvailable: true, StateFailed: true},
+	StateCancelled:   {StateAvailable: true, StateDownloading: true, StateHealthy: true, StateIdle: true},
+	StateApplying:    {StateRunning: true, StateSucceeded: true, StateFailed: true, StateRollingBack: true},
+	StateRunning:     {StateSucceeded: true, StateHealthy: true, StateFailed: true, StateRollingBack: true},
+	StateSucceeded:   {StateHealthy: true, StateAvailable: true, StateRollingBack: true},
+	StateFailed:      {StateAvailable: true, StatePending: true, StateDownloading: true, StateIdle: true, StateRollingBack: true, StateHealthy: true},
+	StateRollingBack: {StateSucceeded: true, StateHealthy: true, StateFailed: true},
+}
+
+// CanTransition checks whether moving from one update state to another is valid.
+func CanTransition(from, to State) bool {
+	if from == to {
+		return true
+	}
+	return allowedTransitions[from][to]
+}
+
+// Snapshot is the structured update status exposed to admins and agents.
+type Snapshot struct {
+	State           State  `json:"state"`
+	CurrentVersion  string `json:"current_version"`
+	TargetVersion   string `json:"target_version,omitempty"`
+	PreviousVersion string `json:"previous_version,omitempty"`
+	ReleaseURL      string `json:"release_url,omitempty"`
+	AssetName       string `json:"asset_name,omitempty"`
+	HasBackup       bool   `json:"has_backup"`
+	AgentsPaused    bool   `json:"agents_paused"`
+	Progress        int    `json:"progress"`
+	DownloadedBytes int64  `json:"downloaded_bytes,omitempty"`
+	TotalBytes      int64  `json:"total_bytes,omitempty"`
+	Message         string `json:"message,omitempty"`
+	CheckedAt       string `json:"checked_at,omitempty"`
+	UpdatedAt       string `json:"updated_at,omitempty"`
+}
+
+// Advisory is broadcast by Backend so connected Agents can independently
+// decide whether they should update.
+type Advisory struct {
+	TargetVersion string `json:"target_version"`
+	ReleaseURL    string `json:"release_url,omitempty"`
+	ChecksumURL   string `json:"checksum_url,omitempty"`
+	PublishedAt   string `json:"published_at,omitempty"`
+	Paused        bool   `json:"paused,omitempty"`
+}
+
+// NeedsUpdate reports whether an agent running currentVersion should update to TargetVersion.
+func (a Advisory) NeedsUpdate(currentVersion string) bool {
+	if a.Paused || a.TargetVersion == "" {
+		return false
+	}
+	return CompareVersions(a.TargetVersion, currentVersion) > 0
+}
+
+// CompareVersions compares two SemVer strings (with optional leading "v").
+// Returns 1 if a > b, -1 if a < b, 0 if equal or non-comparable.
+func CompareVersions(a, b string) int {
+	pa, oka := parseSemver(a)
+	pb, okb := parseSemver(b)
+	if !oka || !okb {
+		return 0
+	}
+	for i := range 3 {
+		if pa[i] > pb[i] {
+			return 1
+		}
+		if pa[i] < pb[i] {
+			return -1
+		}
+	}
+	return 0
+}
+
+func parseSemver(raw string) ([3]int, bool) {
+	var out [3]int
+	trimmed := strings.TrimPrefix(strings.TrimSpace(raw), "v")
+	if trimmed == "" || trimmed == "dev" {
+		return out, false
+	}
+	if cut, _, found := strings.Cut(trimmed, "-"); found {
+		trimmed = cut
+	}
+	parts := strings.Split(trimmed, ".")
+	if len(parts) != 3 {
+		return out, false
+	}
+	for i, part := range parts {
+		n, err := strconv.Atoi(part)
+		if err != nil || n < 0 {
+			return out, false
+		}
+		out[i] = n
+	}
+	return out, true
+}

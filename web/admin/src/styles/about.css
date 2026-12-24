@@ -1,0 +1,162 @@
+/* About page with left sub-navigation matching the profile layout */
+.about-layout {
+  display: grid;
+  grid-template-columns: 12rem minmax(0, 1fr);
+  gap: 2rem;
+  align-items: start;
+}
+
+.about-nav {
+  display: grid;
+  gap: 0.25rem;
+}
+
+.about-nav-item {
+  min-block-size: 42px;
+  padding: 0 1rem;
+  border: 0;
+  border-radius: var(--md-sys-shape-full);
+  background: transparent;
+  color: var(--md-sys-color-on-surface-variant);
+  font-size: 0.9375rem;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 150ms ease, color 150ms ease;
+}
+.about-nav-item:hover { background: var(--md-sys-color-surface-container-low); color: var(--md-sys-color-on-surface); }
+.about-nav-item[aria-current='page'] {
+  background: var(--md-sys-color-secondary-container);
+  color: var(--md-sys-color-on-secondary-container);
+  font-weight: 500;
+}
+
+.about-top-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1rem;
+}
+
+.about-card {
+  display: grid;
+  align-content: start;
+  gap: 1rem;
+  padding: clamp(1.5rem, 3vw, 2rem);
+  background: var(--md-sys-color-surface);
+  border: 1px solid var(--md-sys-color-outline-variant);
+  border-radius: var(--md-sys-shape-lg);
+}
+
+.about-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+}
+
+.about-card h2 {
+  margin: 0;
+  font: 500 1.0625rem/1.35 var(--md-sys-typescale-display);
+}
+
+.env-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.18rem 0.65rem;
+  border-radius: var(--md-sys-shape-full);
+  font-size: 0.8125rem;
+  font-weight: 500;
+  background: var(--md-sys-color-surface-container);
+  color: var(--md-sys-color-on-surface-variant);
+}
+.env-badge[data-env='development'] {
+  background: var(--md-sys-color-warning-container);
+  color: var(--md-sys-color-warning);
+}
+.env-badge[data-env='production'] {
+  background: var(--md-sys-color-success-container);
+  color: var(--md-sys-color-success);
+}
+
+.about-list { display: grid; gap: 0.7rem; font-size: 0.875rem; }
+.about-list div {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  padding-block-end: 0.65rem;
+  border-block-end: 1px solid var(--md-sys-color-outline-variant);
+}
+.about-list div:last-child { padding-block-end: 0; border-block-end: 0; }
+.about-list dt { color: var(--md-sys-color-on-surface-variant); }
+.about-list dd { color: var(--md-sys-color-on-surface); font-weight: 500; text-align: right; }
+.about-list code { font-family: var(--md-sys-typescale-mono); font-size: 0.84rem; font-weight: 400; }
+
+.about-hint {
+  margin: 0.2rem 0 0;
+  color: var(--md-sys-color-on-surface-variant);
+  font-size: 0.875rem;
+}
+
+.about-action-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding-block-start: 0.25rem;
+}
+.about-actions { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+.about-action-bar .button { display: inline-flex; align-items: center; text-decoration: none; }
+
+.about-policy-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding-block-start: 1rem;
+  border-block-start: 1px solid var(--md-sys-color-outline-variant);
+  font-size: 0.875rem;
+}
+.about-policy-row strong { font-weight: 500; color: var(--md-sys-color-on-surface); }
+
+.update-progress { display: grid; gap: 0.45rem; }
+.progress-track {
+  inline-size: 100%;
+  block-size: 8px;
+  overflow: hidden;
+  border-radius: var(--md-sys-shape-full);
+  background: var(--md-sys-color-surface-container);
+}
+.progress-fill {
+  block-size: 100%;
+  border-radius: var(--md-sys-shape-full);
+  background: var(--md-sys-color-primary);
+  transition: width 220ms ease;
+}
+.progress-fill[data-state='paused'] { background: var(--md-sys-color-warning); }
+.progress-meta {
+  display: flex;
+  justify-content: space-between;
+  font-family: var(--md-sys-typescale-mono);
+  font-size: 0.75rem;
+  color: var(--md-sys-color-on-surface-variant);
+  font-variant-numeric: tabular-nums;
+}
+
+@media (max-width: 56rem) {
+  .about-top-grid { grid-template-columns: 1fr; }
+}
+
+@media (max-width: 48rem) {
+  .about-layout {
+    grid-template-columns: 1fr;
+    gap: 1.25rem;
+  }
+  .about-nav {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.4rem;
+  }
+  .about-nav-item { text-align: center; }
+}

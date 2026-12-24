@@ -6,7 +6,7 @@ import { api, currentMember, errorMessage, type BuildInfo, type Member, type Sys
 import { formatLocalTime } from './time'
 import { AuditPage, AuthPage, OverviewPage, SetupPage, UsersPage, pageMotion } from './pages'
 import { ProfilePage } from './ProfilePage'
-import { AboutPage } from './AboutPage'
+import { AboutPage } from './about/AboutPage'
 import './style.css'
 
 const navigation = [
