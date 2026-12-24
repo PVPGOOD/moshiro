@@ -58,6 +58,7 @@ export type UpdateSnapshot = {
   target_version?: string
   previous_version?: string
   release_url?: string
+  release_notes?: string
   asset_name?: string
   has_backup: boolean
   agents_paused: boolean

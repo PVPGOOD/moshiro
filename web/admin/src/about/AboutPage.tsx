@@ -3,6 +3,8 @@ import { AnimatePresence, motion } from 'motion/react'
 import { api, errorMessage, type BuildInfo, type RuntimeInfo, type SystemState, type UpdateSnapshot } from '../api'
 import { VersionSection } from './VersionSection'
 import { UpdateSection, type UpdateAction } from './UpdateSection'
+import { UpdateOverlay } from './UpdateOverlay'
+import { saveJustUpdated } from './UpdateNoticeModal'
 
 type Section = 'version' | 'update'
 
@@ -57,6 +59,14 @@ export function AboutPage() {
           break
         case 'apply':
           snap = await api.applyUpdate()
+          if (snap.state === 'succeeded') {
+            saveJustUpdated({
+              fromVersion: build?.version || snap.current_version,
+              toVersion: snap.target_version || snap.current_version,
+              notes: snap.release_notes || snap.message || '',
+            })
+            waitForRestartAndReload()
+          }
           break
         case 'pause':
           snap = await api.pauseUpdate()
@@ -82,9 +92,32 @@ export function AboutPage() {
     }
   }
 
+  function waitForRestartAndReload() {
+    let attempts = 0
+    const timer = window.setInterval(() => {
+      attempts += 1
+      api.adminHealth().then(res => {
+        if (attempts >= 2 || (res.build && res.build.version !== build?.version)) {
+          window.clearInterval(timer)
+          window.location.href = '/overview'
+        }
+      }).catch(() => {
+        if (attempts > 30) {
+          window.clearInterval(timer)
+          window.location.href = '/overview'
+        }
+      })
+    }, 1000)
+  }
+
   return (
     <>
       <h1 className="page-title">关于</h1>
+      <UpdateOverlay
+        update={update}
+        onPause={() => void runAction('pause')}
+        onCancel={() => void runAction('cancel')}
+      />
       {error && <p className="error" role="alert">{error}</p>}
       <div className="about-layout">
         <nav className="about-nav" aria-label="关于导航">
@@ -120,6 +153,7 @@ export function AboutPage() {
                 exit={{ opacity: 0, y: -4 }}
               >
                 <UpdateSection
+                  currentVersion={build?.version}
                   update={update}
                   isContainer={runtime?.mode === 'container'}
                   busy={busy}

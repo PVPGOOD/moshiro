@@ -7,6 +7,7 @@ import { formatLocalTime } from './time'
 import { AuditPage, AuthPage, OverviewPage, SetupPage, UsersPage, pageMotion } from './pages'
 import { ProfilePage } from './ProfilePage'
 import { AboutPage } from './about/AboutPage'
+import { UpdateNoticeModal, consumeJustUpdated, isUpdateNoticeMutedToday, type UpdateSummary } from './about/UpdateNoticeModal'
 import './style.css'
 
 const navigation = [
@@ -23,6 +24,7 @@ function AdminLayout({ member, onLogout }: { member: Member; onLogout: () => voi
   const [problem, setProblem] = useState('')
   const [pending, setPending] = useState(false)
   const [build, setBuild] = useState<BuildInfo | null>(null)
+  const [notice, setNotice] = useState<UpdateSummary | null>(null)
 
   useEffect(() => {
     const controller = new AbortController()
@@ -34,6 +36,13 @@ function AdminLayout({ member, onLogout }: { member: Member; onLogout: () => voi
     }).catch(() => {})
     return () => controller.abort()
   }, [])
+
+  useEffect(() => {
+    const pending = consumeJustUpdated()
+    if (pending && !isUpdateNoticeMutedToday()) {
+      setNotice(pending)
+    }
+  }, [pathname])
 
   async function logout() {
     setProblem('')
@@ -86,6 +95,12 @@ function AdminLayout({ member, onLogout }: { member: Member; onLogout: () => voi
           <time dateTime={build.build_time}>{formatLocalTime(build.build_time)}</time>
         </footer>
       )}
+      <UpdateNoticeModal
+        open={notice !== null}
+        summary={notice}
+        celebrate
+        onClose={() => setNotice(null)}
+      />
     </div>
   )
 }

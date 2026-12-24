@@ -1,5 +1,7 @@
+import { useState } from 'react'
 import { type UpdateSnapshot } from '../api'
 import { formatLocalTime } from '../time'
+import { UpdateNoticeModal } from './UpdateNoticeModal'
 
 export type UpdateAction = 'check' | 'apply' | 'pause' | 'resume' | 'cancel' | 'rollback' | 'agents'
 
@@ -10,12 +12,23 @@ function formatBytes(bytes?: number) {
   return `${(bytes / (1024 * 1024)).toFixed(2)} MB`
 }
 
-export function UpdateSection({ update, isContainer, busy, onAction }: {
+export function UpdateSection({ currentVersion, update, isContainer, busy, onAction }: {
+  currentVersion?: string
   update: UpdateSnapshot | null
   isContainer: boolean
   busy: UpdateAction | null
   onAction: (action: UpdateAction) => void
 }) {
+  const [silentUpdate, setSilentUpdate] = useState(() => {
+    try { return localStorage.getItem('moshiro_silent_update') === '1' } catch { return false }
+  })
+  const [notesOpen, setNotesOpen] = useState(false)
+
+  function toggleSilent(checked: boolean) {
+    setSilentUpdate(checked)
+    try { localStorage.setItem('moshiro_silent_update', checked ? '1' : '0') } catch {}
+  }
+
   const isActive = update?.state === 'downloading' || update?.state === 'applying'
   const showProgress = isActive || update?.state === 'paused'
   const canApply = (update?.state === 'available' || update?.state === 'cancelled') && !isContainer
@@ -23,6 +36,7 @@ export function UpdateSection({ update, isContainer, busy, onAction }: {
   const canResume = update?.state === 'paused' && !isContainer
   const canCancel = update?.state === 'downloading' || update?.state === 'paused'
   const canRollback = Boolean(update?.has_backup) && !isContainer
+  const hasNewVersion = update?.state === 'available' && update.target_version && currentVersion
 
   return (
     <section className="about-card" aria-labelledby="about-update">
@@ -32,7 +46,17 @@ export function UpdateSection({ update, isContainer, busy, onAction }: {
       </div>
 
       <dl className="about-list">
-        <div><dt>目标版本</dt><dd>{update?.target_version ? <code>{update.target_version}</code> : '—'}</dd></div>
+        <div><dt>当前版本</dt><dd>{currentVersion ? <code>{currentVersion}</code> : '—'}</dd></div>
+        <div>
+          <dt>目标版本</dt>
+          <dd>
+            {hasNewVersion ? (
+              <code>{currentVersion} → {update.target_version}</code>
+            ) : update?.target_version ? (
+              <code>{update.target_version}</code>
+            ) : '—'}
+          </dd>
+        </div>
         <div><dt>上次检查</dt><dd>{update?.checked_at ? <time dateTime={update.checked_at}>{formatLocalTime(update.checked_at)}</time> : '尚未检查'}</dd></div>
         {update?.message && <div><dt>状态说明</dt><dd>{update.message}</dd></div>}
       </dl>
@@ -88,16 +112,25 @@ export function UpdateSection({ update, isContainer, busy, onAction }: {
               {busy === 'rollback' ? '回滚中…' : '回到上一版本'}
             </button>
           )}
+          <button type="button" className="button secondary" onClick={() => setNotesOpen(true)}>
+            更新说明
+          </button>
         </div>
-        <a
-          className="button secondary"
-          href={update?.release_url || 'https://github.com/PVPGOOD/moshiro/releases'}
-          target="_blank"
-          rel="noreferrer"
-        >
-          查看 Releases
-        </a>
+        <label className="remember-field" style={{ margin: 0 }}>
+          <input type="checkbox" checked={silentUpdate} onChange={event => toggleSilent(event.target.checked)} />
+          <span>静默更新</span>
+        </label>
       </div>
+
+      <UpdateNoticeModal
+        open={notesOpen}
+        summary={{
+          fromVersion: update?.previous_version || currentVersion || '',
+          toVersion: update?.target_version || currentVersion || '',
+          notes: update?.release_notes || update?.message || '暂无更新说明。',
+        }}
+        onClose={() => setNotesOpen(false)}
+      />
 
       <div className="about-policy-row">
         <div>
