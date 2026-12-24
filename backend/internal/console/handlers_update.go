@@ -41,7 +41,10 @@ func (c *Console) downloadUpdate(r *http.Request) (httpx.Result, error) {
 }
 
 func (c *Console) applyUpdate(r *http.Request) (httpx.Result, error) {
-	p, _ := httpx.PrincipalFrom(r.Context())
+	actor, err := c.requireAdminActor(r.Context())
+	if err != nil {
+		return httpx.Result{}, err
+	}
 	snap, err := c.updater.StartApply()
 	if err != nil {
 		switch {
@@ -55,7 +58,7 @@ func (c *Console) applyUpdate(r *http.Request) (httpx.Result, error) {
 			return httpx.OK(snap), nil
 		}
 	}
-	_ = c.audit.Record(r.Context(), nil, auditEvent{Action: "update_applied", Actor: p.Username, Detail: snap.TargetVersion})
+	_ = c.audit.Record(r.Context(), nil, auditEvent{Action: "update_applied", Actor: actor.Username, Detail: snap.TargetVersion})
 	return httpx.OK(snap), nil
 }
 
@@ -73,24 +76,30 @@ func (c *Console) cancelUpdate(_ *http.Request) (httpx.Result, error) {
 }
 
 func (c *Console) setAgentsPaused(r *http.Request) (httpx.Result, error) {
+	actor, err := c.requireAdminActor(r.Context())
+	if err != nil {
+		return httpx.Result{}, err
+	}
 	var input struct {
 		Paused bool `json:"paused"`
 	}
 	if err := httpx.DecodeJSON(r, &input, 1024); err != nil {
 		return httpx.Result{}, err
 	}
-	p, _ := httpx.PrincipalFrom(r.Context())
 	snap := c.updater.SetAgentsPaused(input.Paused)
 	action := "agent_updates_resumed"
 	if input.Paused {
 		action = "agent_updates_paused"
 	}
-	_ = c.audit.Record(r.Context(), nil, auditEvent{Action: action, Actor: p.Username})
+	_ = c.audit.Record(r.Context(), nil, auditEvent{Action: action, Actor: actor.Username})
 	return httpx.OK(snap), nil
 }
 
 func (c *Console) rollbackUpdate(r *http.Request) (httpx.Result, error) {
-	p, _ := httpx.PrincipalFrom(r.Context())
+	actor, err := c.requireAdminActor(r.Context())
+	if err != nil {
+		return httpx.Result{}, err
+	}
 	snap, err := c.updater.Rollback()
 	if err != nil {
 		switch {
@@ -104,6 +113,6 @@ func (c *Console) rollbackUpdate(r *http.Request) (httpx.Result, error) {
 			return httpx.OK(snap), nil
 		}
 	}
-	_ = c.audit.Record(r.Context(), nil, auditEvent{Action: "update_rolled_back", Actor: p.Username})
+	_ = c.audit.Record(r.Context(), nil, auditEvent{Action: "update_rolled_back", Actor: actor.Username})
 	return httpx.OK(snap), nil
 }
