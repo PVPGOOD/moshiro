@@ -1,10 +1,9 @@
 import { useEffect, useState, type FormEvent } from 'react'
 import { AnimatePresence, motion } from 'motion/react'
-import { api, errorMessage, type Member, type Role } from './api'
+import { api, errorMessage, type Member } from './api'
 
 type Section = 'account' | 'security'
 
-const roleLabels: Record<Role, string> = { admin: '管理员', viewer: '只读' }
 const dateTime = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'medium', timeStyle: 'short', hourCycle: 'h23' })
 
 const sections: { id: Section; label: string }[] = [
@@ -101,7 +100,7 @@ export function ProfilePage({ member, onMemberUpdate }: {
               >
                 <div className="profile-head">
                   <h2 id="profile-identity">账号资料</h2>
-                  <span className="role">{roleLabels[member.role]}</span>
+                  <span className="role">{member.role_label ?? member.role}</span>
                 </div>
                 <p className="profile-meta">
                   注册于 <time dateTime={member.created_at}>{dateTime.format(new Date(member.created_at))}</time>
