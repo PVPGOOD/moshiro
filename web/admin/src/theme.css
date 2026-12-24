@@ -1,0 +1,49 @@
+/* Moshiro Design Tokens (Material Design 3 inspired, light mode)
+ * Keep in sync across web/admin/src/theme.css and web/display/src/theme.css
+ * while preserving independent frontend build boundaries.
+ */
+:root {
+  color-scheme: light;
+
+  /* Surface hierarchy (tonal elevation) */
+  --md-sys-color-background: #f6f7f4;
+  --md-sys-color-surface: #ffffff;
+  --md-sys-color-surface-container-low: #f2f4ef;
+  --md-sys-color-surface-container: #ecefe9;
+  --md-sys-color-surface-container-high: #e4e8e0;
+
+  /* Content & outlines */
+  --md-sys-color-on-surface: #1b1e19;
+  --md-sys-color-on-surface-variant: #5c6157;
+  --md-sys-color-outline: #e2e5de;
+  --md-sys-color-outline-variant: #eff1ec;
+
+  /* Primary & semantic status */
+  --md-sys-color-primary: #20241e;
+  --md-sys-color-primary-hover: #353b32;
+  --md-sys-color-on-primary: #ffffff;
+  --md-sys-color-secondary-container: #e6ebe3;
+  --md-sys-color-on-secondary-container: #1b1e19;
+
+  --md-sys-color-success: #1f5c3d;
+  --md-sys-color-success-container: #e4f1e9;
+  --md-sys-color-warning: #7a5410;
+  --md-sys-color-warning-container: #f9f0dc;
+  --md-sys-color-error: #a32820;
+  --md-sys-color-error-container: #fcebe9;
+
+  /* Focus ring */
+  --md-sys-color-focus: #4a6353;
+
+  /* Shape scale (rounded M3 geometry) */
+  --md-sys-shape-sm: 0.625rem;
+  --md-sys-shape-md: 0.875rem;
+  --md-sys-shape-lg: 1.25rem;
+  --md-sys-shape-xl: 1.75rem;
+  --md-sys-shape-full: 9999px;
+
+  /* Typography */
+  --md-sys-typescale-font: Inter, system-ui, -apple-system, sans-serif;
+  --md-sys-typescale-display: Geist, Inter, system-ui, sans-serif;
+  --md-sys-typescale-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}

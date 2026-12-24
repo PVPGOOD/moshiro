@@ -1,0 +1,176 @@
+/* Admin shell, overview status bar, metrics, and data tables */
+.admin-layout {
+  display: grid;
+  grid-template-columns: 14.5rem minmax(0, 1fr);
+  min-block-size: 100svh;
+  background: var(--md-sys-color-background);
+}
+
+.sidebar {
+  display: flex;
+  flex-direction: column;
+  gap: 2rem;
+  padding: 1.75rem 1rem 1.25rem;
+  border-inline-end: 1px solid var(--md-sys-color-outline-variant);
+  background: var(--md-sys-color-surface-container-low);
+}
+
+.sidebar .wordmark { align-self: flex-start; margin-inline: 0.875rem; }
+.sidebar nav { display: grid; gap: 0.25rem; }
+.nav-link {
+  position: relative;
+  isolation: isolate;
+  display: flex;
+  align-items: center;
+  min-block-size: 44px;
+  padding-inline: 1rem;
+  border-radius: var(--md-sys-shape-full);
+  color: var(--md-sys-color-on-surface-variant);
+  text-decoration: none;
+  font-size: 0.9375rem;
+  white-space: nowrap;
+  transition: background-color 150ms ease, color 150ms ease;
+}
+
+.nav-link:not([aria-current]):hover { background: var(--md-sys-color-surface-container); color: var(--md-sys-color-on-surface); }
+.nav-link[aria-current] { color: var(--md-sys-color-on-secondary-container); font-weight: 500; }
+.nav-indicator {
+  position: absolute;
+  z-index: -1;
+  inset: 0;
+  border-radius: var(--md-sys-shape-full);
+  background: var(--md-sys-color-secondary-container);
+}
+
+.account {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 0.5rem;
+  margin-block-start: auto;
+  padding: 0.875rem 0.25rem 0;
+  border-block-start: 1px solid var(--md-sys-color-outline-variant);
+  font-size: 0.875rem;
+}
+
+.account-button {
+  display: flex;
+  align-items: center;
+  min-inline-size: 0;
+  min-block-size: 40px;
+  padding: 0 0.65rem;
+  border: 0;
+  border-radius: var(--md-sys-shape-full);
+  background: transparent;
+  color: var(--md-sys-color-on-surface);
+  font-size: 0.875rem;
+  font-weight: 500;
+  text-decoration: none;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.account-button:hover { background: var(--md-sys-color-surface-container); }
+.account .error,
+.account .notice { grid-column: 1 / -1; margin-block-end: 0; }
+
+.admin-content {
+  min-inline-size: 0;
+  inline-size: 100%;
+  max-inline-size: 74rem;
+  margin-inline: auto;
+  padding: clamp(1.5rem, 5vw, 3.75rem);
+}
+
+.page-title {
+  margin-block-end: 1.5rem;
+  font: 500 clamp(1.75rem, 4vw, 2.25rem)/1.2 var(--md-sys-typescale-display);
+  letter-spacing: -0.02em;
+}
+
+.status-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.55rem;
+  margin-block-end: 1.25rem;
+  padding: 0.8rem 1.15rem;
+  border: 1px solid var(--md-sys-color-outline-variant);
+  border-radius: var(--md-sys-shape-lg);
+  background: var(--md-sys-color-surface);
+  font-size: 0.875rem;
+  color: var(--md-sys-color-on-surface-variant);
+}
+
+.status-bar strong { color: var(--md-sys-color-on-surface); font-weight: 500; }
+.status-origins { margin-inline-start: auto; font-family: var(--md-sys-typescale-mono); font-size: 0.8125rem; }
+.status-dot { inline-size: 0.5rem; block-size: 0.5rem; border-radius: var(--md-sys-shape-full); background: var(--md-sys-color-on-surface-variant); }
+.status-dot[data-state='healthy'] { background: var(--md-sys-color-success); }
+.status-dot[data-state='initializing'] { background: var(--md-sys-color-warning); }
+.status-dot[data-state='degraded'] { background: var(--md-sys-color-error); }
+
+.metrics {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.875rem;
+}
+
+.metrics div {
+  padding: clamp(1rem, 3vw, 1.5rem);
+  background: var(--md-sys-color-surface);
+  border: 1px solid var(--md-sys-color-outline-variant);
+  border-radius: var(--md-sys-shape-lg);
+}
+.metrics dt { color: var(--md-sys-color-on-surface-variant); font-size: 0.875rem; margin-block-end: 0.25rem; }
+.metrics dd { font-size: clamp(1.5rem, 3.5vw, 2.25rem); font-weight: 500; font-variant-numeric: tabular-nums; }
+
+.data-state { padding-block: 1rem; }
+.data-state .button { margin-block-start: 0.5rem; }
+
+.table-box {
+  overflow: auto;
+  background: var(--md-sys-color-surface);
+  border: 1px solid var(--md-sys-color-outline-variant);
+  border-radius: var(--md-sys-shape-lg);
+}
+table { width: 100%; border-collapse: collapse; font-size: 0.875rem; white-space: nowrap; }
+th, td { padding: 0.75rem 1.125rem; text-align: left; }
+th { background: var(--md-sys-color-surface-container-low); font-weight: 500; color: var(--md-sys-color-on-surface-variant); }
+td { border-block-start: 1px solid var(--md-sys-color-outline-variant); }
+td small { margin-inline-start: 0.5rem; color: var(--md-sys-color-on-surface-variant); }
+.role {
+  display: inline-block;
+  padding: 0.18rem 0.65rem;
+  border-radius: var(--md-sys-shape-full);
+  background: var(--md-sys-color-secondary-container);
+  color: var(--md-sys-color-on-secondary-container);
+  font-size: 0.8125rem;
+  font-weight: 500;
+}
+.page-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  margin-block-end: 1.5rem;
+}
+.page-header .page-title { margin-block-end: 0; }
+
+.row-actions { display: flex; flex-wrap: nowrap; gap: 0.4rem; }
+.button.danger { background: var(--md-sys-color-error); color: #fff; border-color: var(--md-sys-color-error); }
+.button.danger-ghost { background: transparent; color: var(--md-sys-color-error); border-color: transparent; }
+.button.danger-ghost:hover:enabled { background: var(--md-sys-color-error-container); }
+
+.audit-pagination { margin-block-start: 1rem; }
+
+@media (max-width: 43rem) {
+  .status-origins { margin-inline-start: 0; inline-size: 100%; }
+  .metrics { grid-template-columns: 1fr; }
+  .admin-layout { display: block; }
+  .sidebar { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 0.625rem; padding: 0.85rem 1rem; border-inline-end: 0; border-block-end: 1px solid var(--md-sys-color-outline-variant); }
+  .sidebar .wordmark { align-self: center; margin: 0; }
+  .sidebar nav { grid-row: 2; grid-column: 1 / -1; grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .nav-link { justify-content: center; }
+  .account { margin: 0; padding: 0; border: 0; }
+}

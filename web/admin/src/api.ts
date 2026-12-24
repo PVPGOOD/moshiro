@@ -1,13 +1,24 @@
 export type Role = 'admin' | 'viewer'
 
+export type SystemState = 'initializing' | 'healthy' | 'updating' | 'maintenance' | 'degraded'
+
+export type SystemStatus = {
+  state: SystemState
+  admin_origin?: string
+  display_origin?: string
+  initialized_at?: string
+}
+
 export type Member = {
   id: number
   username: string
+  email: string
+  email_verified: boolean
   role: Role
   created_at: string
 }
 
-export type Overview = { members: number; admins: number; events: number }
+export type Overview = { members: number; admins: number; events: number; system: SystemStatus }
 
 export type AuditEvent = {
   id: number
@@ -25,10 +36,18 @@ const messages: Record<string, string> = {
   authentication_required: '会话已结束，请重新登录。',
   administrator_required: '此账号没有管理权限。',
   invalid_credentials: '用户名或密码有误。',
-  invalid_credentials_format: '用户名需为 3–32 位字母、数字或下划线，密码至少 15 个字符。',
+  invalid_current_password: '当前密码有误。',
+  invalid_credentials_format: '用户名需为 3–32 位字母、数字或下划线，密码至少 8 位且包含字母和数字。',
+  invalid_email: '请输入有效的邮箱地址。',
+  email_taken: '邮箱已被使用。',
+  invalid_origin: '域名需为完整 http(s)://host[:port]，不能包含路径或通配符。',
+  invalid_claim_code: '认领码无效，请核对后端运行日志。',
+  already_initialized: '系统已完成初始化，请直接登录。',
   username_taken: '用户名已被使用。',
   last_administrator: '至少需要保留一名管理员。',
+  cannot_delete_self: '不能删除当前登录账号。',
   try_again: '请求过于频繁，请稍后重试。',
+  cross_origin_request: '跨站请求被拒绝，请检查受信任域名配置。',
 }
 
 class ApiError extends Error {
@@ -56,6 +75,13 @@ async function request<T>(path: string, options: { method?: string; body?: unkno
 
 type Credentials = { username: string; password: string }
 
+export type InitializePayload = Credentials & {
+  claim_code: string
+  email: string
+  admin_origin: string
+  display_origin: string
+}
+
 export async function currentMember(signal?: AbortSignal) {
   try {
     return await request<Member>('auth/me', { signal })
@@ -65,13 +91,26 @@ export async function currentMember(signal?: AbortSignal) {
   }
 }
 
+export type CreateMemberPayload = Credentials & {
+  email: string
+  role: Role
+}
+
 export const api = {
-  login: (body: Credentials) => request<Member>('auth/login', { method: 'POST', body }),
+  systemStatus: (signal?: AbortSignal) => request<{ state: SystemState }>('auth/status', { signal }),
+  initialize: (body: InitializePayload) => request<Member>('auth/initialize', { method: 'POST', body }),
+  login: (body: Credentials & { remember?: boolean }) => request<Member>('auth/login', { method: 'POST', body }),
   register: (body: Credentials) => request<Member>('auth/register', { method: 'POST', body }),
   logout: () => request<{ status: string }>('auth/logout', { method: 'POST' }),
+  changePassword: (current_password: string, new_password: string) =>
+    request<{ status: string }>('auth/password', { method: 'PATCH', body: { current_password, new_password } }),
+  updateProfile: (username: string, email: string) =>
+    request<Member>('auth/profile', { method: 'PATCH', body: { username, email } }),
   overview: (signal: AbortSignal) => request<Overview>('admin/overview', { signal }),
   audit: (signal?: AbortSignal, before?: number) =>
     request<AuditPage>(`admin/audit${before === undefined ? '' : `?before=${before}`}`, { signal }),
   members: (signal: AbortSignal) => request<Member[]>('admin/members', { signal }),
+  createMember: (body: CreateMemberPayload) => request<Member>('admin/members', { method: 'POST', body }),
   changeRole: (id: number, role: Role) => request<Member>(`admin/members/${id}`, { method: 'PATCH', body: { role } }),
+  deleteMember: (id: number) => request<{ status: string }>(`admin/members/${id}`, { method: 'DELETE' }),
 }
