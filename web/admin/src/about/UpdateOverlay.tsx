@@ -34,7 +34,7 @@ export function UpdateOverlay({ update, onPause, onCancel }: {
           >
             <div className="update-banner-head">
               <strong>
-                {update.state === 'applying' ? '正在应用更新并重启…' : `正在下载 ${update.target_version ?? '新版本'}…`}
+                {update.message || update.state_label || update.state}
               </strong>
               <span>{update.progress}%</span>
             </div>

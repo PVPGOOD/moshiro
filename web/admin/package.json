@@ -16,7 +16,9 @@
     "motion": "15.0.3",
     "react": "19.2.3",
     "react-dom": "19.2.3",
-    "react-router": "7.18.8"
+    "react-markdown": "^10.1.0",
+    "react-router": "7.18.8",
+    "remark-gfm": "^4.0.1"
   },
   "devDependencies": {
     "@types/canvas-confetti": "^1.9.0",

@@ -1,15 +1,48 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import confetti from 'canvas-confetti'
+import ReactMarkdown from 'react-markdown'
+import remarkGfm from 'remark-gfm'
 import { Modal } from '../components/Modal'
+import { type ChangelogCategory } from '../api'
 
 export type UpdateSummary = {
   fromVersion: string
   toVersion: string
+  fromNotes?: string
   notes: string
+  categories?: ChangelogCategory[]
 }
 
 const MUTE_KEY = 'moshiro_update_notice_muted_date'
 const JUST_UPDATED_KEY = 'moshiro_just_updated'
+
+function headingBadge(children: ReactNode, categories?: ChangelogCategory[]) {
+  const text = String(Array.isArray(children) ? children.join('') : children ?? '').trim()
+  const match = categories?.find(cat => cat.label === text)
+  if (match) {
+    return <span className="changelog-tag" data-tone={match.tone}>{match.label}</span>
+  }
+  return children
+}
+
+function ChangelogMarkdown({ content, categories }: { content: string; categories?: ChangelogCategory[] }) {
+  return (
+    <div className="changelog-md">
+      <ReactMarkdown
+        remarkPlugins={[remarkGfm]}
+        components={{
+          a: ({ href, children }) => (
+            <a href={href} target="_blank" rel="noreferrer">{children}</a>
+          ),
+          h2: ({ children }) => <h4>{headingBadge(children, categories)}</h4>,
+          h3: ({ children }) => <h5>{headingBadge(children, categories)}</h5>,
+        }}
+      >
+        {content}
+      </ReactMarkdown>
+    </div>
+  )
+}
 
 function todayKey() {
   const now = new Date()
@@ -69,18 +102,42 @@ export function UpdateNoticeModal({ open, summary, celebrate, onClose }: {
     onClose()
   }
 
+  const sameVersion = Boolean(summary?.fromVersion && summary?.toVersion && summary.fromVersion === summary.toVersion)
+
   return (
-    <Modal open={open && summary !== null} title="更新完成" onClose={handleClose}>
+    <Modal open={open && summary !== null} title="更新说明" size="wide" onClose={handleClose}>
       {summary && (
         <div className="update-notice">
           <div className="update-version-flow">
-            <code>{summary.fromVersion || '上一版本'}</code>
-            <span aria-hidden="true">→</span>
-            <code className="update-version-new">{summary.toVersion || '当前版本'}</code>
+            {summary.fromVersion && !sameVersion ? (
+              <>
+                <code>{summary.fromVersion}</code>
+                <span aria-hidden="true">→</span>
+                <code className="update-version-new">{summary.toVersion || '当前版本'}</code>
+              </>
+            ) : (
+              <code className="update-version-new">{summary.toVersion || '当前版本'}</code>
+            )}
           </div>
-          <div className="update-notes-box">
-            <h3>更新内容</h3>
-            <p>{summary.notes || '已完成版本升级，重启后生效。'}</p>
+          <div className="update-notes-compare">
+            <div className="update-notes-pane">
+              <div className="update-notes-pane-head">
+                <h3>上一版本</h3>
+                <code>{summary.fromVersion && !sameVersion ? summary.fromVersion : '—'}</code>
+              </div>
+              <div className="update-notes-scroll">
+                <ChangelogMarkdown content={summary.fromNotes || '暂无上一版本更新日志。'} categories={summary.categories} />
+              </div>
+            </div>
+            <div className="update-notes-pane is-current">
+              <div className="update-notes-pane-head">
+                <h3>当前 / 目标版本</h3>
+                <code className="update-version-new">{summary.toVersion || '—'}</code>
+              </div>
+              <div className="update-notes-scroll">
+                <ChangelogMarkdown content={summary.notes || '暂无更新说明。'} categories={summary.categories} />
+              </div>
+            </div>
           </div>
           <div className="update-notice-foot">
             <label className="remember-field" style={{ margin: 0 }}>
