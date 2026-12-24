@@ -77,6 +77,7 @@ type Snapshot struct {
 	TargetVersion   string `json:"target_version,omitempty"`
 	PreviousVersion string `json:"previous_version,omitempty"`
 	ReleaseURL      string `json:"release_url,omitempty"`
+	ReleaseNotes    string `json:"release_notes,omitempty"`
 	AssetName       string `json:"asset_name,omitempty"`
 	HasBackup       bool   `json:"has_backup"`
 	AgentsPaused    bool   `json:"agents_paused"`
