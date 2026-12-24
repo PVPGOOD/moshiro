@@ -7,12 +7,13 @@ import { Icon } from './Icon'
 type ModalProps = {
   open: boolean
   title: string
-  size?: 'default' | 'wide'
+  headerExtra?: ReactNode
+  size?: 'default' | 'wide' | 'split'
   onClose: () => void
   children: ReactNode
 }
 
-export function Modal({ open, title, size = 'default', onClose, children }: ModalProps) {
+export function Modal({ open, title, headerExtra, size = 'default', onClose, children }: ModalProps) {
   useEffect(() => {
     if (!open) return
     function onKeyDown(event: KeyboardEvent) {
@@ -21,6 +22,12 @@ export function Modal({ open, title, size = 'default', onClose, children }: Moda
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
   }, [open, onClose])
+
+  const dialogClass = size === 'split'
+    ? 'modal-dialog modal-split'
+    : size === 'wide'
+      ? 'modal-dialog modal-wide'
+      : 'modal-dialog'
 
   return (
     <AnimatePresence>
@@ -33,14 +40,17 @@ export function Modal({ open, title, size = 'default', onClose, children }: Moda
           }}
         >
           <motion.div
-            className={size === 'wide' ? 'modal-dialog modal-wide' : 'modal-dialog'}
+            className={dialogClass}
             role="dialog"
             aria-modal="true"
             aria-label={title}
             {...dialogMotion}
           >
             <div className="modal-header">
-              <h2>{title}</h2>
+              <div className="modal-header-main">
+                <h2>{title}</h2>
+                {headerExtra}
+              </div>
               <button type="button" className="modal-close" aria-label="关闭" title="关闭" onClick={onClose}>
                 <Icon name="close" size={18} />
               </button>

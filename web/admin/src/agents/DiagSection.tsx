@@ -1,7 +1,18 @@
 import { useEffect, useState, type FormEvent } from 'react'
-import { api, errorMessage, type AgentNode, type DiagResult, type DiagTask, type DiagTaskListView } from '../api'
+import { api, errorMessage, type AgentNode, type BidirectionalDiagResult, type DiagResult, type DiagTask, type DiagTaskListView } from '../api'
 import { Badge, EmptyState, Icon, Modal, PaginationBar } from '../components'
 import { formatLocalTime } from '../time'
+
+type TraceHopPeer = {
+  ip: string
+  rdns?: string
+  asn?: string
+  org?: string
+  carrier?: string
+  country?: string
+  prefix?: string
+  avg_ms?: number
+}
 
 type TraceHop = {
   hop: number
@@ -9,6 +20,7 @@ type TraceHop = {
   rdns?: string
   asn?: string
   org?: string
+  carrier?: string
   country?: string
   prefix?: string
   avg_ms?: number
@@ -16,6 +28,7 @@ type TraceHop = {
   max_ms?: number
   loss_rate?: number
   timeout?: boolean
+  peers?: TraceHopPeer[]
 }
 
 type PMTUStep = {
@@ -163,15 +176,16 @@ function DiagDetailView({ result }: { result: DiagResult }) {
 
       {result.trace && (
         <div className="ui-stack">
-          <div style={{ display: 'flex', gap: '0.6rem', alignItems: 'center', fontSize: '0.85rem' }}>
+          <div style={{ display: 'flex', gap: '0.6rem', alignItems: 'center', flexWrap: 'wrap', fontSize: '0.85rem' }}>
             <Badge tone={result.trace.reached ? 'success' : 'warning'}>{result.trace.reached ? '已抵达目标' : '未完全抵达'}</Badge>
             <span>共 {String(result.trace.total_hops ?? traceHops.length)} 跳 · 协议 {String(result.trace.protocol_used || 'icmp').toUpperCase()}</span>
+            {result.trace.route_summary ? <span className="traffic-muted">{String(result.trace.route_summary)}</span> : null}
           </div>
           {traceHops.length > 0 && (
             <div className="traffic-table-wrap">
               <table className="traffic-table">
                 <thead>
-                  <tr><th>#</th><th>IP / rDNS</th><th>ASN / 归属</th><th>Min / Avg / Max</th><th>丢包</th></tr>
+                  <tr><th>#</th><th>IP / rDNS</th><th>ASN / 线路与归属</th><th>Min / Avg / Max</th><th>丢包</th></tr>
                 </thead>
                 <tbody>
                   {traceHops.map(h => (
@@ -182,16 +196,23 @@ function DiagDetailView({ result }: { result: DiagResult }) {
                           <>
                             <code>{h.ip}</code>
                             {h.rdns && <div className="traffic-muted" style={{ fontSize: '0.78rem' }}>{h.rdns}</div>}
+                            {h.peers && h.peers.length > 1 && (
+                              <div className="traffic-muted" style={{ fontSize: '0.74rem', marginTop: '0.2rem' }}>
+                                ECMP: {h.peers.filter(p => p.ip !== h.ip).map(p => `${p.ip}${p.avg_ms ? ` (${p.avg_ms}ms)` : ''}`).join(', ')}
+                              </div>
+                            )}
                           </>
                         )}
                       </td>
                       <td>
-                        {h.asn || h.country || h.org ? (
-                          <span>
+                        {h.carrier || h.asn || h.country || h.org ? (
+                          <div>
+                            {h.carrier && <Badge tone="info">{h.carrier}</Badge>}
+                            {' '}
                             {h.asn && <code>{h.asn}</code>}
                             {h.country ? ` [${h.country}]` : ''}
-                            {h.org ? ` ${h.org}` : ''}
-                          </span>
+                            {h.org ? <span className="traffic-muted"> {h.org}</span> : null}
+                          </div>
                         ) : <span className="traffic-muted">—</span>}
                       </td>
                       <td className="traffic-nowrap">{h.timeout ? '—' : `${h.min_ms ?? 0} / ${h.avg_ms ?? 0} / ${h.max_ms ?? 0} ms`}</td>
@@ -223,9 +244,11 @@ export function DiagSection() {
   const [runTarget, setRunTarget] = useState('1.1.1.1')
   const [runIPFamily, setRunIPFamily] = useState('auto')
   const [runProtocol, setRunProtocol] = useState('auto')
+  const [runBidirectional, setRunBidirectional] = useState(false)
   const [runServer, setRunServer] = useState('')
   const [runRecordType, setRunRecordType] = useState('A')
   const [liveResult, setLiveResult] = useState<DiagResult | null>(null)
+  const [liveBiResult, setLiveBiResult] = useState<BidirectionalDiagResult | null>(null)
 
   // Scheduled task creation modal state
   const [createOpen, setCreateOpen] = useState(false)
@@ -279,8 +302,9 @@ export function DiagSection() {
     setError('')
     setNotice('')
     setLiveResult(null)
+    setLiveBiResult(null)
     try {
-      const res = await api.runAgentDiag({
+      const payload = {
         agent_id: runNodeID,
         target_agent_id: runTargetMode === 'peer' && runPeerID > 0 ? runPeerID : undefined,
         kind: runKind,
@@ -289,8 +313,14 @@ export function DiagSection() {
         protocol: runProtocol === 'auto' ? undefined : runProtocol,
         server: runServer.trim() || undefined,
         record_type: ['dns', 'dot', 'doh'].includes(runKind) ? runRecordType : undefined,
-      })
-      setLiveResult(res)
+      }
+      if (runBidirectional && runTargetMode === 'peer' && runPeerID > 0 && ['trace', 'ping'].includes(runKind)) {
+        const bi = await api.runAgentDiagBidirectional(payload)
+        setLiveBiResult(bi)
+      } else {
+        const res = await api.runAgentDiag(payload)
+        setLiveResult(res)
+      }
     } catch (err) {
       setError(errorMessage(err))
     } finally {
@@ -445,7 +475,7 @@ export function DiagSection() {
             )}
           </div>
 
-          <div style={{ display: 'grid', gridTemplateColumns: ['dns', 'dot', 'doh'].includes(runKind) ? '2fr 2fr auto' : '3fr auto', gap: '0.75rem', alignItems: 'end' }}>
+          <div style={{ display: 'grid', gridTemplateColumns: ['dns', 'dot', 'doh', 'trace', 'ping'].includes(runKind) ? '2fr 1.2fr auto' : '3fr auto', gap: '0.75rem', alignItems: 'end' }}>
             {runTargetMode === 'peer' && peerSupported ? (
               <label className="notify-field">
                 <span>对端目标节点</span>
@@ -474,15 +504,54 @@ export function DiagSection() {
                 />
               </label>
             )}
+            {runKind === 'trace' && (
+              <label className="notify-field">
+                <span>追踪协议</span>
+                <select value={runProtocol} onChange={e => setRunProtocol(e.target.value)}>
+                  <option value="auto">自动 (ICMP/UDP)</option>
+                  <option value="icmp">ICMP</option>
+                  <option value="udp">UDP</option>
+                  <option value="tcp">TCP SYN</option>
+                </select>
+              </label>
+            )}
+            {runKind === 'ping' && (
+              <label className="notify-field">
+                <span>Ping 协议</span>
+                <select value={runProtocol} onChange={e => setRunProtocol(e.target.value)}>
+                  <option value="auto">自动 (ICMP/TCP)</option>
+                  <option value="icmp">ICMP</option>
+                  <option value="tcp">TCP</option>
+                </select>
+              </label>
+            )}
             <button type="submit" className="button primary" disabled={busy || runNodeID <= 0} style={{ minBlockSize: '42px' }}>
               {busy ? '探测中…' : '立即诊断'}
             </button>
           </div>
+          {runTargetMode === 'peer' && ['trace', 'ping'].includes(runKind) && (
+            <label className="notify-switch">
+              <input type="checkbox" checked={runBidirectional} onChange={e => setRunBidirectional(e.target.checked)} />
+              <span>同时发起双向对比（去程 A → B 与回程 B → A）</span>
+            </label>
+          )}
         </form>
 
         {liveResult && (
           <div style={{ marginTop: '1rem', paddingTop: '1rem', borderTop: '1px solid var(--border)' }}>
             <DiagDetailView result={liveResult} />
+          </div>
+        )}
+        {liveBiResult && (
+          <div className="ui-stack" style={{ marginTop: '1rem', paddingTop: '1rem', borderTop: '1px solid var(--border)' }}>
+            <div>
+              <h4 style={{ margin: '0 0 0.5rem', fontSize: '0.88rem' }}>去程（A → B）</h4>
+              {liveBiResult.forward ? <DiagDetailView result={liveBiResult.forward} /> : <p className="error">{liveBiResult.forward_error || '去程探测失败'}</p>}
+            </div>
+            <div style={{ paddingTop: '0.75rem', borderTop: '1px dashed var(--border)' }}>
+              <h4 style={{ margin: '0 0 0.5rem', fontSize: '0.88rem' }}>回程（B → A）</h4>
+              {liveBiResult.reverse ? <DiagDetailView result={liveBiResult.reverse} /> : <p className="error">{liveBiResult.reverse_error || '回程探测失败'}</p>}
+            </div>
           </div>
         )}
       </div>
