@@ -18,6 +18,20 @@ export type Member = {
   created_at: string
 }
 
+export type BuildInfo = {
+  version: string
+  commit: string
+  build_time: string
+}
+
+export type RuntimeInfo = {
+  mode: 'direct' | 'managed' | 'container'
+  os: string
+  arch: string
+  go: string
+  engine?: string
+}
+
 export type Overview = { members: number; admins: number; events: number; system: SystemStatus }
 
 export type AuditEvent = {
@@ -106,6 +120,8 @@ export const api = {
     request<{ status: string }>('auth/password', { method: 'PATCH', body: { current_password, new_password } }),
   updateProfile: (username: string, email: string) =>
     request<Member>('auth/profile', { method: 'PATCH', body: { username, email } }),
+  adminHealth: (signal?: AbortSignal) =>
+    request<{ status: string; state: SystemState; build?: BuildInfo; runtime?: RuntimeInfo }>('admin/healthz', { signal }),
   overview: (signal: AbortSignal) => request<Overview>('admin/overview', { signal }),
   audit: (signal?: AbortSignal, before?: number) =>
     request<AuditPage>(`admin/audit${before === undefined ? '' : `?before=${before}`}`, { signal }),

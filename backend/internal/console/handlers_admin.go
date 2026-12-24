@@ -6,10 +6,16 @@ import (
 
 	"moshiro/backend/internal/httpx"
 	"moshiro/backend/internal/system"
+	"moshiro/internal/buildinfo"
 )
 
 func (c *Console) adminHealth(_ *http.Request) (httpx.Result, error) {
-	return httpx.OK(map[string]string{"status": "ok", "state": c.system.State()}), nil
+	return httpx.OK(map[string]any{
+		"status":  "ok",
+		"state":   c.system.State(),
+		"build":   buildinfo.Get(),
+		"runtime": system.DetectRuntime(),
+	}), nil
 }
 
 func (c *Console) overview(r *http.Request) (httpx.Result, error) {

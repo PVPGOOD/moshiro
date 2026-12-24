@@ -2,9 +2,11 @@ import { useEffect, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { BrowserRouter, Navigate, NavLink, Route, Routes, useLocation, useOutlet } from 'react-router'
 import { AnimatePresence, motion, MotionConfig } from 'motion/react'
-import { api, currentMember, errorMessage, type Member, type SystemState } from './api'
+import { api, currentMember, errorMessage, type BuildInfo, type Member, type SystemState } from './api'
+import { formatLocalTime } from './time'
 import { AuditPage, AuthPage, OverviewPage, SetupPage, UsersPage, pageMotion } from './pages'
 import { ProfilePage } from './ProfilePage'
+import { AboutPage } from './AboutPage'
 import './style.css'
 
 const navigation = [
@@ -12,6 +14,7 @@ const navigation = [
   { path: '/audit', label: '审计' },
   { path: '/users', label: '用户' },
   { path: '/profile', label: '个人' },
+  { path: '/about', label: '关于' },
 ]
 
 function AdminLayout({ member, onLogout }: { member: Member; onLogout: () => void }) {
@@ -19,6 +22,18 @@ function AdminLayout({ member, onLogout }: { member: Member; onLogout: () => voi
   const outlet = useOutlet()
   const [problem, setProblem] = useState('')
   const [pending, setPending] = useState(false)
+  const [build, setBuild] = useState<BuildInfo | null>(null)
+
+  useEffect(() => {
+    const controller = new AbortController()
+    api.adminHealth(controller.signal).then(res => {
+      if (res.build) {
+        setBuild(res.build)
+        console.info(`[moshiro] ${res.build.version} (${res.build.commit}, ${res.build.build_time})`)
+      }
+    }).catch(() => {})
+    return () => controller.abort()
+  }, [])
 
   async function logout() {
     setProblem('')
@@ -62,6 +77,15 @@ function AdminLayout({ member, onLogout }: { member: Member; onLogout: () => voi
           </motion.div>
         </AnimatePresence>
       </main>
+      {build && (
+        <footer className="build-stamp" aria-label="版本信息">
+          <span>{build.version}</span>
+          <span>·</span>
+          <span>{build.commit}</span>
+          <span>·</span>
+          <time dateTime={build.build_time}>{formatLocalTime(build.build_time)}</time>
+        </footer>
+      )}
     </div>
   )
 }
@@ -123,6 +147,7 @@ function App() {
         <Route path="audit" element={<AuditPage />} />
         <Route path="users" element={isAdmin && <UsersPage currentId={member.id} />} />
         <Route path="profile" element={isAdmin && <ProfilePage member={member} onMemberUpdate={setMember} />} />
+        <Route path="about" element={isAdmin && <AboutPage />} />
         <Route path="*" element={<Navigate to="/overview" replace />} />
       </Route>
     </Routes>

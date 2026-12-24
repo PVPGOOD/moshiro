@@ -24,6 +24,12 @@
 5. GitHub Actions 通过且评审意见解决后，使用 Squash and Merge 合并到 `main`。**合并到 `main` 的 commit message 需参考该批堆叠 PR 的全部改动重新撰写，并在正文或末尾附带对应 PR 超链接**（例如 `[#2](https://github.com/PVPGOOD/moshiro/pull/2)`）。
 6. 发布时，等 `main` 上的 CI 通过，再为通过检查的提交打标签（如 `v0.1.0`），标签工作流会自动构建并发布 GitHub Release（Linux/Windows 的 `amd64` 与 `arm64` 发行包）。
 
+## Changelog 约定
+
+- `CHANGELOG.md` 遵循 [Semantic Versioning](https://semver.org/)，按版本倒序记录，顶部保留 `## [Unreleased]`。
+- 每个版本下按需使用 `新增`、`优化`、`修复`、`安全`、`移除` 分类，条目使用中性、简约的中文并标注关联 PR（如 `PR #5`），不含密钥或隐私信息。
+- 合并重要改动到 `main` 时顺手补入 `[Unreleased]`；打 `vX.Y.Z` 标签发布前，将 `[Unreleased]` 归档为 `## [vX.Y.Z] - YYYY-MM-DD`。
+
 ## 前端
 
 - 首版使用亮色模式。保持克制的留白、细边框与中性背景（参考 [Arc UI 规范](https://uiarc.dev/)），并使用 Material Design 3 语义化主题变量（`src/theme.css`，两端各自维护以保持独立构建边界）和圆角几何；颜色仅用于表达真实状态。样式按职责拆分到 `styles/`（如 `base.css`、`auth.css`、`admin.css`），避免单一大 CSS 文件。

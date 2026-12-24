@@ -16,6 +16,10 @@ output_dir=$(cd dist && pwd)
 staging=$(mktemp -d)
 trap 'rm -rf -- "$staging"' EXIT
 
+commit=$(git rev-parse --short=7 HEAD 2>/dev/null || echo "dev")
+build_time=$(date -u +"%Y-%m-%dT%H:%M:%SZ")
+ldflags="-s -w -X moshiro/internal/buildinfo.Version=$version -X moshiro/internal/buildinfo.Commit=$commit -X moshiro/internal/buildinfo.BuildTime=$build_time"
+
 for target in linux/amd64 linux/arm64 windows/amd64 windows/arm64; do
   os=${target%/*}
   arch=${target#*/}
@@ -30,8 +34,13 @@ for target in linux/amd64 linux/arm64 windows/amd64 windows/arm64; do
     extension='.exe'
   fi
   for component in agent backend; do
-    CGO_ENABLED=0 GOOS=$os GOARCH=$arch go build -trimpath \
-      -o "$package/moshiro-$component$extension" "./$component/cmd/$component"
+    out="$package/moshiro-$component$extension"
+    CGO_ENABLED=0 GOOS=$os GOARCH=$arch go build -trimpath -ldflags "$ldflags" \
+      -o "$out" "./$component/cmd/$component"
+    if [[ $os == linux ]]; then
+      mkdir -p "$output_dir/bin/linux-$arch"
+      cp "$out" "$output_dir/bin/linux-$arch/moshiro-$component"
+    fi
   done
 
   if [[ $os == windows ]]; then

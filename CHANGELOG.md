@@ -1,0 +1,37 @@
+# Changelog
+
+本项目遵循 [Semantic Versioning](https://semver.org/)，推送 `vX.Y.Z` 标签后自动构建多平台发行包与容器镜像并发布至 [GitHub Releases](https://github.com/PVPGOOD/moshiro/releases)。
+
+## [Unreleased]
+
+## [v0.1.2] - 2026-12-23
+
+### 新增
+
+- **构建版本信息与运行环境检测**：新增共享 `internal/buildinfo`（保持 RFC 3339 UTC），在 Backend / Agent 启动日志输出版本标签、短 Commit Hash 与构建时间；新增 `backend/internal/system/runtime.go` 自动识别直接运行、托管运行与容器运行（Docker / Podman）。
+- **管理端「关于」页面与版本戳**：新增 `/about` 页面展示版本与构建、运行方式、平台架构、Go 运行时及更新指引；右下角展示精简版本戳（北京时间 + 相对时间）。所有构建与环境信息均仅在管理员登录后由 `/api/v1/admin/healthz` 返回，前端静态包零注入。
+- **变更日志与规范**：新增 `CHANGELOG.md`，并在 `AGENTS.md` 补充 Changelog 约定。
+
+### 优化
+
+- **统一原生构建并复用打包容器**：`package` 任务一次性交叉编译原生二进制产物，并同时供 GitHub Release 发行包与多架构 GHCR 容器镜像（`Dockerfile.backend` / `Dockerfile.agent` 直接拷贝现成二进制，无需 QEMU 重编）复用。
+
+## [v0.1.1] - 2026-12-23
+
+### 新增
+
+- **多架构容器发布与部署模板（PR #5）**：新增 Backend / Agent 非 root 多阶段 Dockerfile、Docker Compose 与 Podman Quadlet 模板；推送 `v*` 标签时自动构建并推送 `linux/amd64` 与 `linux/arm64` 镜像至 GHCR；发行包命名收束为固定格式以支持 `releases/latest/download/` 直链。
+- **CI 缓存与清理（PR #6）**：为 `go` 与 `package` 任务开启 `setup-go` 缓存（关联 `go.sum`），并将中间构建产物保留期缩短至 1 天。
+- **文档与协议（PR #5）**：精简 `README.md`（部署细节拆至 `docs/deploy.md`），新增 Apache License 2.0 `LICENSE`，并补充 `AGENTS.md` 提交前安全自查与合并说明约定。
+
+### 优化
+
+- **前端 CI 收敛（PR #5）**：前端构建仅在 `ubuntu-latest` 执行，Backend Go 保留 Ubuntu 与 Windows 双平台测试。
+
+## [v0.1.0] - 2026-12-23
+
+### 新增
+
+- **系统运维框架与底层 `httpx` 层（PR #2）**：抽离 `backend/internal/system/`（状态机 `initializing` / `healthy`、一次性内存认领码、`OriginGuard` 热更新与本地开发放行）与 `backend/internal/httpx/`（声明式路由策略、按路由/IP 限流、统一 `AppError` 与可插拔 `StepUp` / `Captcha` 钩子），拆解原单文件 `http.go`。
+- **会话与成员管理（PR #2）**：基于 SCS 新增 SQLite 持久化会话（支持 14 天记住登录状态）；密码规则调整为至少 8 位且包含字母与数字；支持管理员新增/删除用户、个人资料（用户名/邮箱）修改与修改密码，所有写操作均在单事务内重验权限并记录审计。
+- **管理端与展示端体验（PR #4）**：抽出 Material Design 3 语义化主题变量并按职责拆分 CSS（保留 Arc UI 细边框克制风格）；新增两步 `/setup` 初始化向导、`/overview` 系统状态条、登录记住状态、可复用 `Modal` 二级弹窗用户管理及 `/profile` 个人页（左侧子导航）；展示端统一健康状态文案。
