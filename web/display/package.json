@@ -12,6 +12,7 @@
     "build": "vite build"
   },
   "dependencies": {
+    "motion": "15.0.3",
     "react": "19.2.3",
     "react-dom": "19.2.3"
   },
