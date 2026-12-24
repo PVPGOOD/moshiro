@@ -507,7 +507,7 @@ func (c *Console) buildMCPServer() *mcp.Server {
 				"max_concurrency":  map[string]any{"type": "number", "description": "并发上限"},
 			}),
 			Call: func(ctx context.Context, key apikey.Key, args map[string]any) (any, error) {
-				created, err := c.agents.CreateNode(ctx, c.notify.AdminOrigin(), agent.CreateNodeInput{
+				created, err := c.agents.CreateNode(ctx, c.originFromContext(ctx), agent.CreateNodeInput{
 					Name:           strArg(args, "name", ""),
 					Region:         strArg(args, "region", ""),
 					ProbeHost:      strArg(args, "probe_host", ""),
@@ -605,7 +605,7 @@ func (c *Console) buildMCPServer() *mcp.Server {
 				if id <= 0 {
 					return nil, errors.New("valid node id is required")
 				}
-				created, err := c.agents.RotateToken(ctx, c.notify.AdminOrigin(), id)
+				created, err := c.agents.RotateToken(ctx, c.originFromContext(ctx), id)
 				if err != nil {
 					return nil, err
 				}
