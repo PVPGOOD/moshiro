@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"strconv"
 
+	"moshiro/backend/internal/agent"
 	"moshiro/backend/internal/httpx"
 	"moshiro/backend/internal/system"
 	"moshiro/internal/buildinfo"
@@ -34,11 +35,22 @@ func (c *Console) overview(r *http.Request) (httpx.Result, error) {
 	if err != nil {
 		return httpx.Result{}, err
 	}
+	latestTag := buildinfo.Get().Version
+	if c.updater != nil {
+		if st := c.updater.Status(); st.TargetVersion != "" {
+			latestTag = st.TargetVersion
+		}
+	}
+	agentOv, err := c.agents.GetAdminOverview(ctx, latestTag)
+	if err != nil {
+		return httpx.Result{}, err
+	}
 	return httpx.OK(struct {
 		memberCounts
-		Events int           `json:"events"`
-		System system.Status `json:"system"`
-	}{users, events, sys}), nil
+		Events int                      `json:"events"`
+		System system.Status            `json:"system"`
+		Agents agent.AdminAgentOverview `json:"agents"`
+	}{users, events, sys, agentOv}), nil
 }
 
 func (c *Console) auditEvents(r *http.Request) (httpx.Result, error) {

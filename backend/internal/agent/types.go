@@ -35,6 +35,19 @@ const (
 
 	TaskEnabled = "enabled"
 	TaskPaused  = "paused"
+
+	ConfigSyncSynced    = "synced"
+	ConfigSyncPending   = "pending"
+	ConfigSyncError     = "error"
+	ConfigSyncUnclaimed = "unclaimed"
+
+	QUICStatusReady    = "ready"
+	QUICStatusDegraded = "degraded"
+	QUICStatusDisabled = "disabled"
+	QUICStatusOffline  = "offline"
+
+	UpdateChannelStable = "stable"
+	UpdateChannelPinned = "pinned"
 )
 
 type Option struct {
@@ -102,6 +115,39 @@ func DiagKindOptions() []Option {
 		{Code: DiagPMTU, Label: "PMTU / QUIC 1200B"},
 		{Code: DiagPing, Label: "Ping"},
 		{Code: DiagTrace, Label: "Trace 路由追踪"},
+	}
+}
+
+func UpdateChannelOptions() []Option {
+	return []Option{
+		{Code: UpdateChannelStable, Label: "最新正式版"},
+		{Code: UpdateChannelPinned, Label: "锁定指定版本"},
+	}
+}
+
+func ConfigSyncMeta(code string) (label, tone string) {
+	switch code {
+	case ConfigSyncSynced:
+		return "已同步", "success"
+	case ConfigSyncPending:
+		return "待同步", "warning"
+	case ConfigSyncError:
+		return "同步异常", "danger"
+	default:
+		return "未接入", "neutral"
+	}
+}
+
+func QUICStatusMeta(code string) (label, tone string) {
+	switch code {
+	case QUICStatusReady:
+		return "QUIC 就绪", "success"
+	case QUICStatusDegraded:
+		return "QUIC 异常", "warning"
+	case QUICStatusDisabled:
+		return "未启用", "neutral"
+	default:
+		return "离线", "danger"
 	}
 }
 
@@ -188,7 +234,21 @@ type Telemetry struct {
 	AgentUptimeSec   uint64  `json:"agent_uptime_sec,omitempty"`
 	HasIPv4          bool    `json:"has_ipv4,omitempty"`
 	HasIPv6          bool    `json:"has_ipv6,omitempty"`
+	PublicIPv4       string  `json:"public_ipv4,omitempty"`
+	PublicIPv6       string  `json:"public_ipv6,omitempty"`
 	CollectedAt      string  `json:"collected_at,omitempty"`
+}
+
+// QUICHealthSummary aggregates recent 24h QUIC / HTTP/3 probe and PMTU observations for a node.
+type QUICHealthSummary struct {
+	Runs           int     `json:"runs"`
+	SuccessRate    float64 `json:"success_rate"`
+	AvgHandshakeMS float64 `json:"avg_handshake_ms,omitempty"`
+	AvgRTTMS       float64 `json:"avg_rtt_ms,omitempty"`
+	AvgLossRate    float64 `json:"avg_loss_rate,omitempty"`
+	PMTU1200OK     *bool   `json:"pmtu_1200_ok,omitempty"`
+	LastErrorKind  string  `json:"last_error_kind,omitempty"`
+	LastProbeAt    string  `json:"last_probe_at,omitempty"`
 }
 
 // DisplayTelemetryFields controls which host telemetry items are exposed on the public visitor page.
@@ -317,55 +377,133 @@ func FilterPublicTelemetry(t *Telemetry, fields DisplayTelemetryFields) *PublicT
 
 // Node represents a managed Agent node and its runtime configuration.
 type Node struct {
-	ID                  int64                   `json:"id"`
-	Name                string                  `json:"name"`
-	Region              string                  `json:"region"`
-	ProbeHost           string                  `json:"probe_host"`
-	ProbePort           int                     `json:"probe_port"`
-	Protocols           []string                `json:"protocols"`
-	HeartbeatSec        int                     `json:"heartbeat_sec"`
-	MaxBandwidthMB      int                     `json:"max_bandwidth_mb"`
-	MaxConcurrency      int                     `json:"max_concurrency"`
-	AutoUpdate          bool                    `json:"auto_update"`
-	Paused              bool                    `json:"paused"`
-	Disabled            bool                    `json:"disabled"`
-	Enrolled            bool                    `json:"enrolled"`
-	ProbeReady          bool                    `json:"probe_ready"`
-	State               string                  `json:"state"`
-	StateLabel          string                  `json:"state_label"`
-	StateTone           string                  `json:"state_tone"`
-	WorkState           string                  `json:"work_state"`
-	WorkStateLabel      string                  `json:"work_state_label"`
-	WorkStateTone       string                  `json:"work_state_tone"`
-	UpdateState         string                  `json:"update_state"`
-	UpdateStateLabel    string                  `json:"update_state_label"`
-	UpdateStateTone     string                  `json:"update_state_tone"`
-	UpdateProgress      int                     `json:"update_progress"`
-	UpdateTargetVersion string                  `json:"update_target_version,omitempty"`
-	UpdateMessage       string                  `json:"update_message,omitempty"`
-	TokenPrefix         string                  `json:"token_prefix,omitempty"`
-	TokenExpiresAt      string                  `json:"token_expires_at,omitempty"`
-	Version             string                  `json:"version,omitempty"`
-	Commit              string                  `json:"commit,omitempty"`
-	BuildTime           string                  `json:"build_time,omitempty"`
-	GoVersion           string                  `json:"go_version,omitempty"`
-	RuntimeMode         string                  `json:"runtime_mode,omitempty"`
-	OS                  string                  `json:"os,omitempty"`
-	Arch                string                  `json:"arch,omitempty"`
-	Telemetry           *Telemetry              `json:"telemetry,omitempty"`
-	DisplayFields       *DisplayTelemetryFields `json:"display_fields,omitempty"`
-	LastHeartbeatAt     string                  `json:"last_heartbeat_at,omitempty"`
-	LastError           string                  `json:"last_error,omitempty"`
-	CreatedAt           string                  `json:"created_at"`
-	UpdatedAt           string                  `json:"updated_at"`
+	ID                     int64                   `json:"id"`
+	Name                   string                  `json:"name"`
+	Region                 string                  `json:"region"`
+	ProbeHost              string                  `json:"probe_host"`
+	ProbeHostV4            string                  `json:"probe_host_v4,omitempty"`
+	ProbeHostV6            string                  `json:"probe_host_v6,omitempty"`
+	ProbePort              int                     `json:"probe_port"`
+	Protocols              []string                `json:"protocols"`
+	HeartbeatSec           int                     `json:"heartbeat_sec"`
+	MaxBandwidthMB         int                     `json:"max_bandwidth_mb"`
+	MaxConcurrency         int                     `json:"max_concurrency"`
+	AutoUpdate             bool                    `json:"auto_update"`
+	UpdateCheckIntervalMin int                     `json:"update_check_interval_min"`
+	UpdateChannel          string                  `json:"update_channel"`
+	UpdatePinnedVersion    string                  `json:"update_pinned_version,omitempty"`
+	UpdateDownloadBase     string                  `json:"update_download_base,omitempty"`
+	Paused                 bool                    `json:"paused"`
+	Disabled               bool                    `json:"disabled"`
+	Enrolled               bool                    `json:"enrolled"`
+	ProbeReady             bool                    `json:"probe_ready"`
+	TCPReady               bool                    `json:"tcp_ready"`
+	QUICReady              bool                    `json:"quic_ready"`
+	QUICALPN               string                  `json:"quic_alpn,omitempty"`
+	QUICError              string                  `json:"quic_error,omitempty"`
+	QUICStatus             string                  `json:"quic_status"`
+	QUICStatusLabel        string                  `json:"quic_status_label"`
+	QUICStatusTone         string                  `json:"quic_status_tone"`
+	QUICSummary            *QUICHealthSummary      `json:"quic_summary,omitempty"`
+	PublicIPv4             string                  `json:"public_ipv4,omitempty"`
+	PublicIPv6             string                  `json:"public_ipv6,omitempty"`
+	ConfigVersion          int                     `json:"config_version"`
+	ConfigAppliedVersion   int                     `json:"config_applied_version"`
+	ConfigSyncedAt         string                  `json:"config_synced_at,omitempty"`
+	ConfigSyncError        string                  `json:"config_sync_error,omitempty"`
+	ConfigSyncState        string                  `json:"config_sync_state"`
+	ConfigSyncLabel        string                  `json:"config_sync_label"`
+	ConfigSyncTone         string                  `json:"config_sync_tone"`
+	State                  string                  `json:"state"`
+	StateLabel             string                  `json:"state_label"`
+	StateTone              string                  `json:"state_tone"`
+	WorkState              string                  `json:"work_state"`
+	WorkStateLabel         string                  `json:"work_state_label"`
+	WorkStateTone          string                  `json:"work_state_tone"`
+	UpdateState            string                  `json:"update_state"`
+	UpdateStateLabel       string                  `json:"update_state_label"`
+	UpdateStateTone        string                  `json:"update_state_tone"`
+	UpdateProgress         int                     `json:"update_progress"`
+	UpdateTargetVersion    string                  `json:"update_target_version,omitempty"`
+	UpdateMessage          string                  `json:"update_message,omitempty"`
+	TokenPrefix            string                  `json:"token_prefix,omitempty"`
+	TokenExpiresAt         string                  `json:"token_expires_at,omitempty"`
+	Version                string                  `json:"version,omitempty"`
+	Commit                 string                  `json:"commit,omitempty"`
+	BuildTime              string                  `json:"build_time,omitempty"`
+	GoVersion              string                  `json:"go_version,omitempty"`
+	RuntimeMode            string                  `json:"runtime_mode,omitempty"`
+	OS                     string                  `json:"os,omitempty"`
+	Arch                   string                  `json:"arch,omitempty"`
+	Telemetry              *Telemetry              `json:"telemetry,omitempty"`
+	DisplayFields          *DisplayTelemetryFields `json:"display_fields,omitempty"`
+	LastHeartbeatAt        string                  `json:"last_heartbeat_at,omitempty"`
+	LastError              string                  `json:"last_error,omitempty"`
+	CreatedAt              string                  `json:"created_at"`
+	UpdatedAt              string                  `json:"updated_at"`
 }
 
 type NodeListView struct {
-	Items            []Node                 `json:"items"`
-	StateOptions     []Option               `json:"state_options"`
-	WorkStateOptions []Option               `json:"work_state_options"`
-	ProtocolOptions  []Option               `json:"protocol_options"`
-	DisplayDefaults  DisplayTelemetryFields `json:"display_defaults"`
+	Items                []Node                 `json:"items"`
+	StateOptions         []Option               `json:"state_options"`
+	WorkStateOptions     []Option               `json:"work_state_options"`
+	ProtocolOptions      []Option               `json:"protocol_options"`
+	UpdateChannelOptions []Option               `json:"update_channel_options"`
+	DisplayDefaults      DisplayTelemetryFields `json:"display_defaults"`
+}
+
+// AdminAgentOverviewItem is the compact node runtime summary exposed on the Admin Overview page.
+type AdminAgentOverviewItem struct {
+	ID                   int64              `json:"id"`
+	Name                 string             `json:"name"`
+	Region               string             `json:"region"`
+	OS                   string             `json:"os,omitempty"`
+	Arch                 string             `json:"arch,omitempty"`
+	State                string             `json:"state"`
+	StateLabel           string             `json:"state_label"`
+	StateTone            string             `json:"state_tone"`
+	WorkState            string             `json:"work_state"`
+	WorkStateLabel       string             `json:"work_state_label"`
+	WorkStateTone        string             `json:"work_state_tone"`
+	Version              string             `json:"version,omitempty"`
+	Commit               string             `json:"commit,omitempty"`
+	UpdateAvailable      bool               `json:"update_available"`
+	AutoUpdate           bool               `json:"auto_update"`
+	UpdateChannel        string             `json:"update_channel"`
+	UpdateState          string             `json:"update_state"`
+	UpdateStateLabel     string             `json:"update_state_label"`
+	UpdateStateTone      string             `json:"update_state_tone"`
+	PublicIPv4           string             `json:"public_ipv4,omitempty"`
+	PublicIPv6           string             `json:"public_ipv6,omitempty"`
+	ProbePort            int                `json:"probe_port"`
+	TCPReady             bool               `json:"tcp_ready"`
+	QUICReady            bool               `json:"quic_ready"`
+	QUICALPN             string             `json:"quic_alpn,omitempty"`
+	QUICError            string             `json:"quic_error,omitempty"`
+	QUICStatus           string             `json:"quic_status"`
+	QUICStatusLabel      string             `json:"quic_status_label"`
+	QUICStatusTone       string             `json:"quic_status_tone"`
+	QUICSummary          *QUICHealthSummary `json:"quic_summary,omitempty"`
+	ConfigVersion        int                `json:"config_version"`
+	ConfigAppliedVersion int                `json:"config_applied_version"`
+	ConfigSyncState      string             `json:"config_sync_state"`
+	ConfigSyncLabel      string             `json:"config_sync_label"`
+	ConfigSyncTone       string             `json:"config_sync_tone"`
+	ConfigSyncError      string             `json:"config_sync_error,omitempty"`
+	LastHeartbeatAt      string             `json:"last_heartbeat_at,omitempty"`
+	LastError            string             `json:"last_error,omitempty"`
+}
+
+type AdminAgentOverview struct {
+	Total            int                      `json:"total"`
+	Online           int                      `json:"online"`
+	Degraded         int                      `json:"degraded"`
+	Offline          int                      `json:"offline"`
+	Pending          int                      `json:"pending"`
+	QUICReadyCount   int                      `json:"quic_ready_count"`
+	DualStackCount   int                      `json:"dual_stack_count"`
+	LatestReleaseTag string                   `json:"latest_release_tag,omitempty"`
+	Nodes            []AdminAgentOverviewItem `json:"nodes"`
 }
 
 // PublicNode is the strictly sanitized view exposed to unauthenticated display visitors.
@@ -416,17 +554,22 @@ type CreatedNode struct {
 }
 
 type EnrollResult struct {
-	BackendURL     string   `json:"backend_url,omitempty"`
-	NodeID         int64    `json:"node_id"`
-	Name           string   `json:"name"`
-	Credential     string   `json:"credential"`
-	ProbePort      int      `json:"probe_port"`
-	Protocols      []string `json:"protocols"`
-	HeartbeatSec   int      `json:"heartbeat_sec"`
-	MaxBandwidthMB int      `json:"max_bandwidth_mb"`
-	MaxConcurrency int      `json:"max_concurrency"`
-	AutoUpdate     bool     `json:"auto_update"`
-	Paused         bool     `json:"paused"`
+	BackendURL             string   `json:"backend_url,omitempty"`
+	NodeID                 int64    `json:"node_id"`
+	Name                   string   `json:"name"`
+	Credential             string   `json:"credential"`
+	ConfigVersion          int      `json:"config_version"`
+	ProbePort              int      `json:"probe_port"`
+	Protocols              []string `json:"protocols"`
+	HeartbeatSec           int      `json:"heartbeat_sec"`
+	MaxBandwidthMB         int      `json:"max_bandwidth_mb"`
+	MaxConcurrency         int      `json:"max_concurrency"`
+	AutoUpdate             bool     `json:"auto_update"`
+	UpdateCheckIntervalMin int      `json:"update_check_interval_min"`
+	UpdateChannel          string   `json:"update_channel"`
+	UpdatePinnedVersion    string   `json:"update_pinned_version,omitempty"`
+	UpdateDownloadBase     string   `json:"update_download_base,omitempty"`
+	Paused                 bool     `json:"paused"`
 }
 
 // Task represents a mutual H1/H2/H3 measurement schedule between two Agent nodes.

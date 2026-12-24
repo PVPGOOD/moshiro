@@ -11,8 +11,9 @@ import (
 )
 
 const (
-	createNewProcessGroup = 0x00000200
-	detachedProcess       = 0x00000008
+	createNewProcessGroup  = 0x00000200
+	detachedProcess        = 0x00000008
+	createBreakawayFromJob = 0x01000000
 )
 
 // ScheduleRestart waits briefly so HTTP responses flush, closes resources via
@@ -26,15 +27,18 @@ func ScheduleRestart(binaryPath, runtimeMode string, shutdown func()) {
 			shutdown()
 		}
 		if runtimeMode != "managed" {
-			cmd := exec.Command(binaryPath, os.Args[1:]...)
-			cmd.SysProcAttr = &syscall.SysProcAttr{
-				CreationFlags: createNewProcessGroup | detachedProcess,
+			startDetached := func(flags uint32) error {
+				cmd := exec.Command(binaryPath, os.Args[1:]...)
+				cmd.SysProcAttr = &syscall.SysProcAttr{CreationFlags: flags}
+				if logFile, err := os.OpenFile(filepath.Join(filepath.Dir(binaryPath), "restart.log"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600); err == nil {
+					cmd.Stdout = logFile
+					cmd.Stderr = logFile
+				}
+				return cmd.Start()
 			}
-			if logFile, err := os.OpenFile(filepath.Join(filepath.Dir(binaryPath), "restart.log"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600); err == nil {
-				cmd.Stdout = logFile
-				cmd.Stderr = logFile
+			if err := startDetached(createNewProcessGroup | detachedProcess | createBreakawayFromJob); err != nil {
+				_ = startDetached(createNewProcessGroup | detachedProcess)
 			}
-			_ = cmd.Start()
 		}
 		os.Exit(0)
 	}()

@@ -9,6 +9,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"net"
 	"strings"
 	"time"
 
@@ -21,15 +22,31 @@ CREATE TABLE IF NOT EXISTS agent_nodes (
 	name TEXT NOT NULL UNIQUE,
 	region TEXT NOT NULL DEFAULT '',
 	probe_host TEXT NOT NULL DEFAULT '',
+	probe_host_v4 TEXT NOT NULL DEFAULT '',
+	probe_host_v6 TEXT NOT NULL DEFAULT '',
 	probe_port INTEGER NOT NULL DEFAULT 19400,
-	protocols_json TEXT NOT NULL DEFAULT '["h1","h2","h3"]',
+	protocols_json TEXT NOT NULL DEFAULT '["h1","h2","h3","tcp","quic"]',
 	heartbeat_sec INTEGER NOT NULL DEFAULT 15,
 	max_bandwidth_mb INTEGER NOT NULL DEFAULT 100,
 	max_concurrency INTEGER NOT NULL DEFAULT 2,
 	auto_update INTEGER NOT NULL DEFAULT 1,
+	update_check_interval_min INTEGER NOT NULL DEFAULT 360,
+	update_channel TEXT NOT NULL DEFAULT 'stable',
+	update_pinned_version TEXT NOT NULL DEFAULT '',
+	update_download_base TEXT NOT NULL DEFAULT '',
 	paused INTEGER NOT NULL DEFAULT 0,
 	disabled INTEGER NOT NULL DEFAULT 0,
 	probe_ready INTEGER NOT NULL DEFAULT 0,
+	tcp_ready INTEGER NOT NULL DEFAULT 0,
+	quic_ready INTEGER NOT NULL DEFAULT 0,
+	quic_alpn TEXT NOT NULL DEFAULT '',
+	quic_error TEXT NOT NULL DEFAULT '',
+	public_ipv4 TEXT NOT NULL DEFAULT '',
+	public_ipv6 TEXT NOT NULL DEFAULT '',
+	config_version INTEGER NOT NULL DEFAULT 1,
+	config_applied_version INTEGER NOT NULL DEFAULT 0,
+	config_synced_at TEXT NOT NULL DEFAULT '',
+	config_sync_error TEXT NOT NULL DEFAULT '',
 	enroll_token_hash TEXT NOT NULL DEFAULT '',
 	enroll_token_prefix TEXT NOT NULL DEFAULT '',
 	enroll_expires_at TEXT NOT NULL DEFAULT '',
@@ -167,6 +184,47 @@ func sanitizeIPFamily(raw string) string {
 	}
 }
 
+func sanitizeUpdateChannel(raw string) string {
+	if strings.EqualFold(strings.TrimSpace(raw), UpdateChannelPinned) {
+		return UpdateChannelPinned
+	}
+	return UpdateChannelStable
+}
+
+func clampUpdateInterval(mins int) int {
+	if mins <= 0 {
+		return 360
+	}
+	if mins < 15 {
+		return 15
+	}
+	if mins > 10080 {
+		return 10080
+	}
+	return mins
+}
+
+func sanitizePublicIP(raw string, wantV6 bool) string {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return ""
+	}
+	ip := net.ParseIP(s)
+	if ip == nil || ip.IsLoopback() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsUnspecified() {
+		return ""
+	}
+	if wantV6 {
+		if ip.To4() != nil {
+			return ""
+		}
+		return ip.String()
+	}
+	if ip.To4() == nil {
+		return ""
+	}
+	return ip.To4().String()
+}
+
 func clampDefaults(port, heartbeat, maxBW, maxConc int) (int, int, int, int) {
 	if port <= 0 || port > 65535 {
 		port = 19400
@@ -216,15 +274,52 @@ func computeNodeState(n *Node, enrolled bool, now time.Time) {
 	}
 	n.WorkStateLabel, n.WorkStateTone = workStateMeta(n.WorkState)
 	n.UpdateStateLabel, n.UpdateStateTone = UpdateStateMeta(n.UpdateState)
+
+	// Config sync status (single source of truth).
+	switch {
+	case !enrolled:
+		n.ConfigSyncState = ConfigSyncUnclaimed
+	case n.ConfigSyncError != "":
+		n.ConfigSyncState = ConfigSyncError
+	case n.ConfigAppliedVersion >= n.ConfigVersion && n.ConfigVersion > 0:
+		n.ConfigSyncState = ConfigSyncSynced
+	default:
+		n.ConfigSyncState = ConfigSyncPending
+	}
+	n.ConfigSyncLabel, n.ConfigSyncTone = ConfigSyncMeta(n.ConfigSyncState)
+
+	// QUIC status (single source of truth).
+	quicEnabled := false
+	for _, p := range n.Protocols {
+		if p == ProtocolH3 || p == ProtocolQUIC {
+			quicEnabled = true
+			break
+		}
+	}
+	switch {
+	case !quicEnabled:
+		n.QUICStatus = QUICStatusDisabled
+	case n.State == StateOffline || n.State == StatePending || n.State == StateDisabled:
+		n.QUICStatus = QUICStatusOffline
+	case n.QUICReady && n.QUICError == "":
+		n.QUICStatus = QUICStatusReady
+	default:
+		n.QUICStatus = QUICStatusDegraded
+	}
+	n.QUICStatusLabel, n.QUICStatusTone = QUICStatusMeta(n.QUICStatus)
 }
 
 func scanNode(scanner interface{ Scan(dest ...any) error }, now time.Time) (Node, error) {
 	var n Node
 	var protocolsJSON, enrolledAt, telemetryJSON, displayFieldsJSON string
-	var autoUpdate, paused, disabled, probeReady int
+	var autoUpdate, paused, disabled, probeReady, tcpReady, quicReady int
 	err := scanner.Scan(
-		&n.ID, &n.Name, &n.Region, &n.ProbeHost, &n.ProbePort, &protocolsJSON,
-		&n.HeartbeatSec, &n.MaxBandwidthMB, &n.MaxConcurrency, &autoUpdate, &paused, &disabled, &probeReady,
+		&n.ID, &n.Name, &n.Region, &n.ProbeHost, &n.ProbeHostV4, &n.ProbeHostV6, &n.ProbePort, &protocolsJSON,
+		&n.HeartbeatSec, &n.MaxBandwidthMB, &n.MaxConcurrency,
+		&autoUpdate, &n.UpdateCheckIntervalMin, &n.UpdateChannel, &n.UpdatePinnedVersion, &n.UpdateDownloadBase,
+		&paused, &disabled, &probeReady, &tcpReady, &quicReady, &n.QUICALPN, &n.QUICError,
+		&n.PublicIPv4, &n.PublicIPv6,
+		&n.ConfigVersion, &n.ConfigAppliedVersion, &n.ConfigSyncedAt, &n.ConfigSyncError,
 		&n.TokenPrefix, &n.TokenExpiresAt, &enrolledAt,
 		&n.Version, &n.Commit, &n.BuildTime, &n.GoVersion, &n.RuntimeMode, &n.OS, &n.Arch, &n.WorkState,
 		&n.UpdateState, &n.UpdateProgress, &n.UpdateTargetVersion, &n.UpdateMessage,
@@ -235,9 +330,16 @@ func scanNode(scanner interface{ Scan(dest ...any) error }, now time.Time) (Node
 		return Node{}, err
 	}
 	n.AutoUpdate = autoUpdate != 0
+	n.UpdateCheckIntervalMin = clampUpdateInterval(n.UpdateCheckIntervalMin)
+	n.UpdateChannel = sanitizeUpdateChannel(n.UpdateChannel)
 	n.Paused = paused != 0
 	n.Disabled = disabled != 0
 	n.ProbeReady = probeReady != 0
+	n.TCPReady = tcpReady != 0
+	n.QUICReady = quicReady != 0
+	if n.ConfigVersion <= 0 {
+		n.ConfigVersion = 1
+	}
 	var rawProtos []string
 	_ = json.Unmarshal([]byte(protocolsJSON), &rawProtos)
 	n.Protocols = sanitizeProtocols(rawProtos)
@@ -245,6 +347,12 @@ func scanNode(scanner interface{ Scan(dest ...any) error }, now time.Time) (Node
 		var tel Telemetry
 		if json.Unmarshal([]byte(telemetryJSON), &tel) == nil {
 			n.Telemetry = &tel
+			if n.PublicIPv4 == "" && tel.PublicIPv4 != "" {
+				n.PublicIPv4 = tel.PublicIPv4
+			}
+			if n.PublicIPv6 == "" && tel.PublicIPv6 != "" {
+				n.PublicIPv6 = tel.PublicIPv6
+			}
 		}
 	}
 	if strings.TrimSpace(displayFieldsJSON) != "" {
@@ -258,8 +366,12 @@ func scanNode(scanner interface{ Scan(dest ...any) error }, now time.Time) (Node
 }
 
 const selectNodeCols = `
-	id, name, region, probe_host, probe_port, protocols_json,
-	heartbeat_sec, max_bandwidth_mb, max_concurrency, auto_update, paused, disabled, probe_ready,
+	id, name, region, probe_host, probe_host_v4, probe_host_v6, probe_port, protocols_json,
+	heartbeat_sec, max_bandwidth_mb, max_concurrency,
+	auto_update, update_check_interval_min, update_channel, update_pinned_version, update_download_base,
+	paused, disabled, probe_ready, tcp_ready, quic_ready, quic_alpn, quic_error,
+	public_ipv4, public_ipv6,
+	config_version, config_applied_version, config_synced_at, config_sync_error,
 	enroll_token_prefix, enroll_expires_at, enrolled_at,
 	version, commit_hash, build_time, go_version, runtime_mode, os, arch, work_state,
 	update_state, update_progress, update_target_version, update_message,
@@ -303,16 +415,22 @@ func (s *Service) SaveDisplayConfig(ctx context.Context, cfg DisplayTelemetryFie
 }
 
 type CreateNodeInput struct {
-	Name           string                  `json:"name"`
-	Region         string                  `json:"region"`
-	ProbeHost      string                  `json:"probe_host"`
-	ProbePort      int                     `json:"probe_port"`
-	Protocols      []string                `json:"protocols"`
-	HeartbeatSec   int                     `json:"heartbeat_sec"`
-	MaxBandwidthMB int                     `json:"max_bandwidth_mb"`
-	MaxConcurrency int                     `json:"max_concurrency"`
-	AutoUpdate     *bool                   `json:"auto_update,omitempty"`
-	DisplayFields  *DisplayTelemetryFields `json:"display_fields,omitempty"`
+	Name                   string                  `json:"name"`
+	Region                 string                  `json:"region"`
+	ProbeHost              string                  `json:"probe_host"`
+	ProbeHostV4            string                  `json:"probe_host_v4"`
+	ProbeHostV6            string                  `json:"probe_host_v6"`
+	ProbePort              int                     `json:"probe_port"`
+	Protocols              []string                `json:"protocols"`
+	HeartbeatSec           int                     `json:"heartbeat_sec"`
+	MaxBandwidthMB         int                     `json:"max_bandwidth_mb"`
+	MaxConcurrency         int                     `json:"max_concurrency"`
+	AutoUpdate             *bool                   `json:"auto_update,omitempty"`
+	UpdateCheckIntervalMin int                     `json:"update_check_interval_min,omitempty"`
+	UpdateChannel          string                  `json:"update_channel,omitempty"`
+	UpdatePinnedVersion    string                  `json:"update_pinned_version,omitempty"`
+	UpdateDownloadBase     string                  `json:"update_download_base,omitempty"`
+	DisplayFields          *DisplayTelemetryFields `json:"display_fields,omitempty"`
 }
 
 func (s *Service) CreateNode(ctx context.Context, origin string, input CreateNodeInput) (CreatedNode, error) {
@@ -327,6 +445,10 @@ func (s *Service) CreateNode(ctx context.Context, origin string, input CreateNod
 	if input.AutoUpdate != nil && !*input.AutoUpdate {
 		autoUpdate = 0
 	}
+	updInterval := clampUpdateInterval(input.UpdateCheckIntervalMin)
+	updChannel := sanitizeUpdateChannel(input.UpdateChannel)
+	updPinned := strings.TrimSpace(input.UpdatePinnedVersion)
+	updBase := strings.TrimRight(strings.TrimSpace(input.UpdateDownloadBase), "/")
 	displayFieldsJSON := ""
 	if input.DisplayFields != nil {
 		if b, err := json.Marshal(input.DisplayFields); err == nil {
@@ -347,13 +469,16 @@ func (s *Service) CreateNode(ctx context.Context, origin string, input CreateNod
 
 	res, err := s.db.ExecContext(ctx, `
 		INSERT INTO agent_nodes (
-			name, region, probe_host, probe_port, protocols_json,
-			heartbeat_sec, max_bandwidth_mb, max_concurrency, auto_update,
-			display_fields_json, enroll_token_hash, enroll_token_prefix, enroll_expires_at,
+			name, region, probe_host, probe_host_v4, probe_host_v6, probe_port, protocols_json,
+			heartbeat_sec, max_bandwidth_mb, max_concurrency,
+			auto_update, update_check_interval_min, update_channel, update_pinned_version, update_download_base,
+			config_version, display_fields_json, enroll_token_hash, enroll_token_prefix, enroll_expires_at,
 			created_at, updated_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-	`, name, strings.TrimSpace(input.Region), strings.TrimSpace(input.ProbeHost), port, string(protocolsJSON),
-		hb, bw, conc, autoUpdate, displayFieldsJSON, tokenHash, tokenPrefix, expiresAt, nowStr, nowStr)
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?)
+	`, name, strings.TrimSpace(input.Region), strings.TrimSpace(input.ProbeHost),
+		strings.TrimSpace(input.ProbeHostV4), strings.TrimSpace(input.ProbeHostV6), port, string(protocolsJSON),
+		hb, bw, conc, autoUpdate, updInterval, updChannel, updPinned, updBase,
+		displayFieldsJSON, tokenHash, tokenPrefix, expiresAt, nowStr, nowStr)
 	if err != nil {
 		if strings.Contains(err.Error(), "UNIQUE") {
 			return CreatedNode{}, ErrConflict
@@ -404,12 +529,19 @@ func (s *Service) ListNodes(ctx context.Context) (NodeListView, error) {
 		items = append(items, n)
 	}
 	defaults, _ := s.GetDisplayConfig(ctx)
+	quicSummaries := s.recentQUICSummaries(ctx)
+	for i := range items {
+		if qs, ok := quicSummaries[items[i].ID]; ok {
+			items[i].QUICSummary = qs
+		}
+	}
 	return NodeListView{
-		Items:            items,
-		StateOptions:     StateOptions(),
-		WorkStateOptions: WorkStateOptions(),
-		ProtocolOptions:  NodeProtocolOptions(),
-		DisplayDefaults:  defaults,
+		Items:                items,
+		StateOptions:         StateOptions(),
+		WorkStateOptions:     WorkStateOptions(),
+		ProtocolOptions:      NodeProtocolOptions(),
+		UpdateChannelOptions: UpdateChannelOptions(),
+		DisplayDefaults:      defaults,
 	}, nil
 }
 
@@ -481,19 +613,25 @@ func (s *Service) ListPublicNodes(ctx context.Context) (PublicNodeListView, erro
 }
 
 type UpdateNodeInput struct {
-	Name               *string                 `json:"name,omitempty"`
-	Region             *string                 `json:"region,omitempty"`
-	ProbeHost          *string                 `json:"probe_host,omitempty"`
-	ProbePort          *int                    `json:"probe_port,omitempty"`
-	Protocols          []string                `json:"protocols,omitempty"`
-	HeartbeatSec       *int                    `json:"heartbeat_sec,omitempty"`
-	MaxBandwidthMB     *int                    `json:"max_bandwidth_mb,omitempty"`
-	MaxConcurrency     *int                    `json:"max_concurrency,omitempty"`
-	AutoUpdate         *bool                   `json:"auto_update,omitempty"`
-	Paused             *bool                   `json:"paused,omitempty"`
-	Disabled           *bool                   `json:"disabled,omitempty"`
-	DisplayFields      *DisplayTelemetryFields `json:"display_fields,omitempty"`
-	ResetDisplayFields bool                    `json:"reset_display_fields,omitempty"`
+	Name                   *string                 `json:"name,omitempty"`
+	Region                 *string                 `json:"region,omitempty"`
+	ProbeHost              *string                 `json:"probe_host,omitempty"`
+	ProbeHostV4            *string                 `json:"probe_host_v4,omitempty"`
+	ProbeHostV6            *string                 `json:"probe_host_v6,omitempty"`
+	ProbePort              *int                    `json:"probe_port,omitempty"`
+	Protocols              []string                `json:"protocols,omitempty"`
+	HeartbeatSec           *int                    `json:"heartbeat_sec,omitempty"`
+	MaxBandwidthMB         *int                    `json:"max_bandwidth_mb,omitempty"`
+	MaxConcurrency         *int                    `json:"max_concurrency,omitempty"`
+	AutoUpdate             *bool                   `json:"auto_update,omitempty"`
+	UpdateCheckIntervalMin *int                    `json:"update_check_interval_min,omitempty"`
+	UpdateChannel          *string                 `json:"update_channel,omitempty"`
+	UpdatePinnedVersion    *string                 `json:"update_pinned_version,omitempty"`
+	UpdateDownloadBase     *string                 `json:"update_download_base,omitempty"`
+	Paused                 *bool                   `json:"paused,omitempty"`
+	Disabled               *bool                   `json:"disabled,omitempty"`
+	DisplayFields          *DisplayTelemetryFields `json:"display_fields,omitempty"`
+	ResetDisplayFields     bool                    `json:"reset_display_fields,omitempty"`
 }
 
 func (s *Service) UpdateNode(ctx context.Context, id int64, input UpdateNodeInput) (Node, error) {
@@ -515,6 +653,14 @@ func (s *Service) UpdateNode(ctx context.Context, id int64, input UpdateNodeInpu
 	host := cur.ProbeHost
 	if input.ProbeHost != nil {
 		host = strings.TrimSpace(*input.ProbeHost)
+	}
+	hostV4 := cur.ProbeHostV4
+	if input.ProbeHostV4 != nil {
+		hostV4 = strings.TrimSpace(*input.ProbeHostV4)
+	}
+	hostV6 := cur.ProbeHostV6
+	if input.ProbeHostV6 != nil {
+		hostV6 = strings.TrimSpace(*input.ProbeHostV6)
 	}
 	port, hb, bw, conc := cur.ProbePort, cur.HeartbeatSec, cur.MaxBandwidthMB, cur.MaxConcurrency
 	if input.ProbePort != nil {
@@ -540,6 +686,22 @@ func (s *Service) UpdateNode(ctx context.Context, id int64, input UpdateNodeInpu
 	autoUpdate := cur.AutoUpdate
 	if input.AutoUpdate != nil {
 		autoUpdate = *input.AutoUpdate
+	}
+	updInterval := cur.UpdateCheckIntervalMin
+	if input.UpdateCheckIntervalMin != nil {
+		updInterval = clampUpdateInterval(*input.UpdateCheckIntervalMin)
+	}
+	updChannel := cur.UpdateChannel
+	if input.UpdateChannel != nil {
+		updChannel = sanitizeUpdateChannel(*input.UpdateChannel)
+	}
+	updPinned := cur.UpdatePinnedVersion
+	if input.UpdatePinnedVersion != nil {
+		updPinned = strings.TrimSpace(*input.UpdatePinnedVersion)
+	}
+	updBase := cur.UpdateDownloadBase
+	if input.UpdateDownloadBase != nil {
+		updBase = strings.TrimRight(strings.TrimSpace(*input.UpdateDownloadBase), "/")
 	}
 	paused := cur.Paused
 	if input.Paused != nil {
@@ -571,14 +733,22 @@ func (s *Service) UpdateNode(ctx context.Context, id int64, input UpdateNodeInpu
 			}
 		}
 	}
+	nextConfigVersion := cur.ConfigVersion + 1
+	if nextConfigVersion <= 0 {
+		nextConfigVersion = 1
+	}
 	nowStr := time.Now().UTC().Format(time.RFC3339)
 	_, err = s.db.ExecContext(ctx, `
 		UPDATE agent_nodes SET
-			name = ?, region = ?, probe_host = ?, probe_port = ?, protocols_json = ?,
+			name = ?, region = ?, probe_host = ?, probe_host_v4 = ?, probe_host_v6 = ?, probe_port = ?, protocols_json = ?,
 			heartbeat_sec = ?, max_bandwidth_mb = ?, max_concurrency = ?,
-			auto_update = ?, paused = ?, disabled = ?, display_fields_json = ?, updated_at = ?
+			auto_update = ?, update_check_interval_min = ?, update_channel = ?, update_pinned_version = ?, update_download_base = ?,
+			config_version = ?, config_sync_error = '',
+			paused = ?, disabled = ?, display_fields_json = ?, updated_at = ?
 		WHERE id = ?
-	`, name, region, host, port, string(protocolsJSON), hb, bw, conc, autoInt, pausedInt, disabledInt, displayFieldsJSON, nowStr, id)
+	`, name, region, host, hostV4, hostV6, port, string(protocolsJSON), hb, bw, conc,
+		autoInt, updInterval, updChannel, updPinned, updBase,
+		nextConfigVersion, pausedInt, disabledInt, displayFieldsJSON, nowStr, id)
 	if err != nil {
 		if strings.Contains(err.Error(), "UNIQUE") {
 			return Node{}, ErrConflict
@@ -668,13 +838,16 @@ func (s *Service) Enroll(ctx context.Context, origin string, input EnrollInput) 
 	}
 	wantHash := hashToken(trimmed)
 	var id int64
-	var name, storedHash, expiresAt, protocolsJSON string
-	var port, hb, bw, conc, autoUpdate, paused, disabled int
+	var name, storedHash, expiresAt, protocolsJSON, updChannel, updPinned, updBase string
+	var port, hb, bw, conc, autoUpdate, updInterval, configVer, paused, disabled int
 	err := s.db.QueryRowContext(ctx, `
 		SELECT id, name, enroll_token_hash, enroll_expires_at, probe_port, protocols_json,
-		       heartbeat_sec, max_bandwidth_mb, max_concurrency, auto_update, paused, disabled
+		       heartbeat_sec, max_bandwidth_mb, max_concurrency,
+		       auto_update, update_check_interval_min, update_channel, update_pinned_version, update_download_base,
+		       config_version, paused, disabled
 		FROM agent_nodes WHERE enroll_token_hash = ?
-	`, wantHash).Scan(&id, &name, &storedHash, &expiresAt, &port, &protocolsJSON, &hb, &bw, &conc, &autoUpdate, &paused, &disabled)
+	`, wantHash).Scan(&id, &name, &storedHash, &expiresAt, &port, &protocolsJSON, &hb, &bw, &conc,
+		&autoUpdate, &updInterval, &updChannel, &updPinned, &updBase, &configVer, &paused, &disabled)
 	if errors.Is(err, sql.ErrNoRows) {
 		return EnrollResult{}, ErrInvalidToken
 	}
@@ -711,17 +884,22 @@ func (s *Service) Enroll(ctx context.Context, origin string, input EnrollInput) 
 	_ = json.Unmarshal([]byte(protocolsJSON), &rawProtos)
 	protocols := sanitizeProtocols(rawProtos)
 	return EnrollResult{
-		BackendURL:     strings.TrimRight(strings.TrimSpace(origin), "/"),
-		NodeID:         id,
-		Name:           name,
-		Credential:     cred,
-		ProbePort:      port,
-		Protocols:      protocols,
-		HeartbeatSec:   hb,
-		MaxBandwidthMB: bw,
-		MaxConcurrency: conc,
-		AutoUpdate:     autoUpdate != 0,
-		Paused:         paused != 0,
+		BackendURL:             strings.TrimRight(strings.TrimSpace(origin), "/"),
+		NodeID:                 id,
+		Name:                   name,
+		Credential:             cred,
+		ConfigVersion:          configVer,
+		ProbePort:              port,
+		Protocols:              protocols,
+		HeartbeatSec:           hb,
+		MaxBandwidthMB:         bw,
+		MaxConcurrency:         conc,
+		AutoUpdate:             autoUpdate != 0,
+		UpdateCheckIntervalMin: clampUpdateInterval(updInterval),
+		UpdateChannel:          sanitizeUpdateChannel(updChannel),
+		UpdatePinnedVersion:    updPinned,
+		UpdateDownloadBase:     updBase,
+		Paused:                 paused != 0,
 	}, nil
 }
 
@@ -752,26 +930,65 @@ func (s *Service) VerifyCredential(ctx context.Context, raw string) (Node, error
 }
 
 type HelloPayload struct {
-	Version     string     `json:"version"`
-	Commit      string     `json:"commit"`
-	BuildTime   string     `json:"build_time"`
-	GoVersion   string     `json:"go_version"`
-	RuntimeMode string     `json:"runtime_mode"`
-	OS          string     `json:"os"`
-	Arch        string     `json:"arch"`
-	Protocols   []string   `json:"protocols"`
-	ProbePort   int        `json:"probe_port"`
-	ProbeReady  bool       `json:"probe_ready"`
-	Telemetry   *Telemetry `json:"telemetry,omitempty"`
+	Version              string     `json:"version"`
+	Commit               string     `json:"commit"`
+	BuildTime            string     `json:"build_time"`
+	GoVersion            string     `json:"go_version"`
+	RuntimeMode          string     `json:"runtime_mode"`
+	OS                   string     `json:"os"`
+	Arch                 string     `json:"arch"`
+	Protocols            []string   `json:"protocols"`
+	ProbePort            int        `json:"probe_port"`
+	ProbeReady           bool       `json:"probe_ready"`
+	TCPReady             bool       `json:"tcp_ready"`
+	QUICReady            bool       `json:"quic_ready"`
+	QUICALPN             string     `json:"quic_alpn,omitempty"`
+	QUICError            string     `json:"quic_error,omitempty"`
+	PublicIPv4           string     `json:"public_ipv4,omitempty"`
+	PublicIPv6           string     `json:"public_ipv6,omitempty"`
+	ConfigAppliedVersion int        `json:"config_applied_version,omitempty"`
+	Telemetry            *Telemetry `json:"telemetry,omitempty"`
+}
+
+type ConfigAckPayload struct {
+	ConfigVersion int    `json:"config_version"`
+	ProbePort     int    `json:"probe_port"`
+	ProbeReady    bool   `json:"probe_ready"`
+	TCPReady      bool   `json:"tcp_ready"`
+	QUICReady     bool   `json:"quic_ready"`
+	QUICALPN      string `json:"quic_alpn,omitempty"`
+	QUICError     string `json:"quic_error,omitempty"`
+	Error         string `json:"error,omitempty"`
+}
+
+func boolToInt(v bool) int {
+	if v {
+		return 1
+	}
+	return 0
 }
 
 func (s *Service) RecordHello(ctx context.Context, id int64, p HelloPayload) error {
 	nowStr := time.Now().UTC().Format(time.RFC3339)
-	readyInt := 0
-	if p.ProbeReady {
-		readyInt = 1
-	}
+	tcpReady := p.TCPReady || (p.ProbeReady && !p.QUICReady && p.QUICError == "")
+	quicReady := p.QUICReady
+	pubV4 := sanitizePublicIP(p.PublicIPv4, false)
+	pubV6 := sanitizePublicIP(p.PublicIPv6, true)
 	if p.Telemetry != nil {
+		if pubV4 == "" {
+			pubV4 = sanitizePublicIP(p.Telemetry.PublicIPv4, false)
+		}
+		if pubV6 == "" {
+			pubV6 = sanitizePublicIP(p.Telemetry.PublicIPv6, true)
+		}
+		if pubV4 != "" {
+			p.Telemetry.PublicIPv4 = pubV4
+			p.Telemetry.HasIPv4 = true
+		}
+		if pubV6 != "" {
+			p.Telemetry.PublicIPv6 = pubV6
+			p.Telemetry.HasIPv6 = true
+		}
 		if s.metrics != nil {
 			_ = s.metrics.RecordTelemetry(ctx, metrics.TelemetrySample{
 				NodeID:           id,
@@ -788,62 +1005,336 @@ func (s *Service) RecordHello(ctx context.Context, id int64, p HelloPayload) err
 			_, err = s.db.ExecContext(ctx, `
 				UPDATE agent_nodes SET
 					version = ?, commit_hash = ?, build_time = ?, go_version = ?, runtime_mode = ?,
-					os = ?, arch = ?, probe_ready = ?, telemetry_json = ?, last_heartbeat_at = ?, updated_at = ?
+					os = ?, arch = ?, probe_ready = ?, tcp_ready = ?, quic_ready = ?, quic_alpn = ?, quic_error = ?,
+					public_ipv4 = CASE WHEN ? <> '' THEN ? ELSE public_ipv4 END,
+					public_ipv6 = CASE WHEN ? <> '' THEN ? ELSE public_ipv6 END,
+					config_applied_version = CASE WHEN ? > config_applied_version THEN ? ELSE config_applied_version END,
+					telemetry_json = ?, last_heartbeat_at = ?, updated_at = ?
 				WHERE id = ?
 			`, strings.TrimSpace(p.Version), strings.TrimSpace(p.Commit), strings.TrimSpace(p.BuildTime),
 				strings.TrimSpace(p.GoVersion), strings.TrimSpace(p.RuntimeMode),
-				strings.TrimSpace(p.OS), strings.TrimSpace(p.Arch), readyInt, string(b), nowStr, nowStr, id)
+				strings.TrimSpace(p.OS), strings.TrimSpace(p.Arch),
+				boolToInt(p.ProbeReady), boolToInt(tcpReady), boolToInt(quicReady), strings.TrimSpace(p.QUICALPN), strings.TrimSpace(p.QUICError),
+				pubV4, pubV4, pubV6, pubV6, p.ConfigAppliedVersion, p.ConfigAppliedVersion,
+				string(b), nowStr, nowStr, id)
 			return err
 		}
 	}
 	_, err := s.db.ExecContext(ctx, `
 		UPDATE agent_nodes SET
 			version = ?, commit_hash = ?, build_time = ?, go_version = ?, runtime_mode = ?,
-			os = ?, arch = ?, probe_ready = ?, last_heartbeat_at = ?, updated_at = ?
+			os = ?, arch = ?, probe_ready = ?, tcp_ready = ?, quic_ready = ?, quic_alpn = ?, quic_error = ?,
+			public_ipv4 = CASE WHEN ? <> '' THEN ? ELSE public_ipv4 END,
+			public_ipv6 = CASE WHEN ? <> '' THEN ? ELSE public_ipv6 END,
+			config_applied_version = CASE WHEN ? > config_applied_version THEN ? ELSE config_applied_version END,
+			last_heartbeat_at = ?, updated_at = ?
 		WHERE id = ?
 	`, strings.TrimSpace(p.Version), strings.TrimSpace(p.Commit), strings.TrimSpace(p.BuildTime),
 		strings.TrimSpace(p.GoVersion), strings.TrimSpace(p.RuntimeMode),
-		strings.TrimSpace(p.OS), strings.TrimSpace(p.Arch), readyInt, nowStr, nowStr, id)
+		strings.TrimSpace(p.OS), strings.TrimSpace(p.Arch),
+		boolToInt(p.ProbeReady), boolToInt(tcpReady), boolToInt(quicReady), strings.TrimSpace(p.QUICALPN), strings.TrimSpace(p.QUICError),
+		pubV4, pubV4, pubV6, pubV6, p.ConfigAppliedVersion, p.ConfigAppliedVersion,
+		nowStr, nowStr, id)
 	return err
 }
 
 func (s *Service) RecordHeartbeat(ctx context.Context, id int64, workState string, probeReady bool, lastError string, telemetry *Telemetry) error {
+	return s.RecordHeartbeatPayload(ctx, id, HeartbeatPayload{
+		WorkState:  workState,
+		ProbeReady: probeReady,
+		TCPReady:   probeReady,
+		QUICReady:  probeReady,
+		LastError:  lastError,
+		Telemetry:  telemetry,
+	})
+}
+
+func (s *Service) RecordHeartbeatPayload(ctx context.Context, id int64, p HeartbeatPayload) error {
 	nowStr := time.Now().UTC().Format(time.RFC3339)
-	ws := strings.TrimSpace(workState)
+	ws := strings.TrimSpace(p.WorkState)
 	if ws != WorkIdle && ws != WorkProbing && ws != WorkUpdating && ws != WorkPaused {
 		ws = WorkIdle
 	}
-	readyInt := 0
-	if probeReady {
-		readyInt = 1
-	}
-	if telemetry != nil {
+	tcpReady := p.TCPReady || (p.ProbeReady && !p.QUICReady && p.QUICError == "")
+	quicReady := p.QUICReady
+	pubV4 := sanitizePublicIP(p.PublicIPv4, false)
+	pubV6 := sanitizePublicIP(p.PublicIPv6, true)
+	if p.Telemetry != nil {
+		if pubV4 == "" {
+			pubV4 = sanitizePublicIP(p.Telemetry.PublicIPv4, false)
+		}
+		if pubV6 == "" {
+			pubV6 = sanitizePublicIP(p.Telemetry.PublicIPv6, true)
+		}
+		if pubV4 != "" {
+			p.Telemetry.PublicIPv4 = pubV4
+			p.Telemetry.HasIPv4 = true
+		}
+		if pubV6 != "" {
+			p.Telemetry.PublicIPv6 = pubV6
+			p.Telemetry.HasIPv6 = true
+		}
 		if s.metrics != nil {
 			_ = s.metrics.RecordTelemetry(ctx, metrics.TelemetrySample{
 				NodeID:           id,
 				TS:               time.Now().UTC().Unix(),
-				CPUPercent:       telemetry.CPUPercent,
-				MemPercent:       telemetry.MemPercent,
-				DiskPercent:      telemetry.DiskPercent,
-				ProcessCount:     telemetry.ProcessCount,
-				NetRxBytesPerSec: telemetry.NetRxBytesPerSec,
-				NetTxBytesPerSec: telemetry.NetTxBytesPerSec,
+				CPUPercent:       p.Telemetry.CPUPercent,
+				MemPercent:       p.Telemetry.MemPercent,
+				DiskPercent:      p.Telemetry.DiskPercent,
+				ProcessCount:     p.Telemetry.ProcessCount,
+				NetRxBytesPerSec: p.Telemetry.NetRxBytesPerSec,
+				NetTxBytesPerSec: p.Telemetry.NetTxBytesPerSec,
 			})
 		}
-		if b, err := json.Marshal(telemetry); err == nil {
+		if b, err := json.Marshal(p.Telemetry); err == nil {
 			_, err = s.db.ExecContext(ctx, `
 				UPDATE agent_nodes SET
-					work_state = ?, probe_ready = ?, telemetry_json = ?, last_heartbeat_at = ?, last_error = ?, updated_at = ?
+					work_state = ?, probe_ready = ?, tcp_ready = ?, quic_ready = ?,
+					quic_alpn = CASE WHEN ? <> '' THEN ? ELSE quic_alpn END,
+					quic_error = ?,
+					public_ipv4 = CASE WHEN ? <> '' THEN ? ELSE public_ipv4 END,
+					public_ipv6 = CASE WHEN ? <> '' THEN ? ELSE public_ipv6 END,
+					config_applied_version = CASE WHEN ? > config_applied_version THEN ? ELSE config_applied_version END,
+					telemetry_json = ?, last_heartbeat_at = ?, last_error = ?, updated_at = ?
 				WHERE id = ?
-			`, ws, readyInt, string(b), nowStr, strings.TrimSpace(lastError), nowStr, id)
+			`, ws, boolToInt(p.ProbeReady), boolToInt(tcpReady), boolToInt(quicReady),
+				strings.TrimSpace(p.QUICALPN), strings.TrimSpace(p.QUICALPN), strings.TrimSpace(p.QUICError),
+				pubV4, pubV4, pubV6, pubV6, p.ConfigAppliedVersion, p.ConfigAppliedVersion,
+				string(b), nowStr, strings.TrimSpace(p.LastError), nowStr, id)
 			return err
 		}
 	}
 	_, err := s.db.ExecContext(ctx, `
-		UPDATE agent_nodes SET work_state = ?, probe_ready = ?, last_heartbeat_at = ?, last_error = ?, updated_at = ?
+		UPDATE agent_nodes SET
+			work_state = ?, probe_ready = ?, tcp_ready = ?, quic_ready = ?,
+			quic_alpn = CASE WHEN ? <> '' THEN ? ELSE quic_alpn END,
+			quic_error = ?,
+			public_ipv4 = CASE WHEN ? <> '' THEN ? ELSE public_ipv4 END,
+			public_ipv6 = CASE WHEN ? <> '' THEN ? ELSE public_ipv6 END,
+			config_applied_version = CASE WHEN ? > config_applied_version THEN ? ELSE config_applied_version END,
+			last_heartbeat_at = ?, last_error = ?, updated_at = ?
 		WHERE id = ?
-	`, ws, readyInt, nowStr, strings.TrimSpace(lastError), nowStr, id)
+	`, ws, boolToInt(p.ProbeReady), boolToInt(tcpReady), boolToInt(quicReady),
+		strings.TrimSpace(p.QUICALPN), strings.TrimSpace(p.QUICALPN), strings.TrimSpace(p.QUICError),
+		pubV4, pubV4, pubV6, pubV6, p.ConfigAppliedVersion, p.ConfigAppliedVersion,
+		nowStr, strings.TrimSpace(p.LastError), nowStr, id)
 	return err
+}
+
+func (s *Service) RecordConfigAck(ctx context.Context, id int64, p ConfigAckPayload) error {
+	nowStr := time.Now().UTC().Format(time.RFC3339)
+	_, err := s.db.ExecContext(ctx, `
+		UPDATE agent_nodes SET
+			config_applied_version = CASE WHEN ? > 0 THEN ? ELSE config_applied_version END,
+			config_synced_at = ?,
+			config_sync_error = ?,
+			probe_ready = ?,
+			tcp_ready = ?,
+			quic_ready = ?,
+			quic_alpn = CASE WHEN ? <> '' THEN ? ELSE quic_alpn END,
+			quic_error = ?,
+			last_heartbeat_at = ?,
+			updated_at = ?
+		WHERE id = ?
+	`, p.ConfigVersion, p.ConfigVersion, nowStr, strings.TrimSpace(p.Error),
+		boolToInt(p.ProbeReady), boolToInt(p.TCPReady), boolToInt(p.QUICReady),
+		strings.TrimSpace(p.QUICALPN), strings.TrimSpace(p.QUICALPN), strings.TrimSpace(p.QUICError),
+		nowStr, nowStr, id)
+	return err
+}
+
+func (s *Service) recentQUICSummaries(ctx context.Context) map[int64]*QUICHealthSummary {
+	out := make(map[int64]*QUICHealthSummary)
+	cutoff := time.Now().UTC().Add(-24 * time.Hour).Format(time.RFC3339)
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT source_agent_id, target_agent_id, success, connect_ms, rtt_ms, loss_rate, error_kind, created_at
+		FROM agent_probe_results
+		WHERE protocol IN ('h3', 'quic') AND created_at >= ?
+		ORDER BY id DESC LIMIT 1000
+	`, cutoff)
+	if err == nil {
+		defer rows.Close()
+		type agg struct {
+			runs      int
+			okRuns    int
+			hsSum     float64
+			rttSum    float64
+			rttCnt    int
+			lossSum   float64
+			lastErr   string
+			lastProbe string
+		}
+		byNode := make(map[int64]*agg)
+		add := func(nodeID int64, ok int, hs, rtt, loss float64, errKind, createdAt string) {
+			if nodeID <= 0 {
+				return
+			}
+			a := byNode[nodeID]
+			if a == nil {
+				a = &agg{}
+				byNode[nodeID] = a
+			}
+			a.runs++
+			if ok != 0 {
+				a.okRuns++
+				a.hsSum += hs
+				if rtt > 0 {
+					a.rttSum += rtt
+					a.rttCnt++
+				}
+				a.lossSum += loss
+			} else if a.lastErr == "" && errKind != "" && errKind != "ok" {
+				a.lastErr = errKind
+			}
+			if a.lastProbe == "" {
+				a.lastProbe = createdAt
+			}
+		}
+		for rows.Next() {
+			var srcID, dstID int64
+			var ok int
+			var hs, rtt, loss float64
+			var errKind, createdAt string
+			if rows.Scan(&srcID, &dstID, &ok, &hs, &rtt, &loss, &errKind, &createdAt) != nil {
+				continue
+			}
+			add(srcID, ok, hs, rtt, loss, errKind, createdAt)
+			if dstID != srcID {
+				add(dstID, ok, hs, rtt, loss, errKind, createdAt)
+			}
+		}
+		for nid, a := range byNode {
+			sum := &QUICHealthSummary{
+				Runs:          a.runs,
+				LastErrorKind: a.lastErr,
+				LastProbeAt:   a.lastProbe,
+			}
+			if a.runs > 0 {
+				sum.SuccessRate = round2(float64(a.okRuns) * 100.0 / float64(a.runs))
+			}
+			if a.okRuns > 0 {
+				sum.AvgHandshakeMS = round2(a.hsSum / float64(a.okRuns))
+				sum.AvgLossRate = round4(a.lossSum / float64(a.okRuns))
+			}
+			if a.rttCnt > 0 {
+				sum.AvgRTTMS = round2(a.rttSum / float64(a.rttCnt))
+			}
+			out[nid] = sum
+		}
+	}
+
+	// Attach latest 24h PMTU QUIC 1200B status per node if available.
+	pmtuRows, perr := s.db.QueryContext(ctx, `
+		SELECT agent_id, detail_json
+		FROM agent_diag_results
+		WHERE kind = 'pmtu' AND created_at >= ?
+		ORDER BY id DESC LIMIT 200
+	`, cutoff)
+	if perr == nil {
+		defer pmtuRows.Close()
+		seenPMTU := make(map[int64]bool)
+		for pmtuRows.Next() {
+			var aid int64
+			var detailJSON string
+			if pmtuRows.Scan(&aid, &detailJSON) != nil || aid <= 0 || seenPMTU[aid] {
+				continue
+			}
+			var d map[string]map[string]any
+			if json.Unmarshal([]byte(detailJSON), &d) == nil && d["pmtu"] != nil {
+				if v, ok := d["pmtu"]["quic_1200_ok"].(bool); ok {
+					seenPMTU[aid] = true
+					sum := out[aid]
+					if sum == nil {
+						sum = &QUICHealthSummary{}
+						out[aid] = sum
+					}
+					val := v
+					sum.PMTU1200OK = &val
+				}
+			}
+		}
+	}
+	return out
+}
+
+func versionDiffers(current, latest string) bool {
+	c := strings.TrimPrefix(strings.TrimSpace(current), "v")
+	l := strings.TrimPrefix(strings.TrimSpace(latest), "v")
+	if c == "" || c == "dev" || l == "" || l == "dev" {
+		return false
+	}
+	return c != l
+}
+
+func (s *Service) GetAdminOverview(ctx context.Context, latestReleaseTag string) (AdminAgentOverview, error) {
+	view, err := s.ListNodes(ctx)
+	if err != nil {
+		return AdminAgentOverview{}, err
+	}
+	ov := AdminAgentOverview{
+		LatestReleaseTag: strings.TrimSpace(latestReleaseTag),
+		Nodes:            make([]AdminAgentOverviewItem, 0, len(view.Items)),
+	}
+	for _, n := range view.Items {
+		ov.Total++
+		switch n.State {
+		case StateOnline:
+			ov.Online++
+		case StateDegraded:
+			ov.Degraded++
+		case StateOffline:
+			ov.Offline++
+		case StatePending:
+			ov.Pending++
+		}
+		if n.QUICStatus == QUICStatusReady {
+			ov.QUICReadyCount++
+		}
+		if n.PublicIPv4 != "" && n.PublicIPv6 != "" {
+			ov.DualStackCount++
+		}
+		ov.Nodes = append(ov.Nodes, AdminAgentOverviewItem{
+			ID:                   n.ID,
+			Name:                 n.Name,
+			Region:               n.Region,
+			OS:                   n.OS,
+			Arch:                 n.Arch,
+			State:                n.State,
+			StateLabel:           n.StateLabel,
+			StateTone:            n.StateTone,
+			WorkState:            n.WorkState,
+			WorkStateLabel:       n.WorkStateLabel,
+			WorkStateTone:        n.WorkStateTone,
+			Version:              n.Version,
+			Commit:               n.Commit,
+			UpdateAvailable:      versionDiffers(n.Version, ov.LatestReleaseTag),
+			AutoUpdate:           n.AutoUpdate,
+			UpdateChannel:        n.UpdateChannel,
+			UpdateState:          n.UpdateState,
+			UpdateStateLabel:     n.UpdateStateLabel,
+			UpdateStateTone:      n.UpdateStateTone,
+			PublicIPv4:           n.PublicIPv4,
+			PublicIPv6:           n.PublicIPv6,
+			ProbePort:            n.ProbePort,
+			TCPReady:             n.TCPReady,
+			QUICReady:            n.QUICReady,
+			QUICALPN:             n.QUICALPN,
+			QUICError:            n.QUICError,
+			QUICStatus:           n.QUICStatus,
+			QUICStatusLabel:      n.QUICStatusLabel,
+			QUICStatusTone:       n.QUICStatusTone,
+			QUICSummary:          n.QUICSummary,
+			ConfigVersion:        n.ConfigVersion,
+			ConfigAppliedVersion: n.ConfigAppliedVersion,
+			ConfigSyncState:      n.ConfigSyncState,
+			ConfigSyncLabel:      n.ConfigSyncLabel,
+			ConfigSyncTone:       n.ConfigSyncTone,
+			ConfigSyncError:      n.ConfigSyncError,
+			LastHeartbeatAt:      n.LastHeartbeatAt,
+			LastError:            n.LastError,
+		})
+	}
+	return ov, nil
 }
 
 type UpdateStatusPayload struct {

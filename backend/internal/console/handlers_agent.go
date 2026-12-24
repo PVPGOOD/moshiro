@@ -234,6 +234,33 @@ func (c *Console) triggerAgentUpdate(r *http.Request) (httpx.Result, error) {
 	return httpx.OK(map[string]any{"status": "dispatched", "node_id": id}), nil
 }
 
+func (c *Console) triggerAllAgentUpdates(r *http.Request) (httpx.Result, error) {
+	actor, err := c.requireAdminActor(r.Context())
+	if err != nil {
+		return httpx.Result{}, err
+	}
+	var input struct {
+		Force         bool   `json:"force"`
+		TargetVersion string `json:"target_version"`
+	}
+	if r.ContentLength > 0 {
+		if err := httpx.DecodeJSON(r, &input, 1024); err != nil {
+			return httpx.Result{}, err
+		}
+	}
+	res, err := c.agentHub.TriggerUpdateAll(r.Context(), input.Force, input.TargetVersion)
+	if err != nil {
+		return httpx.Result{}, err
+	}
+	_ = c.audit.Record(r.Context(), nil, auditEvent{
+		Action: "agent_update_all_triggered",
+		Actor:  actor.Username,
+		Target: strconv.Itoa(len(res.Dispatched)) + " nodes",
+		Detail: input.TargetVersion,
+	})
+	return httpx.OK(res), nil
+}
+
 func (c *Console) createAgent(r *http.Request) (httpx.Result, error) {
 	actor, err := c.requireAdminActor(r.Context())
 	if err != nil {
@@ -546,14 +573,33 @@ func (c *Console) runAgentDiag(r *http.Request) (httpx.Result, error) {
 	if err != nil {
 		return httpx.Result{}, err
 	}
-	var req agent.DiagRunRequest
+	var req struct {
+		agent.DiagRunRequest
+		Bidirectional bool `json:"bidirectional,omitempty"`
+	}
 	if err := httpx.DecodeJSON(r, &req, 4096); err != nil {
 		return httpx.Result{}, err
 	}
 	if req.AgentID <= 0 {
 		return httpx.Result{}, httpx.NewError(http.StatusBadRequest, "invalid_request")
 	}
-	res, err := c.agentHub.RunDiag(r.Context(), req.AgentID, req)
+	if req.Bidirectional && req.TargetAgentID > 0 {
+		bi, err := c.agentHub.RunBidirectionalDiag(r.Context(), req.DiagRunRequest)
+		if err != nil {
+			if errors.Is(err, agent.ErrBadInput) {
+				return httpx.Result{}, httpx.NewError(http.StatusBadRequest, "invalid_request")
+			}
+			return httpx.Result{}, httpx.NewError(http.StatusBadGateway, "diag_failed")
+		}
+		_ = c.audit.Record(r.Context(), nil, auditEvent{
+			Action: "agent_diag_run",
+			Actor:  actor.Username,
+			Target: req.Kind + ":bidirectional",
+			Detail: strconv.FormatInt(req.AgentID, 10) + "<->" + strconv.FormatInt(req.TargetAgentID, 10),
+		})
+		return httpx.OK(bi), nil
+	}
+	res, err := c.agentHub.RunDiag(r.Context(), req.AgentID, req.DiagRunRequest)
 	if err != nil {
 		switch {
 		case errors.Is(err, agent.ErrBadInput):
