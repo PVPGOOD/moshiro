@@ -22,14 +22,40 @@ CREATE TABLE IF NOT EXISTS audit_events (
     created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
 );`
 
+var auditActionLabels = map[string]string{
+	"system_initialized":    "系统初始化",
+	"registered":            "注册账号",
+	"login":                 "登录",
+	"member_created":        "新增用户",
+	"member_deleted":        "删除用户",
+	"password_changed":      "修改密码",
+	"profile_updated":       "更新资料",
+	"update_applied":        "执行更新",
+	"update_rolled_back":    "回滚版本",
+	"agent_updates_paused":  "暂停 Agent 更新",
+	"agent_updates_resumed": "恢复 Agent 更新",
+	"role_changed":          "变更角色",
+}
+
+func actionLabel(action, detail string) string {
+	if action == "role_changed" {
+		return "设为" + roleLabel(detail)
+	}
+	if label, ok := auditActionLabels[action]; ok {
+		return label
+	}
+	return action
+}
+
 type auditEvent struct {
-	ID        int64  `json:"id"`
-	Action    string `json:"action"`
-	Actor     string `json:"actor"`
-	Target    string `json:"target"`
-	Detail    string `json:"detail"`
-	CreatedAt string `json:"created_at"`
-	RequestID string `json:"request_id,omitempty"`
+	ID          int64  `json:"id"`
+	Action      string `json:"action"`
+	ActionLabel string `json:"action_label"`
+	Actor       string `json:"actor"`
+	Target      string `json:"target"`
+	Detail      string `json:"detail"`
+	CreatedAt   string `json:"created_at"`
+	RequestID   string `json:"request_id,omitempty"`
 }
 
 type auditLog struct{ db *sql.DB }
@@ -69,6 +95,7 @@ func (a auditLog) List(ctx context.Context, before int64) (auditPage, error) {
 		if err := rows.Scan(&event.ID, &event.Action, &event.Actor, &event.Target, &event.Detail, &event.CreatedAt, &event.RequestID); err != nil {
 			return auditPage{}, err
 		}
+		event.ActionLabel = actionLabel(event.Action, event.Detail)
 		events = append(events, event)
 	}
 	if err := rows.Err(); err != nil {

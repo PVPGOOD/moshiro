@@ -46,9 +46,33 @@ func CanTransition(from, to State) bool {
 	return allowedTransitions[from][to]
 }
 
+var stateLabels = map[State]string{
+	StateIdle:        "已最新",
+	StateHealthy:     "健康",
+	StateAvailable:   "有更新",
+	StatePending:     "待更新",
+	StateDownloading: "下载中",
+	StateApplying:    "更新中",
+	StateRunning:     "运行中",
+	StateSucceeded:   "成功",
+	StateFailed:      "失败",
+	StatePaused:      "已暂停",
+	StateCancelled:   "已取消",
+	StateRollingBack: "回滚中",
+}
+
+// Label returns the canonical display label for the update state.
+func (s State) Label() string {
+	if label, ok := stateLabels[s]; ok {
+		return label
+	}
+	return string(s)
+}
+
 // Snapshot is the structured update status exposed to admins and agents.
 type Snapshot struct {
 	State           State  `json:"state"`
+	StateLabel      string `json:"state_label"`
 	CurrentVersion  string `json:"current_version"`
 	TargetVersion   string `json:"target_version,omitempty"`
 	PreviousVersion string `json:"previous_version,omitempty"`

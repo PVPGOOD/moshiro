@@ -59,8 +59,33 @@ func WriteJSON(w http.ResponseWriter, code int, value any) {
 	_ = json.NewEncoder(w).Encode(value)
 }
 
+var errorMessages = map[string]string{
+	"authentication_required":    "会话已结束，请重新登录。",
+	"administrator_required":     "此账号没有管理权限。",
+	"invalid_credentials":        "用户名或密码有误。",
+	"invalid_current_password":   "当前密码有误。",
+	"invalid_credentials_format": "用户名需为 3–32 位字母、数字或下划线，密码至少 8 位且包含字母和数字。",
+	"invalid_email":              "请输入有效的邮箱地址。",
+	"email_taken":                "邮箱已被使用。",
+	"invalid_origin":             "域名需为完整 http(s)://host[:port]，不能包含路径或通配符。",
+	"invalid_claim_code":         "认领码无效，请核对后端运行日志。",
+	"already_initialized":        "系统已完成初始化，请直接登录。",
+	"username_taken":             "用户名已被使用。",
+	"last_administrator":         "至少需要保留一名管理员。",
+	"cannot_delete_self":         "不能删除当前登录账号。",
+	"container_update_manual":    "容器运行请拉取新版本镜像并重建容器。",
+	"no_update_available":        "当前已是最新版本。",
+	"no_backup_available":        "没有可回滚的上一版本备份。",
+	"try_again":                  "请求过于频繁，请稍后重试。",
+	"cross_origin_request":       "跨站请求被拒绝，请检查受信任域名配置。",
+}
+
 func WriteStatus(w http.ResponseWriter, code int, status string) {
-	WriteJSON(w, code, map[string]string{"status": status})
+	payload := map[string]string{"status": status}
+	if msg, ok := errorMessages[status]; ok {
+		payload["message"] = msg
+	}
+	WriteJSON(w, code, payload)
 }
 
 func WriteError(w http.ResponseWriter, r *http.Request, err error) {
