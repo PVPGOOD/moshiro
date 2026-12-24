@@ -44,12 +44,25 @@ CREATE TABLE IF NOT EXISTS members (
     created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
 );`
 
+var roleLabels = map[string]string{
+	adminRole:  "管理员",
+	viewerRole: "只读",
+}
+
+func roleLabel(role string) string {
+	if label, ok := roleLabels[role]; ok {
+		return label
+	}
+	return role
+}
+
 type member struct {
 	ID            int64  `json:"id"`
 	Username      string `json:"username"`
 	Email         string `json:"email"`
 	EmailVerified bool   `json:"email_verified"`
 	Role          string `json:"role"`
+	RoleLabel     string `json:"role_label"`
 	CreatedAt     string `json:"created_at"`
 }
 
@@ -115,6 +128,7 @@ func scanMember(row interface{ Scan(...any) error }) (member, error) {
 	var verifiedAt string
 	err := row.Scan(&m.ID, &m.Username, &m.Email, &verifiedAt, &m.Role, &m.CreatedAt)
 	m.EmailVerified = verifiedAt != ""
+	m.RoleLabel = roleLabel(m.Role)
 	return m, err
 }
 
@@ -139,6 +153,7 @@ func (s memberDirectory) account(ctx context.Context, username string) (member, 
 	err := s.db.QueryRowContext(ctx, `SELECT `+memberCols+`, password_hash FROM members WHERE username = ?`, username).
 		Scan(&m.ID, &m.Username, &m.Email, &verifiedAt, &m.Role, &m.CreatedAt, &hash)
 	m.EmailVerified = verifiedAt != ""
+	m.RoleLabel = roleLabel(m.Role)
 	return m, hash, err
 }
 
@@ -345,6 +360,7 @@ func (s memberDirectory) SetRole(ctx context.Context, actorID, targetID int64, r
 		return member{}, err
 	}
 	m.Role = role
+	m.RoleLabel = roleLabel(role)
 	return m, tx.Commit()
 }
 

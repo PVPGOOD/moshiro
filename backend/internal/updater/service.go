@@ -73,6 +73,7 @@ func New(cfg Config) *Service {
 		client: client,
 		snapshot: update.Snapshot{
 			State:          update.StateHealthy,
+			StateLabel:     update.StateHealthy.Label(),
 			CurrentVersion: cfg.CurrentVersion,
 			HasBackup:      HasBackup(cfg.BinaryPath),
 		},
@@ -87,6 +88,7 @@ func (s *Service) Status() update.Snapshot {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	snap := s.snapshot
+	snap.StateLabel = snap.State.Label()
 	snap.HasBackup = HasBackup(s.cfg.BinaryPath)
 	return snap
 }
@@ -119,6 +121,7 @@ func (s *Service) SetAgentsPaused(paused bool) update.Snapshot {
 func (s *Service) setState(next update.State, message string) {
 	now := time.Now().UTC().Format(time.RFC3339)
 	s.snapshot.State = next
+	s.snapshot.StateLabel = next.Label()
 	s.snapshot.Message = message
 	s.snapshot.UpdatedAt = now
 }

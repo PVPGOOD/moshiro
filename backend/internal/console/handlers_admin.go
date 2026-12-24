@@ -10,11 +10,13 @@ import (
 )
 
 func (c *Console) adminHealth(_ *http.Request) (httpx.Result, error) {
+	state := c.system.State()
 	return httpx.OK(map[string]any{
-		"status":  "ok",
-		"state":   c.system.State(),
-		"build":   buildinfo.Get(),
-		"runtime": system.DetectRuntime(),
+		"status":      "ok",
+		"state":       state,
+		"state_label": system.StateLabel(state),
+		"build":       buildinfo.Get(),
+		"runtime":     system.DetectRuntime(),
 	}), nil
 }
 

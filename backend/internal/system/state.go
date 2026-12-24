@@ -28,8 +28,25 @@ CREATE TABLE IF NOT EXISTS system_state (
 
 var ErrAlreadyInitialized = errors.New("system is already initialized")
 
+var stateLabels = map[string]string{
+	StateInitializing: "初始化中",
+	StateHealthy:      "健康中",
+	StateUpdating:     "更新中",
+	StateMaintenance:  "维护中",
+	StateDegraded:     "降级",
+}
+
+// StateLabel returns the canonical display label for a system lifecycle state.
+func StateLabel(state string) string {
+	if label, ok := stateLabels[state]; ok {
+		return label
+	}
+	return state
+}
+
 type Status struct {
 	State         string `json:"state"`
+	StateLabel    string `json:"state_label"`
 	AdminOrigin   string `json:"admin_origin,omitempty"`
 	DisplayOrigin string `json:"display_origin,omitempty"`
 	InitializedAt string `json:"initialized_at,omitempty"`
@@ -49,6 +66,7 @@ func (s Store) Load(ctx context.Context) (Status, error) {
 	err := s.db.QueryRowContext(ctx, `
 		SELECT state, admin_origin, display_origin, initialized_at
 		FROM system_state WHERE id = 1`).Scan(&st.State, &st.AdminOrigin, &st.DisplayOrigin, &st.InitializedAt)
+	st.StateLabel = StateLabel(st.State)
 	return st, err
 }
 

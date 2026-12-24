@@ -86,7 +86,12 @@ func routes(webDir string, management *console.Console) http.Handler {
 		w.Header().Set("Content-Type", "application/json; charset=utf-8")
 		w.Header().Set("Cache-Control", "no-store")
 		w.WriteHeader(http.StatusOK)
-		_ = json.NewEncoder(w).Encode(map[string]string{"status": "ok", "state": management.SystemState()})
+		state := management.SystemState()
+		_ = json.NewEncoder(w).Encode(map[string]string{
+			"status":      "ok",
+			"state":       state,
+			"state_label": system.StateLabel(state),
+		})
 	}
 	api.HandleFunc("GET /api/healthz", health)
 	api.HandleFunc("GET /api/v1/display/healthz", health)

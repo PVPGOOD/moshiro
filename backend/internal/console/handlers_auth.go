@@ -9,7 +9,11 @@ import (
 )
 
 func (c *Console) systemStatus(_ *http.Request) (httpx.Result, error) {
-	return httpx.OK(map[string]string{"state": c.system.State()}), nil
+	state := c.system.State()
+	return httpx.OK(map[string]string{
+		"state":       state,
+		"state_label": system.StateLabel(state),
+	}), nil
 }
 
 func (c *Console) initialize(r *http.Request) (httpx.Result, error) {

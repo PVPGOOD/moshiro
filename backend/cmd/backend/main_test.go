@@ -179,8 +179,8 @@ func TestRoutesWithWeb(t *testing.T) {
 		{http.MethodGet, "/api/v1/display/healthz", http.StatusOK, `"status":"ok"`},
 		{http.MethodPost, "/api/v1/display/healthz", http.StatusMethodNotAllowed, ""},
 		{http.MethodGet, "/api/v1/display/agents", http.StatusNotFound, ""},
-		{http.MethodGet, "/api/v1/admin/healthz", http.StatusUnauthorized, `{"status":"authentication_required"}`},
-		{http.MethodPatch, "/api/v1/admin/members/member-1", http.StatusUnauthorized, `{"status":"authentication_required"}`},
+		{http.MethodGet, "/api/v1/admin/healthz", http.StatusUnauthorized, `"status":"authentication_required"`},
+		{http.MethodPatch, "/api/v1/admin/members/member-1", http.StatusUnauthorized, `"status":"authentication_required"`},
 		{http.MethodGet, "/api/missing", http.StatusNotFound, ""},
 	}
 	for _, tc := range cases {
