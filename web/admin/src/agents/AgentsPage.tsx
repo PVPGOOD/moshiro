@@ -1,0 +1,54 @@
+import { useEffect, useState } from 'react'
+import { SubNavLayout, type SubNavGroup } from '../components'
+import { NodesSection } from './NodesSection'
+import { TasksSection } from './TasksSection'
+
+type Tab = 'nodes' | 'tasks'
+
+const VALID_TABS = new Set<Tab>(['nodes', 'tasks'])
+
+const AGENT_NAV: readonly SubNavGroup<Tab>[] = [
+  {
+    items: [
+      { id: 'nodes', label: '节点管理' },
+      { id: 'tasks', label: '互测任务' },
+    ],
+  },
+]
+
+function initialTab(): Tab {
+  const hash = window.location.hash.replace('#', '') as Tab
+  return VALID_TABS.has(hash) ? hash : 'nodes'
+}
+
+export function AgentsPage() {
+  const [tab, setTab] = useState<Tab>(initialTab)
+
+  function selectTab(next: Tab) {
+    setTab(next)
+    window.history.replaceState(null, '', `${window.location.pathname}#${next}`)
+  }
+
+  useEffect(() => {
+    function onHashChange() {
+      const next = window.location.hash.replace('#', '') as Tab
+      if (VALID_TABS.has(next)) setTab(next)
+    }
+    window.addEventListener('hashchange', onHashChange)
+    return () => window.removeEventListener('hashchange', onHashChange)
+  }, [])
+
+  return (
+    <>
+      <h1 className="page-title">节点</h1>
+      <SubNavLayout
+        ariaLabel="节点导航"
+        groups={AGENT_NAV}
+        activeId={tab}
+        onSelect={selectTab}
+      >
+        {tab === 'nodes' ? <NodesSection /> : <TasksSection />}
+      </SubNavLayout>
+    </>
+  )
+}

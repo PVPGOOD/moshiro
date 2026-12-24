@@ -8,6 +8,7 @@ import { AuditPage, AuthPage, OverviewPage, SetupPage, pageMotion } from './page
 import { SettingsPage } from './settings/SettingsPage'
 import { TrafficPage } from './traffic/TrafficPage'
 import { DevPage } from './dev/DevPage'
+import { AgentsPage } from './agents/AgentsPage'
 import { UpdateNoticeModal, consumeJustUpdated, isUpdateNoticeMutedToday, type UpdateSummary } from './about/UpdateNoticeModal'
 import { Icon, type IconName } from './components'
 import { initTheme } from './theme'
@@ -20,6 +21,7 @@ const navGroups: readonly { label: string; items: readonly { path: string; label
     label: '核心',
     items: [
       { path: '/overview', label: '概览', icon: 'dashboard' },
+      { path: '/agents', label: '节点', icon: 'nodes' },
       { path: '/traffic', label: '流量', icon: 'monitoring' },
     ],
   },
@@ -223,6 +225,7 @@ function App() {
       <Route element={isAdmin ? <AdminLayout member={member} onLogout={() => setMember(null)} /> : <Navigate to="/login" replace />}>
         <Route index element={<Navigate to="/overview" replace />} />
         <Route path="overview" element={<OverviewPage />} />
+        <Route path="agents" element={isAdmin && <AgentsPage />} />
         <Route path="traffic" element={isAdmin && <TrafficPage />} />
         <Route path="audit" element={<AuditPage />} />
         <Route path="dev" element={isAdmin && <DevPage />} />

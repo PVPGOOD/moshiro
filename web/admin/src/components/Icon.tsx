@@ -18,6 +18,7 @@ export type IconName =
   | 'sliders'
   | 'search'
   | 'info'
+  | 'nodes'
 
 type IconProps = {
   name: IconName
@@ -114,6 +115,13 @@ export function Icon({ name, size = 18, className }: IconProps) {
         <>
           <circle cx="12" cy="12" r="9" />
           <path d="M12 16v-4M12 8h.01" />
+        </>
+      )}
+      {name === 'nodes' && (
+        <>
+          <rect x="3" y="4" width="18" height="6" rx="1.5" />
+          <rect x="3" y="14" width="18" height="6" rx="1.5" />
+          <path d="M7 7h.01M7 17h.01" />
         </>
       )}
     </svg>
