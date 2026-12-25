@@ -466,6 +466,13 @@ func (h *Hub) SetASNDB(db *asn.DB) {
 	h.mu.Unlock()
 }
 
+func (h *Hub) ASNDB() *asn.DB {
+	h.mu.RLock()
+	db := h.asnDB
+	h.mu.RUnlock()
+	return db
+}
+
 func (h *Hub) StartScheduler(ctx context.Context) {
 	ticker := time.NewTicker(10 * time.Second)
 	defer ticker.Stop()

@@ -353,7 +353,7 @@ func (c *Console) buildMCPServer() *mcp.Server {
 		},
 		mcp.Tool{
 			Name:        "update_download",
-			Description: "在后台开始下载并校验目标版本发行包（仅原生运行模式）",
+			Description: "在后台开始下载并校验目标版本发行包（仅原生运行模式或纯前端热更新；完整容器镜像升级请跳过此步，直接调用 update_apply）",
 			Scope:       apikey.ScopeUpdateWrite,
 			Group:       "update",
 			GroupLabel:  "更新与回滚",
@@ -1170,8 +1170,69 @@ func (c *Console) buildMCPServer() *mcp.Server {
 			},
 		},
 		mcp.Tool{
+			Name:        "dns_lookup",
+			Description: "并发轻量 DNS 解析工具：支持单个或批量域名/IP（IP 自动查 PTR/rDNS），记录类型支持 ALL（A/AAAA/CNAME）、A、AAAA、CNAME、TXT、MX、NS、PTR",
+			Scope:       apikey.ScopeAgentsRead,
+			Group:       "agents",
+			GroupLabel:  "节点与测量",
+			InputSchema: objSchema(map[string]any{
+				"name":        map[string]any{"type": "string", "description": "单个域名或 IP（IP 自动查 PTR）"},
+				"names":       map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "批量域名或 IP（最多 30 个）"},
+				"record_type": map[string]any{"type": "string", "description": "可选：ALL / A / AAAA / CNAME / TXT / MX / NS / PTR，默认 ALL"},
+			}),
+			Call: func(ctx context.Context, _ apikey.Key, args map[string]any) (any, error) {
+				var targets []string
+				if single := strArg(args, "name", ""); single != "" {
+					targets = append(targets, single)
+				}
+				if raw, ok := args["names"].([]any); ok {
+					for _, item := range raw {
+						if s, ok := item.(string); ok && strings.TrimSpace(s) != "" {
+							targets = append(targets, strings.TrimSpace(s))
+						}
+					}
+				}
+				if len(targets) == 0 {
+					return nil, errors.New("name or names is required")
+				}
+				return runDNSLookup(ctx, targets, strArg(args, "record_type", "ALL")), nil
+			},
+		},
+		mcp.Tool{
+			Name:        "ip_lookup",
+			Description: "并发批量查询 IP 或域名的 ASN、运营商、netname、org 与归属地区（域名会自动先做 DNS 解析）；基于 iptoasn、RIPEstat IRR/WHOIS、RIPE IPmap 与 DB-IP City Lite",
+			Scope:       apikey.ScopeAgentsRead,
+			Group:       "agents",
+			GroupLabel:  "节点与测量",
+			InputSchema: objSchema(map[string]any{
+				"ip":  map[string]any{"type": "string", "description": "单个 IP 或域名"},
+				"ips": map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "批量 IP 或域名（最多 50 个）"},
+			}),
+			Call: func(ctx context.Context, _ apikey.Key, args map[string]any) (any, error) {
+				var targets []string
+				if single := strArg(args, "ip", ""); single != "" {
+					targets = append(targets, single)
+				}
+				if raw, ok := args["ips"].([]any); ok {
+					for _, item := range raw {
+						if s, ok := item.(string); ok && strings.TrimSpace(s) != "" {
+							targets = append(targets, strings.TrimSpace(s))
+						}
+					}
+				}
+				if len(targets) == 0 {
+					return nil, errors.New("ip or ips is required")
+				}
+				db := c.agentHub.ASNDB()
+				if db == nil {
+					return nil, errors.New("ip lookup database is not initialized")
+				}
+				return db.LookupTargets(ctx, targets), nil
+			},
+		},
+		mcp.Tool{
 			Name:        "agents_trace",
-			Description: "结构化逐跳路由追踪：由指定节点向外部 IP/域名或另一节点发起追踪，支持 ICMP/UDP/TCP 与双节点去程/回程双向对比，返回每跳 IP、rDNS、ASN、线路/运营商归属、国家、ECMP 分支与 RTT",
+			Description: "结构化逐跳路由追踪：由指定节点向外部 IP/域名或另一节点发起追踪，支持 ICMP/UDP/TCP 与双节点去程/回程双向对比，返回每跳 IP、rDNS、ASN、运营商、netname、地区（region_label/country/region_source）、ECMP 分支与 RTT；需单独并发查多个 IP/域名时可搭配 ip_lookup",
 			Scope:       apikey.ScopeAgentsWrite,
 			Group:       "agents",
 			GroupLabel:  "节点与测量",
@@ -1207,6 +1268,15 @@ func (c *Console) buildMCPServer() *mcp.Server {
 					}
 					stripTraceSummary(bi.Forward)
 					stripTraceSummary(bi.Reverse)
+					if db := c.agentHub.ASNDB(); db != nil {
+						for _, tr := range []*agent.DiagResult{bi.Forward, bi.Reverse} {
+							if tr != nil && tr.Trace != nil && tr.TargetIP != "" {
+								if infos := db.LookupTargets(ctx, []string{tr.TargetIP}); len(infos) > 0 {
+									tr.Trace["target_info"] = infos[0]
+								}
+							}
+						}
+					}
 					_ = c.audit.Record(ctx, nil, auditEvent{Action: "agent_diag_run", Actor: "mcp:" + k.Name, Target: "trace:bidirectional", Detail: strconv.FormatInt(agentID, 10) + "<->" + strconv.FormatInt(targetAgentID, 10)})
 					return bi, nil
 				}
@@ -1215,6 +1285,13 @@ func (c *Console) buildMCPServer() *mcp.Server {
 					return nil, err
 				}
 				stripTraceSummary(&res)
+				if res.Trace != nil && res.TargetIP != "" {
+					if db := c.agentHub.ASNDB(); db != nil {
+						if infos := db.LookupTargets(ctx, []string{res.TargetIP}); len(infos) > 0 {
+							res.Trace["target_info"] = infos[0]
+						}
+					}
+				}
 				_ = c.audit.Record(ctx, nil, auditEvent{Action: "agent_diag_run", Actor: "mcp:" + k.Name, Target: "trace:" + res.Target, Detail: res.AgentName})
 				return res, nil
 			},
