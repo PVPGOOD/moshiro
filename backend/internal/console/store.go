@@ -41,6 +41,7 @@ var auditActionLabels = map[string]string{
 	"agent_updates_paused":       "暂停 Agent 更新",
 	"agent_updates_resumed":      "恢复 Agent 更新",
 	"notify_updated":             "更新通知配置",
+	"traffic_day_deleted":        "删除流量日志",
 	"api_key_created":            "创建 API Key",
 	"api_key_updated":            "更新 API Key",
 	"api_key_revoked":            "吊销 API Key",
@@ -72,7 +73,7 @@ func actionTone(action string) string {
 		return "success"
 	case "login_failed", "sensitive_request_blocked", "member_deleted", "update_rolled_back", "api_key_revoked", "agent_deleted":
 		return "danger"
-	case "register_failed", "update_applied", "password_changed", "notify_updated", "api_key_created", "api_key_updated", "mcp_config_updated", "agent_created", "agent_updated", "agent_token_rotated", "agent_task_deleted":
+	case "register_failed", "update_applied", "password_changed", "notify_updated", "traffic_day_deleted", "api_key_created", "api_key_updated", "mcp_config_updated", "agent_created", "agent_updated", "agent_token_rotated", "agent_task_deleted":
 		return "warning"
 	default:
 		return "info"

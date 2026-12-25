@@ -248,6 +248,8 @@ func (c *Console) Mount(api *http.ServeMux) {
 		httpx.Endpoint{Method: "GET", Path: "/api/v1/admin/traffic/paths", Policy: httpx.Policy{Role: adminRole}, Handler: c.trafficPaths},
 		httpx.Endpoint{Method: "GET", Path: "/api/v1/admin/traffic/clients", Policy: httpx.Policy{Role: adminRole}, Handler: c.trafficClients},
 		httpx.Endpoint{Method: "GET", Path: "/api/v1/admin/traffic/logs", Policy: httpx.Policy{Role: adminRole}, Handler: c.trafficLogs},
+		httpx.Endpoint{Method: "GET", Path: "/api/v1/admin/traffic/days", Policy: httpx.Policy{Role: adminRole}, Handler: c.trafficDays},
+		httpx.Endpoint{Method: "DELETE", Path: "/api/v1/admin/traffic/days/{day}", Policy: httpx.Policy{Role: adminRole, RateLimit: httpx.RateWrite, Sensitive: &httpx.Sensitive{Label: "删除流量日志", Tone: "warning"}}, Handler: c.trafficDeleteDay},
 		httpx.Endpoint{Method: "GET", Path: "/api/v1/admin/notify", Policy: httpx.Policy{Role: adminRole}, Handler: c.getNotify},
 		httpx.Endpoint{Method: "PATCH", Path: "/api/v1/admin/notify", Policy: httpx.Policy{Role: adminRole, RateLimit: httpx.RateWrite, StepUp: true, Sensitive: &httpx.Sensitive{Label: "通知配置", Tone: "warning"}}, Handler: c.saveNotify},
 		httpx.Endpoint{Method: "POST", Path: "/api/v1/admin/notify/test", Policy: httpx.Policy{Role: adminRole, RateLimit: httpx.RateWrite, StepUp: true}, Handler: c.testNotify},

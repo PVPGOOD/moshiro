@@ -1,7 +1,15 @@
 import { useCallback, useEffect, useState } from 'react'
 import { AnimatePresence, motion } from 'motion/react'
 import { sectionMotion } from '@shared/motion'
-import { api, errorMessage, type TrafficClients, type TrafficEventLog, type TrafficPathStat, type TrafficSummary } from '../api'
+import {
+  api,
+  errorMessage,
+  type TrafficClients,
+  type TrafficDayStat,
+  type TrafficLogsResponse,
+  type TrafficPathStat,
+  type TrafficSummary,
+} from '../api'
 import { SegmentedControl, SubNavLayout, type SubNavGroup } from '../components'
 import { OverviewSection } from './OverviewSection'
 import { PathsSection } from './PathsSection'
@@ -27,18 +35,32 @@ function initialSection(): Section {
   return 'overview'
 }
 
+const emptyLogs: TrafficLogsResponse = {
+  items: [],
+  total: 0,
+  page: 1,
+  per_page: 50,
+  has_prev: false,
+  has_next: false,
+}
+
 export function TrafficPage() {
   const [section, setSection] = useState<Section>(initialSection)
   const [range, setRange] = useState('24h')
   const [kind, setKind] = useState('')
+  const [dayFilter, setDayFilter] = useState('')
   const [statusFilter, setStatusFilter] = useState('')
   const [ipFilter, setIpFilter] = useState('')
   const [pathFilter, setPathFilter] = useState('')
   const [sensitiveOnly, setSensitiveOnly] = useState(false)
+  const [page, setPage] = useState(1)
+  const [perPage, setPerPage] = useState(50)
   const [summary, setSummary] = useState<TrafficSummary | null>(null)
   const [paths, setPaths] = useState<TrafficPathStat[]>([])
   const [clients, setClients] = useState<TrafficClients>({ ips: [], uas: [] })
-  const [logs, setLogs] = useState<TrafficEventLog[]>([])
+  const [days, setDays] = useState<TrafficDayStat[]>([])
+  const [logs, setLogs] = useState<TrafficLogsResponse>(emptyLogs)
+  const [deletingDay, setDeletingDay] = useState(false)
   const [error, setError] = useState('')
   const [reloadTick, setReloadTick] = useState(0)
 
@@ -74,21 +96,56 @@ export function TrafficPage() {
           if (!controller.signal.aborted) setError(errorMessage(err))
         })
     } else if (section === 'logs') {
-      api.trafficLogs({ range, kind, status: statusFilter, ip: ipFilter, path: pathFilter, sensitive: sensitiveOnly }, controller.signal)
-        .then(res => setLogs(res.items))
+      api.trafficDays(kind, controller.signal)
+        .then(res => setDays(res.items))
+        .catch(err => {
+          if (!controller.signal.aborted) setError(errorMessage(err))
+        })
+      api.trafficLogs({
+        range,
+        kind,
+        day: dayFilter || undefined,
+        status: statusFilter,
+        ip: ipFilter,
+        path: pathFilter,
+        sensitive: sensitiveOnly,
+        page,
+        per_page: perPage,
+      }, controller.signal)
+        .then(setLogs)
         .catch(err => {
           if (!controller.signal.aborted) setError(errorMessage(err))
         })
     }
     return () => controller.abort()
-  }, [section, range, kind, statusFilter, ipFilter, pathFilter, sensitiveOnly, reloadTick])
+  }, [section, range, kind, dayFilter, statusFilter, ipFilter, pathFilter, sensitiveOnly, page, perPage, reloadTick])
 
-  const handleFilterChange = useCallback((next: { status?: string; ip?: string; path?: string; sensitive?: boolean }) => {
+  const handleFilterChange = useCallback((next: { day?: string; status?: string; ip?: string; path?: string; sensitive?: boolean; perPage?: number }) => {
+    if (next.day !== undefined) setDayFilter(next.day)
     if (next.status !== undefined) setStatusFilter(next.status)
     if (next.ip !== undefined) setIpFilter(next.ip)
     if (next.path !== undefined) setPathFilter(next.path)
     if (next.sensitive !== undefined) setSensitiveOnly(next.sensitive)
+    if (next.perPage !== undefined) setPerPage(next.perPage)
+    setPage(1)
   }, [])
+
+  const handleDeleteDay = useCallback(async (day: string) => {
+    setDeletingDay(true)
+    setError('')
+    try {
+      await api.trafficDeleteDay(day)
+      if (dayFilter === day) {
+        setDayFilter('')
+      }
+      setPage(1)
+      setReloadTick(v => v + 1)
+    } catch (err) {
+      setError(errorMessage(err))
+    } finally {
+      setDeletingDay(false)
+    }
+  }, [dayFilter])
 
   return (
     <>
@@ -100,13 +157,19 @@ export function TrafficPage() {
               ariaLabel="时间范围"
               options={summary.ranges.map(item => ({ value: item.code, label: item.label }))}
               value={range}
-              onChange={setRange}
+              onChange={next => {
+                setRange(next)
+                setPage(1)
+              }}
             />
             <SegmentedControl
               ariaLabel="请求类型"
               options={summary.kinds.map(item => ({ value: item.code, label: item.label }))}
               value={kind}
-              onChange={setKind}
+              onChange={next => {
+                setKind(next)
+                setPage(1)
+              }}
             />
           </div>
         )}
@@ -131,13 +194,19 @@ export function TrafficPage() {
             {section === 'clients' && <ClientsSection data={clients} />}
             {section === 'logs' && (
               <LogsSection
-                items={logs}
+                days={days}
+                logs={logs}
                 statuses={summary?.statuses ?? []}
+                dayFilter={dayFilter}
                 statusFilter={statusFilter}
                 ipFilter={ipFilter}
                 pathFilter={pathFilter}
                 sensitiveOnly={sensitiveOnly}
+                perPage={perPage}
+                deletingDay={deletingDay}
                 onFilterChange={handleFilterChange}
+                onPageChange={setPage}
+                onDeleteDay={handleDeleteDay}
                 onRefresh={() => setReloadTick(v => v + 1)}
               />
             )}

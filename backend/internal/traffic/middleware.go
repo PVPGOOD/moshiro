@@ -66,6 +66,20 @@ func ParseTrustedProxies(csv string) []*net.IPNet {
 	return nets
 }
 
+func parseIPNormalized(raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return ""
+	}
+	if ip := net.ParseIP(trimmed); ip != nil {
+		if v4 := ip.To4(); v4 != nil {
+			return v4.String()
+		}
+		return ip.String()
+	}
+	return ""
+}
+
 func isTrustedProxy(remoteAddr string, trusted []*net.IPNet) bool {
 	if len(trusted) == 0 {
 		return false
@@ -92,15 +106,25 @@ func ClientIP(r *http.Request, trusted []*net.IPNet) (ip string, country string)
 		host = h
 	}
 	if isTrustedProxy(r.RemoteAddr, trusted) {
-		if cf := strings.TrimSpace(r.Header.Get("CF-Connecting-IP")); cf != "" {
-			return cf, strings.TrimSpace(r.Header.Get("CF-IPCountry"))
-		}
-		if xff := strings.TrimSpace(r.Header.Get("X-Forwarded-For")); xff != "" {
-			first, _, _ := strings.Cut(xff, ",")
-			if trimmed := strings.TrimSpace(first); trimmed != "" {
-				return trimmed, strings.TrimSpace(r.Header.Get("CF-IPCountry"))
+		country = strings.TrimSpace(r.Header.Get("CF-IPCountry"))
+		for _, hdr := range []string{"CF-Connecting-IP", "True-Client-IP"} {
+			if parsed := parseIPNormalized(r.Header.Get(hdr)); parsed != "" {
+				return parsed, country
 			}
 		}
+		if xff := r.Header.Get("X-Forwarded-For"); xff != "" {
+			for _, part := range strings.Split(xff, ",") {
+				if parsed := parseIPNormalized(part); parsed != "" {
+					return parsed, country
+				}
+			}
+		}
+		if parsed := parseIPNormalized(r.Header.Get("X-Real-IP")); parsed != "" {
+			return parsed, country
+		}
+	}
+	if parsed := parseIPNormalized(host); parsed != "" {
+		return parsed, ""
 	}
 	return strings.TrimSpace(host), ""
 }
