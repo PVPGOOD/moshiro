@@ -4,6 +4,16 @@
 
 ## [Unreleased]
 
+## [v0.7.10] - 2026-12-26
+
+### 新增
+
+- **接入 RIPE IPmap 路由器归属地数据源（`backend/internal/asn/ipmap.go`）**：运行时每日自动下载并缓存 `ftp.ripe.net/ripe/ipmap/geolocations-latest`（bzip2 CSV，不入库、零外部依赖，使用 Go 标准库解析与地点字典驻留压缩内存，跳过私网 IP、同 IP 取最高分）；未命中时回退至 `ipmap-api.ripe.net/v1/locate/<IP>`（不带 `client` 参数、并发受限、短超时并带内存正/负缓存），保留 `region_source`（`ripe-ipmap` / `ripe-ipmap-api`）并优先使用 RIPE 的真实 `country`。
+
+### 移除
+
+- **完全移除 `ip2region`**：删除 `backend/internal/asn/ip2region.go`，并从 `go.mod` / `go.sum` 移除 `github.com/lionsoul2014/ip2region` 依赖。
+
 ## [v0.7.9] - 2026-12-26
 
 ### 新增

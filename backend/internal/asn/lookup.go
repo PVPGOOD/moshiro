@@ -103,19 +103,21 @@ type table struct {
 	v6 []ipRange
 }
 
-// DB holds a thread-safe offline IP-to-ASN database backed by curated overrides and iptoasn.com TSV.gz.
+// DB holds a thread-safe offline IP-to-ASN database (curated overrides + iptoasn.com TSV.gz)
+// and verified router geolocation from RIPE IPmap (daily dump + cached online fallback).
 type DB struct {
-	mu       sync.RWMutex
-	tbl      *table
-	xdbV4    xdbHolder
-	xdbV6    xdbHolder
-	cacheDir string
-	url      string
-	client   *http.Client
-	log      *slog.Logger
+	mu         sync.RWMutex
+	tbl        *table
+	ipmap      *ipmapTable
+	ipmapAPI   string
+	ipmapCache map[netip.Addr]ipmapCacheEntry
+	cacheDir   string
+	url        string
+	client     *http.Client
+	log        *slog.Logger
 }
 
-// New creates a new DB that caches ip2asn-combined.tsv.gz inside cacheDir (if non-empty).
+// New creates a new DB that caches ip2asn-combined.tsv.gz and RIPE IPmap inside cacheDir (if non-empty).
 func New(cacheDir, sourceURL string, log *slog.Logger) *DB {
 	if strings.TrimSpace(sourceURL) == "" {
 		sourceURL = DefaultSourceURL
@@ -130,10 +132,11 @@ func New(cacheDir, sourceURL string, log *slog.Logger) *DB {
 		log:      log,
 	}
 	if cacheDir != "" {
+		d.ipmapAPI = ipmapAPIURLPrefix
 		if err := d.LoadFile(filepath.Join(cacheDir, "ip2asn-combined.tsv.gz")); err == nil {
 			d.log.Info("loaded cached ip2asn database", "entries_v4", len(d.tbl.v4), "entries_v6", len(d.tbl.v6))
 		}
-		d.loadIP2RegionFromDisk()
+		d.loadIPMapFromDisk()
 	}
 	return d
 }
@@ -149,7 +152,7 @@ func (d *DB) StartBackgroundRefresh(ctx context.Context, interval time.Duration)
 				d.log.Warn("ip2asn refresh failed", "error", err)
 			}
 		}
-		d.refreshIP2RegionIfNeeded(ctx)
+		d.refreshIPMapIfNeeded(ctx)
 		ticker := time.NewTicker(interval)
 		defer ticker.Stop()
 		for {
@@ -160,7 +163,7 @@ func (d *DB) StartBackgroundRefresh(ctx context.Context, interval time.Duration)
 				if err := d.Refresh(ctx); err != nil && ctx.Err() == nil {
 					d.log.Warn("ip2asn refresh failed", "error", err)
 				}
-				d.refreshIP2RegionIfNeeded(ctx)
+				d.refreshIPMapIfNeeded(ctx)
 			}
 		}
 	}()
@@ -379,6 +382,26 @@ func (d *DB) EnrichTrace(trace map[string]any) {
 	if !ok {
 		return
 	}
+	var allIPs []string
+	for _, rawHop := range hops {
+		hop, ok := rawHop.(map[string]any)
+		if !ok {
+			continue
+		}
+		if ipStr, _ := hop["ip"].(string); ipStr != "" {
+			allIPs = append(allIPs, ipStr)
+		}
+		if peers, ok := hop["peers"].([]any); ok {
+			for _, rawPeer := range peers {
+				if peer, ok := rawPeer.(map[string]any); ok {
+					if ipStr, _ := peer["ip"].(string); ipStr != "" {
+						allIPs = append(allIPs, ipStr)
+					}
+				}
+			}
+		}
+	}
+	d.prefetchOnlineRegions(allIPs)
 	for _, rawHop := range hops {
 		hop, ok := rawHop.(map[string]any)
 		if !ok {
@@ -400,7 +423,7 @@ func (d *DB) enrichHopMap(m map[string]any) {
 	if ipStr == "" {
 		return
 	}
-	if reg, ok := d.LookupRegion(ipStr); ok {
+	if reg, ok := d.LookupRegionAny(ipStr); ok {
 		if reg.Province != "" {
 			if cur, _ := m["province"].(string); cur == "" {
 				m["province"] = reg.Province
@@ -411,15 +434,16 @@ func (d *DB) enrichHopMap(m map[string]any) {
 				m["city"] = reg.City
 			}
 		}
-		if reg.ISP != "" {
-			if cur, _ := m["isp"].(string); cur == "" {
-				m["isp"] = reg.ISP
-			}
+		if reg.CountryCode != "" {
+			m["country"] = reg.CountryCode
 		}
 		if reg.Label != "" {
 			if cur, _ := m["region_label"].(string); cur == "" {
 				m["region_label"] = reg.Label
 			}
+		}
+		if reg.Source != "" {
+			m["region_source"] = reg.Source
 		}
 	}
 	info, ok := d.Lookup(ipStr)

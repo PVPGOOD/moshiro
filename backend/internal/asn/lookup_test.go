@@ -1,7 +1,10 @@
 package asn
 
 import (
+	"net/http"
+	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 )
 
@@ -60,16 +63,90 @@ func TestLookupOverridesAndIP2ASN(t *testing.T) {
 	}
 }
 
-func TestParseRegionString(t *testing.T) {
-	r := ParseRegionString("中国|0|广东省|深圳市|电信")
-	if r.Country != "中国" || r.Province != "广东省" || r.City != "深圳市" || r.ISP != "电信" {
-		t.Fatalf("unexpected parsed region: %+v", r)
+func TestIPMapLookupAndEnrichTrace(t *testing.T) {
+	db := New("", "", nil)
+	csvData := strings.Join([]string{
+		"202.97.93.89/32,GUANGZHOU-CN-30-WS0E,Guangzhou,Guangdong,China,CN,CHN,23.11667,113.25,38",
+		"59.43.186.213/32,BEIJING-CN-OLD,Beijing,Beijing,China,CN,CHN,39.9,116.4,10",
+		"59.43.186.213/32,LOS_ANGELES-US-CA-9Q5C,Los Angeles,California,United States,US,USA,34.05223,-118.24368,36",
+		"218.30.49.66/32,LOS_ANGELES-US-CA-9Q5C,Los Angeles,California,United States,US,USA,34.05223,-118.24368,36.5",
+		"192.168.199.5/32,JAKARTA-ID,Jakarta,Jakarta Raya,Indonesia,ID,IDN,-6.2,106.8,45",
+	}, "\n")
+	if err := db.LoadIPMapCSV(strings.NewReader(csvData)); err != nil {
+		t.Fatalf("LoadIPMapCSV failed: %v", err)
 	}
-	if r.Label != "中国 广东省 深圳市 电信" {
-		t.Fatalf("unexpected label: %q", r.Label)
+
+	// Private IPs in RIPE dump must be skipped.
+	if _, ok := db.LookupRegion("192.168.199.5"); ok {
+		t.Fatalf("expected private IP 192.168.199.5 to be skipped")
 	}
-	r2 := ParseRegionString("美国|0|加利福尼亚|圣何塞|0")
-	if r2.ISP != "" || r2.Label != "美国 加利福尼亚 圣何塞" {
-		t.Fatalf("unexpected US region: %+v", r2)
+
+	// Higher-score Los Angeles entry must win over stale lower-score Beijing entry.
+	cn2, ok := db.LookupRegion("59.43.186.213")
+	if !ok || cn2.City != "Los Angeles" || cn2.Province != "California" || cn2.CountryCode != "US" {
+		t.Fatalf("unexpected CN2 IPmap lookup: ok=%v reg=%+v", ok, cn2)
+	}
+
+	// Overseas CN2/163 PoPs must preserve RIPE IPmap's country ("US") even when ASN override says CN.
+	trace := map[string]any{
+		"hops": []any{
+			map[string]any{"hop": 1, "ip": "59.43.186.213", "asn": ""},
+			map[string]any{"hop": 2, "ip": "202.97.93.89", "asn": ""},
+			map[string]any{"hop": 3, "ip": "218.30.49.66", "asn": ""},
+		},
+	}
+	db.EnrichTrace(trace)
+	hops := trace["hops"].([]any)
+	h0 := hops[0].(map[string]any)
+	h1 := hops[1].(map[string]any)
+	h2 := hops[2].(map[string]any)
+	if h0["asn"] != "AS4809" || h0["country"] != "US" || h0["city"] != "Los Angeles" || h0["region_source"] != "ripe-ipmap" {
+		t.Fatalf("expected CN2 LAX hop, got %+v", h0)
+	}
+	if h1["asn"] != "AS4134" || h1["country"] != "CN" || h1["city"] != "Guangzhou" || h1["region_source"] != "ripe-ipmap" {
+		t.Fatalf("expected 163 CAN hop, got %+v", h1)
+	}
+	if h2["asn"] != "AS4134" || h2["country"] != "US" || h2["city"] != "Los Angeles" || h2["region_source"] != "ripe-ipmap" {
+		t.Fatalf("expected 163 LAX hop, got %+v", h2)
+	}
+}
+
+func TestIPMapOnlineFallbackNoClientParamAndCache(t *testing.T) {
+	var hits atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		if r.URL.RawQuery != "" {
+			t.Errorf("expected no query string (no ?client=), got %q", r.URL.RawQuery)
+		}
+		if r.URL.Path == "/59.43.186.213" {
+			_, _ = w.Write([]byte(`{"locations":[{"cityName":"Los Angeles","stateName":"California","countryName":"United States","countryCodeAlpha2":"US"}]}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"locations":[]}`))
+	}))
+	defer srv.Close()
+
+	db := New("", "", nil)
+	db.ipmapAPI = srv.URL + "/"
+
+	trace := map[string]any{
+		"hops": []any{
+			map[string]any{"hop": 1, "ip": "59.43.186.213"},
+			map[string]any{"hop": 2, "ip": "59.43.186.213"},
+		},
+	}
+	db.EnrichTrace(trace)
+	hops := trace["hops"].([]any)
+	h0 := hops[0].(map[string]any)
+	if h0["city"] != "Los Angeles" || h0["country"] != "US" || h0["region_source"] != "ripe-ipmap-api" {
+		t.Fatalf("unexpected online fallback hop: %+v", h0)
+	}
+	if hits.Load() != 1 {
+		t.Fatalf("expected deduplicated online call (1 hit), got %d", hits.Load())
+	}
+	// Second trace must hit in-memory cache without another HTTP request.
+	db.EnrichTrace(trace)
+	if hits.Load() != 1 {
+		t.Fatalf("expected cached lookup (still 1 hit), got %d", hits.Load())
 	}
 }
