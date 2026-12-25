@@ -24,7 +24,9 @@ TRIGGER_FILE=".podman-update-trigger"
 CANCEL_FILE=".podman-update-cancel"
 STATUS_FILE=".podman-update-status.json"
 ROLLBACK_FILE=".podman-rollback.json"
+POLICY_FILE=".podman-update-policy.json"
 LOG_FILE=".podman-update.log"
+DEFAULT_MIRROR="docker.qwq.lu"
 TIMEOUT_SEC=600
 START_EPOCH=$(date +%s)
 DEADLINE_EPOCH=$((START_EPOCH + TIMEOUT_SEC))
@@ -91,6 +93,16 @@ FROM_VERSION=$(read_json_field "$DATA_DIR/$TRIGGER_FILE" "from_version")
 TARGET_VERSION=$(read_json_field "$DATA_DIR/$TRIGGER_FILE" "target_version")
 ACTION=$(read_json_field "$DATA_DIR/$TRIGGER_FILE" "action")
 [ -z "$ACTION" ] && ACTION="apply"
+PULL_POLICY=$(read_json_field "$DATA_DIR/$TRIGGER_FILE" "pull_policy")
+[ -z "$PULL_POLICY" ] && PULL_POLICY=$(read_json_field "$DATA_DIR/$POLICY_FILE" "policy")
+[ -z "$PULL_POLICY" ] && PULL_POLICY="${MOSHIRO_CONTAINER_PULL_POLICY:-auto}"
+IMAGE_MIRROR=$(read_json_field "$DATA_DIR/$TRIGGER_FILE" "image_mirror")
+[ -z "$IMAGE_MIRROR" ] && IMAGE_MIRROR=$(read_json_field "$DATA_DIR/$POLICY_FILE" "mirror")
+[ -z "$IMAGE_MIRROR" ] && IMAGE_MIRROR="${MOSHIRO_CONTAINER_MIRROR:-$DEFAULT_MIRROR}"
+IMAGE_MIRROR=$(printf '%s' "$IMAGE_MIRROR" | sed 's#^https\?://##; s#/*$##')
+case "$IMAGE_MIRROR" in
+  off|none|disabled) IMAGE_MIRROR="" ;;
+esac
 TRIGGERED_AT=$(read_json_field "$DATA_DIR/$TRIGGER_FILE" "triggered_at")
 [ -z "$TRIGGERED_AT" ] && TRIGGERED_AT=$(iso_utc)
 DEADLINE_AT=$(read_json_field "$DATA_DIR/$TRIGGER_FILE" "deadline_at")
@@ -236,20 +248,42 @@ while IFS='|' read -r cname unit img imgid; do
 
   pct=$((10 + (IDX * 65 / TOTAL)))
   write_status "applying" "pulling" "正在拉取镜像 $img" "$pct" true false
-  log_line "INFO" "拉取镜像 $img"
   pull_ok=false
-  for attempt in 1 2 3; do
-    if run_with_timeout podman pull "$img" >>"$LOG_BUF" 2>&1; then
-      pull_ok=true
-      break
-    fi
-    rc=$?
-    if [ "$rc" -eq 124 ] || check_timeout; then
-      FAILED_MSG="拉取镜像 $img 超过 10 分钟超时"
-      break
-    fi
-    log_line "WARN" "拉取镜像 $img 第 $attempt 次失败（退出码 $rc），准备重试"
-    sleep $((attempt * 3))
+  mirror_ref=""
+  if [ -n "$IMAGE_MIRROR" ]; then
+    mirror_ref="$IMAGE_MIRROR/$img"
+  fi
+  case "$PULL_POLICY" in
+    direct) candidates="$img" ;;
+    mirror) candidates="${mirror_ref:+$mirror_ref }$img" ;;
+    *) candidates="$img${mirror_ref:+ $mirror_ref}" ;;
+  esac
+
+  for cand in $candidates; do
+    log_line "INFO" "拉取镜像 $cand"
+    for attempt in 1 2; do
+      if run_with_timeout podman pull "$cand" >>"$LOG_BUF" 2>&1; then
+        if [ "$cand" != "$img" ]; then
+          if podman tag "$cand" "$img" >>"$LOG_BUF" 2>&1; then
+            log_line "INFO" "已通过镜像源拉取并映射 $cand -> $img"
+            pull_ok=true
+          fi
+        else
+          pull_ok=true
+        fi
+        break
+      fi
+      rc=$?
+      if [ "$rc" -eq 124 ] || check_timeout; then
+        FAILED_MSG="拉取镜像 $cand 超过 10 分钟超时"
+        break
+      fi
+      log_line "WARN" "拉取镜像 $cand 第 $attempt 次失败（退出码 $rc）"
+      sleep $((attempt * 2))
+    done
+    [ "$pull_ok" = "true" ] && break
+    [ -n "$FAILED_MSG" ] && break
+    log_line "WARN" "尝试切换兜底镜像源继续拉取 $img"
   done
   if [ "$pull_ok" != "true" ]; then
     [ -z "$FAILED_MSG" ] && FAILED_MSG="拉取镜像 $img 失败"

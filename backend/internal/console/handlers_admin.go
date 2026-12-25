@@ -12,11 +12,19 @@ import (
 
 func (c *Console) adminHealth(_ *http.Request) (httpx.Result, error) {
 	state := c.system.State()
+	build := buildinfo.Get()
+	webVersion := build.Version
+	if c.updater != nil {
+		if wv := c.updater.Status().WebVersion; wv != "" {
+			webVersion = wv
+		}
+	}
 	return httpx.OK(map[string]any{
 		"status":      "ok",
 		"state":       state,
 		"state_label": system.StateLabel(state),
-		"build":       buildinfo.Get(),
+		"build":       build,
+		"web_version": webVersion,
 		"runtime":     system.DetectRuntime(),
 	}), nil
 }

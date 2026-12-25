@@ -16,14 +16,24 @@ const (
 	containerCancelFile   = ".podman-update-cancel"
 	containerStatusFile   = ".podman-update-status.json"
 	containerRollbackFile = ".podman-rollback.json"
+	containerPolicyFile   = ".podman-update-policy.json"
 
 	hostTakeoverHintAfter = 20 * time.Second
 )
+
+type containerPullConfig struct {
+	Policy       string `json:"policy"`
+	Mirror       string `json:"mirror"`
+	GithubMirror string `json:"github_mirror,omitempty"`
+	UpdatedAt    string `json:"updated_at,omitempty"`
+}
 
 type containerUpdateTrigger struct {
 	Action        string `json:"action"` // "apply" | "rollback"
 	FromVersion   string `json:"from_version,omitempty"`
 	TargetVersion string `json:"target_version,omitempty"`
+	PullPolicy    string `json:"pull_policy,omitempty"`
+	ImageMirror   string `json:"image_mirror,omitempty"`
 	TriggeredAt   string `json:"triggered_at"`
 	DeadlineAt    string `json:"deadline_at"`
 }
@@ -85,6 +95,121 @@ func writeJSONAtomic(path string, v any) error {
 		return os.WriteFile(path, raw, 0o644)
 	}
 	return nil
+}
+
+func normalizeContainerPullPolicy(raw string) (string, bool) {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "", update.ContainerPullAuto:
+		return update.ContainerPullAuto, true
+	case update.ContainerPullMirror:
+		return update.ContainerPullMirror, true
+	case update.ContainerPullDirect:
+		return update.ContainerPullDirect, true
+	default:
+		return "", false
+	}
+}
+
+func normalizeContainerMirror(raw string) string {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return update.DefaultContainerMirror
+	}
+	low := strings.ToLower(s)
+	if low == "off" || low == "none" || low == "disabled" {
+		return ""
+	}
+	s = strings.TrimPrefix(s, "https://")
+	s = strings.TrimPrefix(s, "http://")
+	s = strings.Trim(s, "/")
+	if s == "" || strings.ContainsAny(s, " \t\r\n\"'\\") {
+		return update.DefaultContainerMirror
+	}
+	return s
+}
+
+func (s *Service) containerPullConfig() (string, string) {
+	policy, mirror, _ := s.loadMirrorPolicyConfig()
+	return policy, mirror
+}
+
+func (s *Service) loadMirrorPolicyConfig() (policy, containerMirror, ghMirror string) {
+	policy = update.ContainerPullAuto
+	containerMirror = update.DefaultContainerMirror
+	ghMirror = githubMirrorPrefix()
+	if envPolicy := os.Getenv("MOSHIRO_CONTAINER_PULL_POLICY"); envPolicy != "" {
+		if norm, ok := normalizeContainerPullPolicy(envPolicy); ok {
+			policy = norm
+		}
+	}
+	if envMirror, ok := os.LookupEnv("MOSHIRO_CONTAINER_MIRROR"); ok {
+		containerMirror = normalizeContainerMirror(envMirror)
+	}
+	if p := s.containerPath(containerPolicyFile); p != "" {
+		if raw, err := os.ReadFile(p); err == nil {
+			var cfg containerPullConfig
+			if json.Unmarshal(raw, &cfg) == nil {
+				if norm, ok := normalizeContainerPullPolicy(cfg.Policy); ok && cfg.Policy != "" {
+					policy = norm
+				}
+				if cfg.Mirror != "" {
+					containerMirror = normalizeContainerMirror(cfg.Mirror)
+				}
+				if cfg.GithubMirror != "" {
+					ghMirror = normalizeGitHubMirror(cfg.GithubMirror)
+				}
+			}
+		}
+	}
+	return policy, containerMirror, ghMirror
+}
+
+func (s *Service) syncRuntimeMirrorsLocked() {
+	if p := s.containerPath(containerPolicyFile); p != "" {
+		if raw, err := os.ReadFile(p); err == nil {
+			var cfg containerPullConfig
+			if json.Unmarshal(raw, &cfg) == nil && cfg.GithubMirror != "" {
+				setRuntimeGitHubMirror(cfg.GithubMirror, true)
+			}
+		}
+	}
+}
+
+// SetContainerPolicy persists the container image pull strategy (auto/mirror/direct),
+// container mirror registry host (default docker.qwq.lu), and optional GitHub mirror prefix (default https://gh.qwq.lu/).
+func (s *Service) SetContainerPolicy(policy, mirror, ghMirror string) (update.Snapshot, error) {
+	normPolicy, ok := normalizeContainerPullPolicy(policy)
+	if !ok {
+		return s.Status(), fmt.Errorf("invalid container pull policy %q", policy)
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	_, curMirror, curGH := s.loadMirrorPolicyConfig()
+	nextMirror := curMirror
+	if strings.TrimSpace(mirror) != "" {
+		nextMirror = normalizeContainerMirror(mirror)
+	}
+	if nextMirror == "" && normPolicy != update.ContainerPullDirect {
+		nextMirror = update.DefaultContainerMirror
+	}
+	nextGH := curGH
+	if strings.TrimSpace(ghMirror) != "" {
+		nextGH = normalizeGitHubMirror(ghMirror)
+		setRuntimeGitHubMirror(ghMirror, true)
+	}
+	cfg := containerPullConfig{
+		Policy:       normPolicy,
+		Mirror:       nextMirror,
+		GithubMirror: nextGH,
+		UpdatedAt:    s.now().UTC().Format(time.RFC3339),
+	}
+	if p := s.containerPath(containerPolicyFile); p != "" {
+		if err := writeJSONAtomic(p, cfg); err != nil {
+			return s.snapshotViewLocked(), err
+		}
+	}
+	s.logf("INFO", fmt.Sprintf("更新镜像与加速配置: 策略=%s, container=%s, github=%s", update.ContainerPullPolicyLabel(normPolicy), nextMirror, nextGH))
+	return s.snapshotViewLocked(), nil
 }
 
 func (s *Service) readContainerStatus() (containerUpdateStatus, bool) {
@@ -422,10 +547,13 @@ func (s *Service) startContainerApplyLocked() (update.Snapshot, error) {
 	if err := writeJSONAtomic(s.containerPath(containerStatusFile), st); err != nil {
 		return s.failLocked(fmt.Errorf("write container update status: %w", err))
 	}
+	pullPolicy, imageMirror := s.containerPullConfig()
 	trig := containerUpdateTrigger{
 		Action:        "apply",
 		FromVersion:   s.cfg.CurrentVersion,
 		TargetVersion: s.snapshot.TargetVersion,
+		PullPolicy:    pullPolicy,
+		ImageMirror:   imageMirror,
 		TriggeredAt:   nowStr,
 		DeadlineAt:    deadlineStr,
 	}

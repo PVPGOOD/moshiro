@@ -95,6 +95,7 @@ func New(cfg Config) *Service {
 		},
 	}
 	s.mu.Lock()
+	s.syncRuntimeMirrorsLocked()
 	s.reconcileWebOverlayLocked()
 	if s.isContainerMode() {
 		s.reconcileContainerStatusLocked(s.now())
@@ -146,7 +147,13 @@ func (s *Service) snapshotViewLocked() update.Snapshot {
 		snap.UpdateScopeLabel = update.ScopeLabel(snap.UpdateScope)
 	}
 	snap.TriggerMode = s.triggerMode()
+	pullPolicy, imageMirror, ghMirror := s.loadMirrorPolicyConfig()
+	snap.GithubMirror = ghMirror
 	if s.isContainerMode() {
+		snap.ContainerPullPolicy = pullPolicy
+		snap.ContainerPullPolicyLabel = update.ContainerPullPolicyLabel(pullPolicy)
+		snap.ContainerPullPolicyOptions = update.DefaultContainerPullPolicyOptions()
+		snap.ContainerMirror = imageMirror
 		snap.HasBackup = snap.HasBackup || s.hasContainerBackup() || s.hasWebBackup()
 	} else {
 		snap.HasBackup = HasBackup(s.cfg.BinaryPath) || s.hasWebBackup()

@@ -103,6 +103,41 @@ const (
 	ScopeWeb  = "web"
 )
 
+// Container image pull policies (direct vs mirror fallback).
+const (
+	ContainerPullAuto      = "auto"
+	ContainerPullMirror    = "mirror"
+	ContainerPullDirect    = "direct"
+	DefaultContainerMirror = "docker.qwq.lu"
+)
+
+// PolicyOption defines a canonical selectable code/label pair.
+type PolicyOption struct {
+	Code  string `json:"code"`
+	Label string `json:"label"`
+}
+
+// ContainerPullPolicyLabel returns the canonical display label for a container pull policy.
+func ContainerPullPolicyLabel(policy string) string {
+	switch policy {
+	case ContainerPullMirror:
+		return "镜像优先 + 直连兜底"
+	case ContainerPullDirect:
+		return "仅直连官方源"
+	default:
+		return "直连优先 + 镜像兜底"
+	}
+}
+
+// DefaultContainerPullPolicyOptions returns the single-source container pull policy options.
+func DefaultContainerPullPolicyOptions() []PolicyOption {
+	return []PolicyOption{
+		{Code: ContainerPullAuto, Label: ContainerPullPolicyLabel(ContainerPullAuto)},
+		{Code: ContainerPullMirror, Label: ContainerPullPolicyLabel(ContainerPullMirror)},
+		{Code: ContainerPullDirect, Label: ContainerPullPolicyLabel(ContainerPullDirect)},
+	}
+}
+
 // ScopeLabel returns the canonical Chinese label for an update scope.
 func ScopeLabel(scope string) string {
 	switch scope {
@@ -117,30 +152,35 @@ func ScopeLabel(scope string) string {
 
 // Snapshot is the structured update status exposed to admins and agents.
 type Snapshot struct {
-	State                State               `json:"state"`
-	StateLabel           string              `json:"state_label"`
-	CurrentVersion       string              `json:"current_version"`
-	WebVersion           string              `json:"web_version,omitempty"`
-	TargetVersion        string              `json:"target_version,omitempty"`
-	PreviousVersion      string              `json:"previous_version,omitempty"`
-	UpdateScope          string              `json:"update_scope,omitempty"`
-	UpdateScopeLabel     string              `json:"update_scope_label,omitempty"`
-	ReleaseURL           string              `json:"release_url,omitempty"`
-	ReleaseNotes         string              `json:"release_notes,omitempty"`
-	PreviousReleaseNotes string              `json:"previous_release_notes,omitempty"`
-	ChangelogCategories  []ChangelogCategory `json:"changelog_categories,omitempty"`
-	AssetName            string              `json:"asset_name,omitempty"`
-	HasBackup            bool                `json:"has_backup"`
-	AgentsPaused         bool                `json:"agents_paused"`
-	Progress             int                 `json:"progress"`
-	DownloadedBytes      int64               `json:"downloaded_bytes,omitempty"`
-	TotalBytes           int64               `json:"total_bytes,omitempty"`
-	Message              string              `json:"message,omitempty"`
-	TriggerMode          string              `json:"trigger_mode,omitempty"`
-	DeadlineAt           string              `json:"deadline_at,omitempty"`
-	HasLogs              bool                `json:"has_logs,omitempty"`
-	CheckedAt            string              `json:"checked_at,omitempty"`
-	UpdatedAt            string              `json:"updated_at,omitempty"`
+	State                      State               `json:"state"`
+	StateLabel                 string              `json:"state_label"`
+	CurrentVersion             string              `json:"current_version"`
+	WebVersion                 string              `json:"web_version,omitempty"`
+	TargetVersion              string              `json:"target_version,omitempty"`
+	PreviousVersion            string              `json:"previous_version,omitempty"`
+	UpdateScope                string              `json:"update_scope,omitempty"`
+	UpdateScopeLabel           string              `json:"update_scope_label,omitempty"`
+	ReleaseURL                 string              `json:"release_url,omitempty"`
+	ReleaseNotes               string              `json:"release_notes,omitempty"`
+	PreviousReleaseNotes       string              `json:"previous_release_notes,omitempty"`
+	ChangelogCategories        []ChangelogCategory `json:"changelog_categories,omitempty"`
+	AssetName                  string              `json:"asset_name,omitempty"`
+	HasBackup                  bool                `json:"has_backup"`
+	AgentsPaused               bool                `json:"agents_paused"`
+	Progress                   int                 `json:"progress"`
+	DownloadedBytes            int64               `json:"downloaded_bytes,omitempty"`
+	TotalBytes                 int64               `json:"total_bytes,omitempty"`
+	Message                    string              `json:"message,omitempty"`
+	TriggerMode                string              `json:"trigger_mode,omitempty"`
+	ContainerPullPolicy        string              `json:"container_pull_policy,omitempty"`
+	ContainerPullPolicyLabel   string              `json:"container_pull_policy_label,omitempty"`
+	ContainerPullPolicyOptions []PolicyOption      `json:"container_pull_policy_options,omitempty"`
+	ContainerMirror            string              `json:"container_mirror,omitempty"`
+	GithubMirror               string              `json:"github_mirror,omitempty"`
+	DeadlineAt                 string              `json:"deadline_at,omitempty"`
+	HasLogs                    bool                `json:"has_logs,omitempty"`
+	CheckedAt                  string              `json:"checked_at,omitempty"`
+	UpdatedAt                  string              `json:"updated_at,omitempty"`
 }
 
 // Advisory is broadcast by Backend so connected Agents can independently

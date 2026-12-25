@@ -242,3 +242,51 @@ func TestContainerCancelAndRollback(t *testing.T) {
 		t.Fatalf("unexpected rollback trigger: %s (%v)", string(rawTrig), err)
 	}
 }
+
+func TestContainerPullPolicyPersistenceAndTrigger(t *testing.T) {
+	dir := t.TempDir()
+	dbPath := filepath.Join(dir, "moshiro.db")
+	srv := newMockReleaseServer(t, "v0.8.0")
+	defer srv.Close()
+
+	svc := New(Config{
+		CurrentVersion: "v0.7.2",
+		RuntimeMode:    "container",
+		DBPath:         dbPath,
+		ReleaseAPI:     srv.URL + "/releases/latest",
+		Client:         srv.Client(),
+	})
+	defer svc.Close()
+
+	// Default policy is auto + docker.qwq.lu.
+	snap := svc.Status()
+	if snap.ContainerPullPolicy != update.ContainerPullAuto || snap.ContainerMirror != update.DefaultContainerMirror {
+		t.Fatalf("unexpected default container policy: %+v", snap)
+	}
+
+	// Switch to mirror-first policy + custom GitHub mirror.
+	snap, err := svc.SetContainerPolicy(update.ContainerPullMirror, "https://docker.qwq.lu/", "https://gh.qwq.lu/")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { setRuntimeGitHubMirror("", false) })
+	if snap.ContainerPullPolicy != update.ContainerPullMirror || snap.ContainerMirror != "docker.qwq.lu" || snap.GithubMirror != "https://gh.qwq.lu/" {
+		t.Fatalf("unexpected updated container policy: %+v", snap)
+	}
+
+	// Verify trigger carries pull_policy and image_mirror.
+	if _, err := svc.Check(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.StartApply(); err != nil {
+		t.Fatal(err)
+	}
+	rawTrig, err := os.ReadFile(filepath.Join(dir, containerTriggerFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var trig containerUpdateTrigger
+	if err := json.Unmarshal(rawTrig, &trig); err != nil || trig.PullPolicy != update.ContainerPullMirror || trig.ImageMirror != "docker.qwq.lu" {
+		t.Fatalf("expected mirror policy in trigger, got %s (%v)", string(rawTrig), err)
+	}
+}

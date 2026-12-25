@@ -5,23 +5,59 @@ import (
 	"net/http"
 	"os"
 	"strings"
+	"sync"
 )
 
 const defaultGitHubMirror = "https://gh.qwq.lu/"
 
+var (
+	githubMirrorMu       sync.RWMutex
+	githubMirrorOverride string
+	githubMirrorHasSet   bool
+)
+
+func normalizeGitHubMirror(raw string) string {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return defaultGitHubMirror
+	}
+	switch strings.ToLower(s) {
+	case "none", "off", "false", "0":
+		return ""
+	}
+	if !strings.HasPrefix(s, "https://") && !strings.HasPrefix(s, "http://") {
+		s = "https://" + s
+	}
+	if !strings.HasSuffix(s, "/") {
+		s += "/"
+	}
+	return s
+}
+
+func setRuntimeGitHubMirror(raw string, explicit bool) {
+	githubMirrorMu.Lock()
+	defer githubMirrorMu.Unlock()
+	githubMirrorHasSet = explicit
+	if explicit {
+		githubMirrorOverride = normalizeGitHubMirror(raw)
+	} else {
+		githubMirrorOverride = ""
+	}
+}
+
 func githubMirrorPrefix() string {
+	githubMirrorMu.RLock()
+	hasSet := githubMirrorHasSet
+	override := githubMirrorOverride
+	githubMirrorMu.RUnlock()
+	if hasSet {
+		return override
+	}
 	raw := strings.TrimSpace(os.Getenv("MOSHIRO_GITHUB_MIRROR"))
 	if raw == "" {
 		return defaultGitHubMirror
 	}
-	switch strings.ToLower(raw) {
-	case "none", "off", "false", "0":
-		return ""
-	}
-	if !strings.HasSuffix(raw, "/") {
-		raw += "/"
-	}
-	return raw
+	return normalizeGitHubMirror(raw)
 }
 
 func isGitHubURL(rawURL string) bool {
