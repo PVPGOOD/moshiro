@@ -6,6 +6,7 @@ Wants=network-online.target
 [Container]
 Image=ghcr.io/pvpgood/moshiro-backend:latest
 ContainerName=moshiro-backend
+Network=moshiro.network
 PublishPort=127.0.0.1:8080:8080
 Volume=moshiro-data.volume:/data
 Exec=-listen 0.0.0.0:8080 -db /data/moshiro.db -web-dir /app/web/display
