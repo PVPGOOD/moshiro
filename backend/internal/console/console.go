@@ -162,6 +162,15 @@ func (c *Console) ConfigureUpdater(webDir, adminWebDir string, onRestart func())
 	})
 }
 
+// ActiveWebDirs resolves effective display and admin static directories,
+// preferring hot-updated overlay assets over bundled directories.
+func (c *Console) ActiveWebDirs(fallbackDisplay, fallbackAdmin string) (string, string) {
+	if c.updater == nil {
+		return fallbackDisplay, fallbackAdmin
+	}
+	return c.updater.ActiveWebDirs(fallbackDisplay, fallbackAdmin)
+}
+
 // Authenticate implements httpx.Authenticator using SCS sessions backed by members lookup.
 func (c *Console) Authenticate(r *http.Request) (httpx.Principal, bool, error) {
 	id := c.sessions.GetInt64(r.Context(), sessionMember)

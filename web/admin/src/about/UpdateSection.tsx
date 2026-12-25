@@ -59,19 +59,21 @@ export function UpdateSection({
     }
   }
 
+  const isWebHotUpdate = update?.update_scope === 'web'
   const containerMode = isContainer || update?.trigger_mode === 'container'
   const isActive = isUpdateActiveState(update?.state)
   const showProgress = isActive || update?.state === 'paused' || update?.state === 'pending'
-  const hasNewTarget = Boolean(update?.target_version && currentVersion && update.target_version !== currentVersion)
-  const canDownload = (update?.state === 'available' || update?.state === 'cancelled') && !containerMode
-  const canApplyNative = update?.state === 'pending' && !containerMode
-  const canApplyContainer = containerMode && !isActive && hasNewTarget && (
+  const effectiveVersion = isWebHotUpdate ? (update?.web_version || currentVersion) : currentVersion
+  const hasNewTarget = Boolean(update?.target_version && effectiveVersion && update.target_version !== effectiveVersion)
+  const canDownload = (update?.state === 'available' || update?.state === 'cancelled') && (!containerMode || isWebHotUpdate)
+  const canApplyNative = update?.state === 'pending' && (!containerMode || isWebHotUpdate)
+  const canApplyDirect = (containerMode || isWebHotUpdate) && !isActive && hasNewTarget && (
     update?.state === 'available' || update?.state === 'cancelled' || update?.state === 'failed'
   )
-  const canApply = canApplyNative || canApplyContainer
-  const canPause = update?.state === 'downloading' && !containerMode
-  const canResume = update?.state === 'paused' && !containerMode
-  const canCancel = update?.state === 'downloading' || update?.state === 'paused' || update?.state === 'pending' || (containerMode && isActive)
+  const canApply = canApplyNative || canApplyDirect
+  const canPause = update?.state === 'downloading' && (!containerMode || isWebHotUpdate)
+  const canResume = update?.state === 'paused' && (!containerMode || isWebHotUpdate)
+  const canCancel = update?.state === 'downloading' || update?.state === 'paused' || update?.state === 'pending' || (containerMode && !isWebHotUpdate && isActive)
   const canRollback = Boolean(update?.has_backup) && !isActive
   const hasNewVersion = (update?.state === 'available' || update?.state === 'pending' || update?.state === 'downloading' || update?.state === 'paused' || update?.state === 'applying') && hasNewTarget
   const hasBytes = Boolean((update?.downloaded_bytes && update.downloaded_bytes > 0) || (update?.total_bytes && update.total_bytes > 0))
@@ -95,14 +97,20 @@ export function UpdateSection({
 
         <dl className="about-list">
           <div><dt>当前版本</dt><dd>{currentVersion ? <code>{currentVersion}</code> : '—'}</dd></div>
+          {update?.web_version && update.web_version !== currentVersion && (
+            <div><dt>前端版本</dt><dd><code>{update.web_version}</code></dd></div>
+          )}
           <div>
             <dt>目标版本</dt>
             <dd>
               {hasNewVersion && update?.target_version ? (
-                <code>{currentVersion} → {update.target_version}</code>
+                <code>{effectiveVersion} → {update.target_version}</code>
               ) : update?.target_version ? (
                 <code>{update.target_version}</code>
               ) : '—'}
+              {update?.update_scope_label && hasNewTarget && (
+                <> <Badge tone="neutral">{update.update_scope_label}</Badge></>
+              )}
             </dd>
           </div>
           <div><dt>上次检查</dt><dd>{update?.checked_at ? <time dateTime={update.checked_at}>{formatLocalTime(update.checked_at)}</time> : '尚未检查'}</dd></div>
@@ -133,7 +141,13 @@ export function UpdateSection({
           </div>
         )}
 
-        {containerMode && update?.state === 'available' && (
+        {isWebHotUpdate && update?.state === 'available' && (
+          <p className="about-hint">
+            本次为纯前端热更新，点击「立即更新」将由后端下载校验并原子替换访客端与管理端静态资源，无需重启进程或容器。
+          </p>
+        )}
+
+        {containerMode && !isWebHotUpdate && update?.state === 'available' && (
           <p className="about-hint">
             点击「立即更新」将触发宿主机 Podman Quadlet 拉取镜像并重启（10 分钟超时自动取消或回退上一版本）；未启用宿主机自动触发时，可执行 <code>docker compose pull &amp;&amp; docker compose up -d</code> 或 <code>podman auto-update</code>。
           </p>
@@ -151,7 +165,7 @@ export function UpdateSection({
             )}
             {canApply && (
               <button type="button" className="button primary" disabled={busy !== null} onClick={() => onAction('apply')}>
-                {busy === 'apply' ? '正在触发…' : containerMode ? '立即更新' : '立即安装'}
+                {busy === 'apply' ? '正在触发…' : isWebHotUpdate ? '立即更新前端' : containerMode ? '立即更新' : '立即安装'}
               </button>
             )}
             {canPause && (
@@ -204,9 +218,8 @@ export function UpdateSection({
         <UpdateNoticeModal
           open={notesOpen}
           summary={{
-            fromVersion: update?.previous_version || '',
-            toVersion: update?.target_version || currentVersion || '',
-            fromNotes: update?.previous_release_notes,
+            fromVersion: hasNewTarget ? effectiveVersion : undefined,
+            toVersion: update?.target_version || effectiveVersion || '',
             notes: update?.release_notes || update?.message || '暂无更新说明。',
             categories: update?.changelog_categories,
           }}

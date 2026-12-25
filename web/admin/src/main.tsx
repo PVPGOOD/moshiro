@@ -9,7 +9,7 @@ import { SettingsPage } from './settings/SettingsPage'
 import { TrafficPage } from './traffic/TrafficPage'
 import { DevPage } from './dev/DevPage'
 import { AgentsPage } from './agents/AgentsPage'
-import { UpdateNoticeModal, consumeJustUpdated, isUpdateNoticeMutedToday, type UpdateSummary } from './about/UpdateNoticeModal'
+import { UpdateNoticeModal, checkAndUpdateSeenVersion, consumeJustUpdated, isUpdateNoticeMutedToday, type UpdateSummary } from './about/UpdateNoticeModal'
 import { Icon, type IconName } from './components'
 import { initTheme } from '@shared/theme'
 import { MOTION_CONFIG, pageMotion, tabIndicatorTransition } from '@shared/motion'
@@ -68,6 +68,34 @@ function AdminLayout({ member, onLogout }: { member: Member; onLogout: () => voi
       if (res.build) {
         setBuild(res.build)
         console.info(`[moshiro] ${res.build.version} (${res.build.commit}, ${res.build.build_time})`)
+        const prevVersion = checkAndUpdateSeenVersion(res.build.version)
+        if (prevVersion && !isUpdateNoticeMutedToday()) {
+          api.updateStatus(controller.signal).then(snap => {
+            if (snap.release_notes) {
+              setNotice(cur => cur ?? {
+                fromVersion: prevVersion,
+                toVersion: res.build?.version || snap.current_version,
+                notes: snap.release_notes || snap.message || '',
+                categories: snap.changelog_categories,
+              })
+            } else {
+              api.checkUpdate().then(checked => {
+                setNotice(cur => cur ?? {
+                  fromVersion: prevVersion,
+                  toVersion: res.build?.version || checked.current_version,
+                  notes: checked.release_notes || checked.message || '版本已更新完成。',
+                  categories: checked.changelog_categories,
+                })
+              }).catch(() => {
+                setNotice(cur => cur ?? {
+                  fromVersion: prevVersion,
+                  toVersion: res.build?.version || '',
+                  notes: '版本已更新完成。',
+                })
+              })
+            }
+          }).catch(() => {})
+        }
       }
     }).catch(() => {})
     return () => controller.abort()

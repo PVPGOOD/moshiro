@@ -13,8 +13,64 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 )
+
+var devPRRefRe = regexp.MustCompile(`[（(]\s*PR\s*#\d+(?:[、,\s]+PR\s*#\d+)*\s*[）)]`)
+
+// extractUserReleaseNotes strips download-link boilerplate and developer PR refs
+// from a GitHub Release body so the admin modal displays clean user-facing notes.
+func extractUserReleaseNotes(body string) string {
+	raw := strings.ReplaceAll(strings.TrimSpace(body), "\r\n", "\n")
+	if raw == "" {
+		return ""
+	}
+	lines := strings.Split(raw, "\n")
+	var out []string
+	// Prefer content under "## 更新日志" or "## 更新说明" if present.
+	foundNotesHeading := false
+	inNotes := false
+	for _, line := range lines {
+		trimmed := strings.TrimSpace(line)
+		if trimmed == "## 更新日志" || trimmed == "## 更新说明" {
+			foundNotesHeading = true
+			inNotes = true
+			continue
+		}
+		if inNotes && strings.HasPrefix(trimmed, "## ") {
+			break
+		}
+		if inNotes {
+			out = append(out, line)
+		}
+	}
+	if !foundNotesHeading {
+		skippingDownload := false
+		for _, line := range lines {
+			trimmed := strings.TrimSpace(line)
+			if trimmed == "## 下载地址" || trimmed == "## 前端热更新产物" {
+				skippingDownload = true
+				continue
+			}
+			if skippingDownload && strings.HasPrefix(trimmed, "## ") {
+				skippingDownload = false
+			}
+			if !skippingDownload {
+				out = append(out, line)
+			}
+		}
+	}
+	cleaned := make([]string, 0, len(out))
+	for _, line := range out {
+		trimmed := strings.TrimSpace(line)
+		if strings.HasPrefix(trimmed, "> 完整变更记录见") {
+			continue
+		}
+		cleaned = append(cleaned, devPRRefRe.ReplaceAllString(line, ""))
+	}
+	return strings.TrimSpace(strings.Join(cleaned, "\n"))
+}
 
 const defaultReleaseAPI = "https://api.github.com/repos/PVPGOOD/moshiro/releases/latest"
 

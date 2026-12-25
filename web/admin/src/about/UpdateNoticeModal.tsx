@@ -6,15 +6,15 @@ import { Modal } from '../components/Modal'
 import { type ChangelogCategory } from '../api'
 
 export type UpdateSummary = {
-  fromVersion: string
+  fromVersion?: string
   toVersion: string
-  fromNotes?: string
   notes: string
   categories?: ChangelogCategory[]
 }
 
 const MUTE_KEY = 'moshiro_update_notice_muted_date'
 const JUST_UPDATED_KEY = 'moshiro_just_updated'
+const LAST_SEEN_VERSION_KEY = 'moshiro_last_seen_version'
 
 function headingBadge(children: ReactNode, categories?: ChangelogCategory[]) {
   const text = String(Array.isArray(children) ? children.join('') : children ?? '').trim()
@@ -74,6 +74,41 @@ export function consumeJustUpdated(): UpdateSummary | null {
   }
 }
 
+export function checkAndUpdateSeenVersion(currentVersion?: string): string | null {
+  if (!currentVersion || currentVersion === 'dev') return null
+  try {
+    const prev = localStorage.getItem(LAST_SEEN_VERSION_KEY)
+    localStorage.setItem(LAST_SEEN_VERSION_KEY, currentVersion)
+    if (prev && prev !== currentVersion) {
+      return prev
+    }
+  } catch {}
+  return null
+}
+
+function fireCelebration() {
+  if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return
+  const colors = ['#235c3d', '#58685b', '#a87c24', '#8fb39b']
+  void confetti({
+    particleCount: 42,
+    angle: 60,
+    spread: 58,
+    startVelocity: 36,
+    origin: { x: 0.18, y: 0.6 },
+    colors,
+    zIndex: 9999,
+  })
+  void confetti({
+    particleCount: 42,
+    angle: 120,
+    spread: 58,
+    startVelocity: 36,
+    origin: { x: 0.82, y: 0.6 },
+    colors,
+    zIndex: 9999,
+  })
+}
+
 export function UpdateNoticeModal({ open, summary, celebrate, onClose }: {
   open: boolean
   summary: UpdateSummary | null
@@ -84,14 +119,10 @@ export function UpdateNoticeModal({ open, summary, celebrate, onClose }: {
 
   useEffect(() => {
     if (!open || !celebrate) return
-    if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return
-    void confetti({
-      particleCount: 55,
-      spread: 65,
-      startVelocity: 32,
-      origin: { y: 0.55 },
-      colors: ['#235c3d', '#58685b', '#a87c24', '#8fb39b'],
-    })
+    const timer = window.setTimeout(() => {
+      fireCelebration()
+    }, 180)
+    return () => window.clearTimeout(timer)
   }, [open, celebrate])
 
   function handleClose() {
@@ -102,41 +133,31 @@ export function UpdateNoticeModal({ open, summary, celebrate, onClose }: {
     onClose()
   }
 
-  const sameVersion = Boolean(summary?.fromVersion && summary?.toVersion && summary.fromVersion === summary.toVersion)
+  const showTransition = Boolean(summary?.fromVersion && summary?.toVersion && summary.fromVersion !== summary.toVersion)
 
   return (
-    <Modal open={open && summary !== null} title="更新说明" size="wide" onClose={handleClose}>
+    <Modal open={open && summary !== null} title="更新说明" onClose={handleClose}>
       {summary && (
         <div className="update-notice">
-          <div className="update-version-flow">
-            {summary.fromVersion && !sameVersion ? (
-              <>
-                <code>{summary.fromVersion}</code>
-                <span aria-hidden="true">→</span>
-                <code className="update-version-new">{summary.toVersion || '当前版本'}</code>
-              </>
+          <div className="update-version-header">
+            {showTransition ? (
+              <div className="update-version-pill">
+                <code className="update-version-old">{summary.fromVersion}</code>
+                <span className="update-version-arrow" aria-hidden="true">→</span>
+                <code className="update-version-new">{summary.toVersion}</code>
+              </div>
             ) : (
-              <code className="update-version-new">{summary.toVersion || '当前版本'}</code>
+              <div className="update-version-pill">
+                <code className="update-version-new">{summary.toVersion || '当前版本'}</code>
+              </div>
             )}
+            <span className="update-version-caption">
+              {celebrate ? '已更新完成' : '本次版本亮点'}
+            </span>
           </div>
-          <div className="update-notes-compare">
-            <div className="update-notes-pane">
-              <div className="update-notes-pane-head">
-                <h3>上一版本</h3>
-                <code>{summary.fromVersion && !sameVersion ? summary.fromVersion : '—'}</code>
-              </div>
-              <div className="update-notes-scroll">
-                <ChangelogMarkdown content={summary.fromNotes || '暂无上一版本更新日志。'} categories={summary.categories} />
-              </div>
-            </div>
-            <div className="update-notes-pane is-current">
-              <div className="update-notes-pane-head">
-                <h3>当前 / 目标版本</h3>
-                <code className="update-version-new">{summary.toVersion || '—'}</code>
-              </div>
-              <div className="update-notes-scroll">
-                <ChangelogMarkdown content={summary.notes || '暂无更新说明。'} categories={summary.categories} />
-              </div>
+          <div className="update-notes-single">
+            <div className="update-notes-scroll">
+              <ChangelogMarkdown content={summary.notes || '暂无更新说明。'} categories={summary.categories} />
             </div>
           </div>
           <div className="update-notice-foot">

@@ -45,20 +45,23 @@ type Service struct {
 	cfg    Config
 	client *http.Client
 
-	mu              sync.Mutex
-	logMu           sync.Mutex
-	busy            bool
-	pauseRequested  bool
-	cancelRequested bool
-	cancelFn        context.CancelFunc
-	watchdogTimer   *time.Timer
-	snapshot        update.Snapshot
-	downloadURL     string
-	webDisplayURL   string
-	webAdminURL     string
-	checksumURL     string
-	publishedAt     string
-	downloadedPath  string
+	mu               sync.Mutex
+	logMu            sync.Mutex
+	closed           bool
+	busy             bool
+	pauseRequested   bool
+	cancelRequested  bool
+	cancelFn         context.CancelFunc
+	watchdogTimer    *time.Timer
+	snapshot         update.Snapshot
+	downloadURL      string
+	webDisplayURL    string
+	webAdminURL      string
+	checksumURL      string
+	publishedAt      string
+	downloadedPath   string
+	webDisplayCached string
+	webAdminCached   string
 }
 
 func New(cfg Config) *Service {
@@ -91,17 +94,19 @@ func New(cfg Config) *Service {
 			HasBackup:      HasBackup(cfg.BinaryPath),
 		},
 	}
+	s.mu.Lock()
+	s.reconcileWebOverlayLocked()
 	if s.isContainerMode() {
-		s.mu.Lock()
 		s.reconcileContainerStatusLocked(s.now())
-		s.mu.Unlock()
 	}
+	s.mu.Unlock()
 	return s
 }
 
 func (s *Service) Close() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.closed = true
 	s.stopWatchdogLocked()
 	if s.cancelFn != nil {
 		s.cancelFn()
@@ -136,11 +141,15 @@ func (s *Service) triggerMode() string {
 func (s *Service) snapshotViewLocked() update.Snapshot {
 	snap := s.snapshot
 	snap.StateLabel = snap.State.Label()
+	snap.WebVersion = s.effectiveWebVersionLocked()
+	if snap.UpdateScope != "" {
+		snap.UpdateScopeLabel = update.ScopeLabel(snap.UpdateScope)
+	}
 	snap.TriggerMode = s.triggerMode()
 	if s.isContainerMode() {
-		snap.HasBackup = snap.HasBackup || s.hasContainerBackup()
+		snap.HasBackup = snap.HasBackup || s.hasContainerBackup() || s.hasWebBackup()
 	} else {
-		snap.HasBackup = HasBackup(s.cfg.BinaryPath)
+		snap.HasBackup = HasBackup(s.cfg.BinaryPath) || s.hasWebBackup()
 	}
 	snap.HasLogs = s.hasLogs()
 	snap.ChangelogCategories = update.DefaultChangelogCategories()
@@ -234,18 +243,13 @@ func (s *Service) Check(ctx context.Context) (update.Snapshot, error) {
 	webDisplayURL, _ := findAsset(rel, "moshiro-web-display.tar.gz")
 	webAdminURL, _ := findAsset(rel, "moshiro-web-admin.tar.gz")
 	checksumURL, _ := findAsset(rel, "SHA256SUMS")
-	prevRel, hasPrev := fetchPreviousRelease(ctx, s.client, s.cfg.ReleaseAPI, rel.TagName, s.cfg.CurrentVersion)
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.snapshot.CheckedAt = now
 	s.snapshot.TargetVersion = rel.TagName
 	s.snapshot.ReleaseURL = rel.HTMLURL
-	s.snapshot.ReleaseNotes = strings.TrimSpace(rel.Body)
-	if hasPrev {
-		s.snapshot.PreviousVersion = prevRel.TagName
-		s.snapshot.PreviousReleaseNotes = strings.TrimSpace(prevRel.Body)
-	}
+	s.snapshot.ReleaseNotes = extractUserReleaseNotes(rel.Body)
 	s.snapshot.AssetName = asset
 	s.snapshot.Progress = 0
 	s.snapshot.DownloadedBytes = 0
@@ -255,6 +259,30 @@ func (s *Service) Check(ctx context.Context) (update.Snapshot, error) {
 	s.webAdminURL = webAdminURL
 	s.checksumURL = checksumURL
 	s.publishedAt = rel.PublishedAt
+
+	hasBinary := downloadURL != ""
+	hasWeb := webDisplayURL != "" || webAdminURL != ""
+	if hasWeb && !hasBinary {
+		s.snapshot.UpdateScope = update.ScopeWeb
+		s.snapshot.UpdateScopeLabel = update.ScopeLabel(update.ScopeWeb)
+		if update.CompareVersions(rel.TagName, s.effectiveWebVersionLocked()) > 0 {
+			hasCachedWeb := (webDisplayURL == "" || fileExists(s.webDisplayCached)) &&
+				(webAdminURL == "" || fileExists(s.webAdminCached))
+			if (s.webDisplayCached != "" || s.webAdminCached != "") && hasCachedWeb {
+				s.snapshot.Progress = 100
+				s.transitionLocked(update.StatePending, "前端资源已下载并校验完成，等待替换")
+				return s.snapshotViewLocked(), nil
+			}
+			s.transitionLocked(update.StateAvailable, "发现前端热更新 "+rel.TagName)
+			s.logf("INFO", fmt.Sprintf("检查更新: 发现前端热更新 %s（当前前端 %s）", rel.TagName, s.effectiveWebVersionLocked()))
+		} else {
+			s.transitionLocked(update.StateHealthy, "当前已是最新版本")
+		}
+		return s.snapshotViewLocked(), nil
+	}
+
+	s.snapshot.UpdateScope = update.ScopeFull
+	s.snapshot.UpdateScopeLabel = update.ScopeLabel(update.ScopeFull)
 
 	if !s.isContainerMode() && s.downloadedPath != "" {
 		if _, err := os.Stat(s.downloadedPath); err == nil && s.snapshot.TargetVersion == rel.TagName && update.CompareVersions(rel.TagName, s.cfg.CurrentVersion) > 0 {
@@ -280,6 +308,12 @@ func (s *Service) Check(ctx context.Context) (update.Snapshot, error) {
 // StartDownload begins downloading and verifying the target release archive in the background.
 // When complete it leaves the updater in StatePending so the operator decides when to install.
 func (s *Service) StartDownload() (update.Snapshot, error) {
+	s.mu.Lock()
+	if s.isWebOnlyUpdateLocked() {
+		defer s.mu.Unlock()
+		return s.startWebDownloadLocked()
+	}
+	s.mu.Unlock()
 	if s.isContainerMode() {
 		return s.Status(), ErrContainerMode
 	}
@@ -336,6 +370,12 @@ func (s *Service) StartDownload() (update.Snapshot, error) {
 // StartApply installs an already downloaded archive in the background, downloads and installs if needed,
 // or immediately triggers a Quadlet container update when running in container mode.
 func (s *Service) StartApply() (update.Snapshot, error) {
+	s.mu.Lock()
+	if s.isWebOnlyUpdateLocked() {
+		defer s.mu.Unlock()
+		return s.startWebApplyLocked()
+	}
+	s.mu.Unlock()
 	if s.isContainerMode() {
 		s.mu.Lock()
 		defer s.mu.Unlock()
@@ -669,13 +709,24 @@ func (s *Service) Resume(ctx context.Context) (update.Snapshot, error) {
 func (s *Service) Cancel() (update.Snapshot, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.isContainerMode() {
-		return s.cancelContainerUpdateLocked()
-	}
 	if s.busy && s.cancelFn != nil {
 		s.cancelRequested = true
 		s.cancelFn()
 		return s.snapshotViewLocked(), nil
+	}
+	if s.isWebOnlyUpdateLocked() {
+		_ = os.RemoveAll(s.webStagingDir())
+		s.webDisplayCached = ""
+		s.webAdminCached = ""
+		s.snapshot.Progress = 0
+		s.snapshot.DownloadedBytes = 0
+		s.snapshot.TotalBytes = 0
+		s.transitionLocked(update.StateCancelled, "已取消前端热更新")
+		s.logf("INFO", "已取消前端热更新")
+		return s.snapshotViewLocked(), nil
+	}
+	if s.isContainerMode() {
+		return s.cancelContainerUpdateLocked()
 	}
 	stage := s.stagingDir()
 	_ = os.RemoveAll(stage)
@@ -689,6 +740,12 @@ func (s *Service) Cancel() (update.Snapshot, error) {
 }
 
 func (s *Service) Rollback() (update.Snapshot, error) {
+	s.mu.Lock()
+	if s.hasWebOverlayActive() && s.hasWebBackup() {
+		defer s.mu.Unlock()
+		return s.rollbackWebHotUpdateLocked()
+	}
+	s.mu.Unlock()
 	if s.isContainerMode() {
 		s.mu.Lock()
 		defer s.mu.Unlock()

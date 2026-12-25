@@ -61,8 +61,11 @@ export type UpdateSnapshot = {
   state: UpdateState
   state_label?: string
   current_version: string
+  web_version?: string
   target_version?: string
   previous_version?: string
+  update_scope?: 'full' | 'web'
+  update_scope_label?: string
   release_url?: string
   release_notes?: string
   previous_release_notes?: string
