@@ -58,7 +58,7 @@ func (d *DB) RefreshASNCatalog(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	req.Header.Set("User-Agent", "moshiro-backend-asn")
+	req.Header.Set("User-Agent", defaultHTTPUserAgent)
 	resp, err := d.client.Do(req)
 	if err != nil {
 		return err

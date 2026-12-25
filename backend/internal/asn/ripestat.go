@@ -13,8 +13,8 @@ import (
 
 const (
 	ripeStatWhoisPrefix  = "https://stat.ripe.net/data/whois/data.json?resource="
-	ripeStatTimeout      = 4 * time.Second
-	ripeStatBatchTimeout = 5 * time.Second
+	ripeStatTimeout      = 6 * time.Second
+	ripeStatBatchTimeout = 9 * time.Second
 	ripeStatHitTTL       = 24 * time.Hour
 	ripeStatMissTTL      = 6 * time.Hour
 	ripeStatCacheLimit   = 10_000
@@ -171,16 +171,34 @@ func (d *DB) lookupRIPEStat(ctx context.Context, rawIP string) (ripeStatInfo, bo
 	}
 	d.mu.RUnlock()
 
-	reqCtx, cancel := context.WithTimeout(ctx, ripeStatTimeout)
-	defer cancel()
-	req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, d.ripeStatAPI+addr.String(), nil)
-	if err != nil {
+	var resp *http.Response
+	var cancelReq context.CancelFunc
+	for attempt := 0; attempt < 2; attempt++ {
+		if ctx.Err() != nil {
+			return ripeStatInfo{}, false
+		}
+		reqCtx, cancel := context.WithTimeout(ctx, ripeStatTimeout)
+		req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, d.ripeStatAPI+addr.String(), nil)
+		if err != nil {
+			cancel()
+			return ripeStatInfo{}, false
+		}
+		req.Header.Set("User-Agent", defaultHTTPUserAgent)
+		r, err := d.client.Do(req)
+		if err == nil && r.StatusCode < http.StatusInternalServerError && r.StatusCode != http.StatusTooManyRequests {
+			resp = r
+			cancelReq = cancel
+			break
+		}
+		if r != nil {
+			r.Body.Close()
+		}
+		cancel()
+	}
+	if resp == nil {
 		return ripeStatInfo{}, false
 	}
-	resp, err := d.client.Do(req)
-	if err != nil {
-		return ripeStatInfo{}, false
-	}
+	defer cancelReq()
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
 		d.storeRIPEStatCache(addr, ripeStatInfo{}, false, now.Add(ripeStatMissTTL))

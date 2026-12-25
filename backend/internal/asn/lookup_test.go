@@ -248,3 +248,84 @@ func TestLookupTargetsDNSAndBatch(t *testing.T) {
 		t.Fatalf("unexpected LookupTargets results: %+v", results)
 	}
 }
+
+func TestMMDBExtractionAndRegionAlt(t *testing.T) {
+	// High-confidence GeoLite2-City with zh-CN names.
+	geoRaw := map[string]any{
+		"country":      map[string]any{"iso_code": "CN", "names": map[string]any{"en": "China", "zh-CN": "中国"}},
+		"subdivisions": []any{map[string]any{"names": map[string]any{"en": "Guangdong", "zh-CN": "广东"}}},
+		"city":         map[string]any{"names": map[string]any{"en": "Guangzhou", "zh-CN": "广州市"}},
+		"location":     map[string]any{"accuracy_radius": uint64(20)},
+	}
+	reg, meta, ok := extractMMDBCity(geoRaw, "geolite2-city", true)
+	if !ok || reg.CountryCode != "CN" || reg.Province != "广东" || reg.City != "广州市" || meta.AccuracyRadiusKM != 20 || !meta.HasSubOrCity {
+		t.Fatalf("unexpected GeoLite2 extraction: ok=%v reg=%+v meta=%+v", ok, reg, meta)
+	}
+
+	// Merged-IP nested ASN + proxy flags extraction.
+	mergedRaw := map[string]any{
+		"country": map[string]any{"iso_code": "US", "names": map[string]any{"en": "United States", "zh-CN": "美国"}},
+		"asn": map[string]any{
+			"autonomous_system_number":       uint64(13335),
+			"autonomous_system_organization": "Cloudflare, Inc.",
+		},
+		"proxy": map[string]any{"is_cdn": true, "is_hosting": true, "is_vpn": false},
+	}
+	asnInfo, ok := extractMMDBASN(mergedRaw, "merged-ip")
+	if !ok || asnInfo.ASN != "AS13335" || asnInfo.Country != "US" || asnInfo.Source != "merged-ip" {
+		t.Fatalf("unexpected Merged-IP ASN extraction: ok=%v info=%+v", ok, asnInfo)
+	}
+	flags := extractMMDBProxyFlags(mergedRaw)
+	if !hasFlag(flags, "cdn") || !hasFlag(flags, "hosting") || hasFlag(flags, "vpn") {
+		t.Fatalf("unexpected proxy flags: %+v", flags)
+	}
+
+	// Disagreement formatting: omit city noise when primary is country-only or same city in another language.
+	primaryCountryOnly := Region{CountryCode: "CN", Label: "中国", Source: "merged-ip"}
+	dbipBeijing := Region{CountryCode: "CN", City: "Beijing", cityEN: "Beijing", Label: "China Beijing", Source: "dbip-lite"}
+	if got := buildRegionAlt(primaryCountryOnly, dbipBeijing, true, Region{}, false); got != "" {
+		t.Fatalf("expected empty region_alt for country-only CN vs Beijing, got %q", got)
+	}
+	primaryGZ := Region{CountryCode: "CN", City: "广州市", cityEN: "Guangzhou", Label: "中国 广东 广州市", Source: "geolite2-city"}
+	mergedGZ := Region{CountryCode: "CN", City: "广州", cityEN: "Guangzhou", Label: "中国 广东 广州", Source: "merged-ip"}
+	dbipGZ := Region{CountryCode: "CN", City: "Guangzhou", cityEN: "Guangzhou", Label: "China Guangdong Guangzhou", Source: "dbip-lite"}
+	if got := buildRegionAlt(primaryGZ, mergedGZ, true, dbipGZ, true); got != "" {
+		t.Fatalf("expected empty region_alt for same city in zh/en, got %q", got)
+	}
+	primaryUS := Region{CountryCode: "US", Label: "美国", Source: "merged-ip"}
+	dbipAR := Region{CountryCode: "AR", City: "Buenos Aires", cityEN: "Buenos Aires", Label: "Argentina Buenos Aires", Source: "dbip-lite"}
+	if got := buildRegionAlt(primaryUS, dbipAR, true, Region{}, false); got != "dbip-lite: Argentina Buenos Aires" {
+		t.Fatalf("unexpected country diff region_alt: %q", got)
+	}
+
+	// Backbones detected by netname even if descr omits "backbone".
+	if !detectBackbone("CHINANET-BB", "") {
+		t.Fatalf("expected CHINANET-BB to be detected as backbone")
+	}
+	if detectBackbone("CHINANET-GD", "CHINANET Guangdong province network") {
+		t.Fatalf("expected provincial CHINANET-GD not to be marked as backbone")
+	}
+}
+
+func TestRIPEStatRetryOnTransientError(t *testing.T) {
+	var attempts atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		n := attempts.Add(1)
+		if n == 1 {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		_, _ = w.Write([]byte(`{"data":{"records":[[{"key":"netname","value":"CHINANET-BB"},{"key":"descr","value":"CHINANET backbone network"}]],"irr_records":[[{"key":"route","value":"202.97.0.0/16"},{"key":"origin","value":"4134"}]]}}`))
+	}))
+	defer srv.Close()
+
+	db := New("", "", nil)
+	db.ripeStatAPI = srv.URL + "/?resource="
+	info, ok := db.lookupRIPEStat(context.Background(), "202.97.93.81")
+	if !ok || info.ASN != "AS4134" || !info.IsBackbone {
+		t.Fatalf("expected retry to succeed with backbone flag, got ok=%v info=%+v", ok, info)
+	}
+	if attempts.Load() != 2 {
+		t.Fatalf("expected 2 attempts (1 transient failure + 1 success), got %d", attempts.Load())
+	}
+}

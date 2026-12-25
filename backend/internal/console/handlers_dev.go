@@ -1200,7 +1200,7 @@ func (c *Console) buildMCPServer() *mcp.Server {
 		},
 		mcp.Tool{
 			Name:        "ip_lookup",
-			Description: "并发批量查询 IP 或域名的 ASN、运营商、netname、org 与归属地区（域名会自动先做 DNS 解析）；基于 iptoasn、RIPEstat IRR/WHOIS、RIPE IPmap 与 DB-IP City Lite",
+			Description: "并发批量查询 IP 或域名的 ASN、运营商、netname、org 与归属地区（域名会自动先做 DNS 解析）；基于 iptoasn、GeoLite2、Merged-IP、RIPEstat IRR/WHOIS、RIPE IPmap 与 DB-IP City Lite",
 			Scope:       apikey.ScopeAgentsRead,
 			Group:       "agents",
 			GroupLabel:  "节点与测量",
