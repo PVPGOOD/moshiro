@@ -37,11 +37,18 @@ Quadlet 使用启用 IPv4 和 IPv6 的 Podman 网络。Agent 上报公网 IPv6 �
 
 ### Quadlet 静默自动更新（每 5 分钟）与后台秒级触发
 
-单元文件已启用 `AutoUpdate=registry`。在宿主机一次性启用定时器、`.path` 秒级触发器与 linger 后：
+单元文件已启用 `AutoUpdate=registry`。在宿主机一次性安装更新脚本并启用定时器、`.path` 秒级触发器与 linger 后：
 - **静默自动更新**：每 5 分钟自动检查镜像更新、拉取并重启（失败由 Podman 自动回滚）。
-- **后台秒级触发**：在管理端点击 **检查更新** 发现新版本时，Backend 会写入 `/data/.podman-update-trigger`（零特权、无需挂载 Podman socket）；宿主机 `moshiro-auto-update.path` 捕获变化后立即执行 `podman auto-update`。
+- **后台秒级触发与实时进度**：在管理端点击 **立即更新**（或通过 MCP 调用 `update_apply`）时，Backend 会写入 `/data/.podman-update-trigger`（零特权、无需挂载 Podman socket）；宿主机 `moshiro-auto-update.path` 立即启动 `moshiro-auto-update.sh`：
+  - 优先探测 `python3` 并调用 `moshiro-auto-update.py`（在 PTY 下执行 `podman pull`，实时解析层下载字节进度回传管理端）；若宿主机未安装 `python3`，自动回落到内置纯 POSIX `sh` 兜底实现（支持阶段进度、超时与回滚）；
+  - 通过 `podman unshare` 原子写回状态与日志（彻底规避 rootless Podman subuid 权限问题）；
+  - 更新前自动备份上一版本镜像标签，遇到拉取失败、启动异常或超过 **10 分钟**未完成时自动取消触发并强制回退至上一版本；
+  - 完整执行日志写入 `/data/.podman-update.log`，可在管理端与 MCP（`update_logs`）直接排查，卡住时亦可通过管理端或 MCP（`update_cancel`）随时取消触发。
 
 ```sh
+mkdir -p ~/.local/bin ~/.config/systemd/user
+install -m 0755 deploy/quadlet/moshiro-auto-update.sh ~/.local/bin/moshiro-auto-update.sh
+install -m 0755 deploy/quadlet/moshiro-auto-update.py ~/.local/bin/moshiro-auto-update.py
 cp deploy/quadlet/moshiro-auto-update.path deploy/quadlet/moshiro-auto-update.service ~/.config/systemd/user/
 mkdir -p ~/.config/systemd/user/podman-auto-update.timer.d
 cat > ~/.config/systemd/user/podman-auto-update.timer.d/override.conf <<'EOF'
