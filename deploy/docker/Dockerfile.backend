@@ -4,8 +4,9 @@ RUN adduser -D -H -u 10001 mosh && mkdir -p /data && chown mosh:mosh /data
 WORKDIR /app
 COPY --chmod=0755 dist/bin/linux-${TARGETARCH}/moshiro-backend /app/moshiro-backend
 COPY web/display/dist /app/web/display
+COPY web/admin/dist /app/web/admin
 VOLUME ["/data"]
-EXPOSE 8080
+EXPOSE 8080 8081
 USER mosh
 ENTRYPOINT ["/app/moshiro-backend"]
-CMD ["-listen", "0.0.0.0:8080", "-db", "/data/moshiro.db", "-web-dir", "/app/web/display"]
+CMD ["-listen", "0.0.0.0:8080", "-admin-listen", "0.0.0.0:8081", "-db", "/data/moshiro.db", "-web-dir", "/app/web/display", "-admin-web-dir", "/app/web/admin"]

@@ -1,11 +1,18 @@
 # 容器与部署说明
 
-CI/CD 在推送 `v*` 标签后统一编译**原生二进制产物**，并同时提供：
+CI/CD 在推送 `v*` 标签后统一构建交付产物：
 
 1. **原生发行包**：[GitHub Releases](https://github.com/PVPGOOD/moshiro/releases)
 2. **多架构容器镜像**（复用同一批原生二进制打包，支持 `linux/amd64`、`linux/arm64`）：
-   - `ghcr.io/pvpgood/moshiro-backend:<version>`（及 `:latest`）
+   - `ghcr.io/pvpgood/moshiro-backend:<version>`（及 `:latest`，同时内置访客端与管理端静态产物）
    - `ghcr.io/pvpgood/moshiro-agent:<version>`（及 `:latest`）
+
+### 双端口访客 / 管理隔离（原生直连 Tunnel）
+
+`moshiro-backend` 原生支持双端口隔离监听，无需额外搭建反向代理分流管理端：
+
+- **`-listen`（默认 `8080`）**：访客端静态页（`web/display`）与公开 / Agent 接口；启用 `-admin-listen` 时自动拦截 `/api/v1/admin/*` 与 `/api/v1/mcp`（返回 404）。
+- **`-admin-listen`（容器默认 `8081`）**：管理端 SPA（`web/admin`）与管理 / 鉴权 / MCP 接口；可直接通过 Cloudflare Tunnel 分别将 `8080` 与 `8081` 映射到不同的访客域名与管理域名。
 
 ## Docker Compose
 
