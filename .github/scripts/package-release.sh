@@ -2,6 +2,7 @@
 set -euo pipefail
 
 version=${1:-}
+mode=${2:-}
 if [[ ! $version =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
   echo 'Expected a release version such as v0.1.0' >&2
   exit 1
@@ -13,58 +14,63 @@ fi
 
 mkdir -p dist
 output_dir=$(cd dist && pwd)
-staging=$(mktemp -d)
-trap 'rm -rf -- "$staging"' EXIT
 
-commit=$(git rev-parse --short=7 HEAD 2>/dev/null || echo "dev")
-build_time=$(date -u +"%Y-%m-%dT%H:%M:%SZ")
-backend_ldflags="-s -w -X moshiro/internal/buildinfo.Version=$version -X moshiro/internal/buildinfo.Commit=$commit -X moshiro/internal/buildinfo.BuildTime=$build_time"
-agent_ldflags="-s -w -X moshiro-agent/internal/buildinfo.Version=$version -X moshiro-agent/internal/buildinfo.Commit=$commit -X moshiro-agent/internal/buildinfo.BuildTime=$build_time"
+if [[ "$mode" != "--web-only" ]]; then
+  staging=$(mktemp -d)
+  trap 'rm -rf -- "$staging"' EXIT
 
-for target in linux/amd64 linux/arm64 windows/amd64 windows/arm64; do
-  os=${target%/*}
-  arch=${target#*/}
-  name="moshiro-$os-$arch"
-  package="$staging/$name"
-  mkdir -p "$package/web"
-  cp -R web/display/dist "$package/web/display"
-  cp -R web/admin/dist "$package/web/admin"
+  commit=$(git rev-parse --short=7 HEAD 2>/dev/null || echo "dev")
+  build_time=$(date -u +"%Y-%m-%dT%H:%M:%SZ")
+  backend_ldflags="-s -w -X moshiro/internal/buildinfo.Version=$version -X moshiro/internal/buildinfo.Commit=$commit -X moshiro/internal/buildinfo.BuildTime=$build_time"
+  agent_ldflags="-s -w -X moshiro-agent/internal/buildinfo.Version=$version -X moshiro-agent/internal/buildinfo.Commit=$commit -X moshiro-agent/internal/buildinfo.BuildTime=$build_time"
 
-  extension=''
-  if [[ $os == windows ]]; then
-    extension='.exe'
-  fi
-  for component in agent backend; do
-    out="$package/moshiro-$component$extension"
-    if [[ $component == agent ]]; then
-      (cd agent && CGO_ENABLED=0 GOOS=$os GOARCH=$arch go build -trimpath -ldflags "$agent_ldflags" -o "$out" ./cmd/agent)
+  for target in linux/amd64 linux/arm64 windows/amd64 windows/arm64; do
+    os=${target%/*}
+    arch=${target#*/}
+    name="moshiro-$os-$arch"
+    package="$staging/$name"
+    mkdir -p "$package/web"
+    cp -R web/display/dist "$package/web/display"
+    cp -R web/admin/dist "$package/web/admin"
+
+    extension=''
+    if [[ $os == windows ]]; then
+      extension='.exe'
+    fi
+    for component in agent backend; do
+      out="$package/moshiro-$component$extension"
+      if [[ $component == agent ]]; then
+        (cd agent && CGO_ENABLED=0 GOOS=$os GOARCH=$arch go build -trimpath -ldflags "$agent_ldflags" -o "$out" ./cmd/agent)
+      else
+        CGO_ENABLED=0 GOOS=$os GOARCH=$arch go build -trimpath -ldflags "$backend_ldflags" -o "$out" ./backend/cmd/backend
+      fi
+      if [[ $os == linux ]]; then
+        mkdir -p "$output_dir/bin/linux-$arch"
+        cp "$out" "$output_dir/bin/linux-$arch/moshiro-$component"
+      fi
+    done
+
+    if [[ $os == windows ]]; then
+      archive="$name.zip"
+      (cd "$package" && zip -qr "$staging/$archive" .)
     else
-      CGO_ENABLED=0 GOOS=$os GOARCH=$arch go build -trimpath -ldflags "$backend_ldflags" -o "$out" ./backend/cmd/backend
+      archive="$name.tar.gz"
+      tar -czf "$staging/$archive" -C "$package" .
     fi
-    if [[ $os == linux ]]; then
-      mkdir -p "$output_dir/bin/linux-$arch"
-      cp "$out" "$output_dir/bin/linux-$arch/moshiro-$component"
-    fi
+    mv -f -- "$staging/$archive" "$output_dir/"
   done
-
-  if [[ $os == windows ]]; then
-    archive="$name.zip"
-    (cd "$package" && zip -qr "$staging/$archive" .)
-  else
-    archive="$name.tar.gz"
-    tar -czf "$staging/$archive" -C "$package" .
-  fi
-  mv -f -- "$staging/$archive" "$output_dir/"
-done
+fi
 
 tar -czf "$output_dir/moshiro-web-display.tar.gz" -C web/display/dist .
 tar -czf "$output_dir/moshiro-web-admin.tar.gz" -C web/admin/dist .
 
 (
   cd "$output_dir"
+  shopt -s nullglob
+  files=(*.tar.gz *.zip)
   if command -v sha256sum >/dev/null 2>&1; then
-    sha256sum *.tar.gz *.zip > SHA256SUMS
+    sha256sum "${files[@]}" > SHA256SUMS
   else
-    shasum -a 256 *.tar.gz *.zip > SHA256SUMS
+    shasum -a 256 "${files[@]}" > SHA256SUMS
   fi
 )
