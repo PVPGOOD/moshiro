@@ -1,0 +1,6 @@
+[Unit]
+Description=Run Podman auto-update for Moshiro Quadlet units
+
+[Service]
+Type=oneshot
+ExecStart=/bin/sh -c 'f="%h/.local/share/containers/storage/volumes/moshiro-data/_data/.podman-update-status.json"; ts=$(date -u +%%Y-%%m-%%dT%%H:%%M:%%SZ); printf "{\"state\":\"applying\",\"message\":\"正在拉取并重启容器\",\"updated_at\":\"%%s\"}\n" "$ts" > "$f"; if /usr/bin/podman auto-update; then ts=$(date -u +%%Y-%%m-%%dT%%H:%%M:%%SZ); printf "{\"state\":\"succeeded\",\"message\":\"容器更新已完成\",\"updated_at\":\"%%s\"}\n" "$ts" > "$f"; else ts=$(date -u +%%Y-%%m-%%dT%%H:%%M:%%SZ); printf "{\"state\":\"failed\",\"message\":\"容器更新失败，请检查宿主机日志\",\"updated_at\":\"%%s\"}\n" "$ts" > "$f"; exit 1; fi'

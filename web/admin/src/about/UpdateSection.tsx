@@ -90,7 +90,7 @@ export function UpdateSection({ currentVersion, update, isContainer, busy, onAct
 
       {isContainer && update?.state === 'available' && (
         <p className="about-hint">
-          容器运行请执行 <code>docker compose pull &amp;&amp; docker compose up -d</code>（或 Podman 重启对应 Quadlet 服务）。
+          已触发容器更新；未启用宿主机自动触发时，可执行 <code>docker compose pull &amp;&amp; docker compose up -d</code> 或 <code>podman auto-update</code>。
         </p>
       )}
 
@@ -155,7 +155,7 @@ export function UpdateSection({ currentVersion, update, isContainer, busy, onAct
         <div>
           <strong>Agent 更新建议</strong>
           <p className="about-hint">
-            {update?.agents_paused ? '已暂停向在线 Agent 推送新版本建议。' : '正常向在线 Agent 推送建议，由节点自行决定是否更新。'}
+            {update?.agents_paused ? '已暂停向 Agent 推送更新。' : '检查更新时同步广播在线 Agent 静默更新。'}
           </p>
         </div>
         <button type="button" className="button secondary" disabled={busy === 'agents'} onClick={() => onAction('agents')}>

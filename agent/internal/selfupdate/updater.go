@@ -192,13 +192,10 @@ func (u *Updater) fetchRelease(ctx context.Context, targetVersion string) (relea
 	if v := strings.TrimSpace(targetVersion); v != "" {
 		endpoint = base + "/releases/tags/" + v
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
-	if err != nil {
-		return releaseInfo{}, err
-	}
-	req.Header.Set("Accept", "application/vnd.github+json")
-	req.Header.Set("User-Agent", "moshiro-agent/"+u.cfg.CurrentVersion)
-	resp, err := u.cfg.HTTPClient.Do(req)
+	resp, err := doGETWithMirror(ctx, u.cfg.HTTPClient, endpoint, func(req *http.Request) {
+		req.Header.Set("Accept", "application/vnd.github+json")
+		req.Header.Set("User-Agent", "moshiro-agent/"+u.cfg.CurrentVersion)
+	})
 	if err != nil {
 		return releaseInfo{}, err
 	}
@@ -252,12 +249,9 @@ func selectAssets(rel releaseInfo, goos, goarch string) (name, url, sumsURL stri
 }
 
 func (u *Updater) fetchExpectedSHA256(ctx context.Context, sumsURL, assetName string) (string, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, sumsURL, nil)
-	if err != nil {
-		return "", err
-	}
-	req.Header.Set("User-Agent", "moshiro-agent/"+u.cfg.CurrentVersion)
-	resp, err := u.cfg.HTTPClient.Do(req)
+	resp, err := doGETWithMirror(ctx, u.cfg.HTTPClient, sumsURL, func(req *http.Request) {
+		req.Header.Set("User-Agent", "moshiro-agent/"+u.cfg.CurrentVersion)
+	})
 	if err != nil {
 		return "", err
 	}
@@ -279,6 +273,18 @@ func (u *Updater) fetchExpectedSHA256(ctx context.Context, sumsURL, assetName st
 }
 
 func (u *Updater) downloadFile(ctx context.Context, downloadURL, dest, tag string) (string, error) {
+	hash, err := u.downloadFileOnce(ctx, downloadURL, dest, tag)
+	if err == nil || ctx.Err() != nil {
+		return hash, err
+	}
+	alt := mirrorURL(downloadURL)
+	if alt == "" {
+		return "", err
+	}
+	return u.downloadFileOnce(ctx, alt, dest, tag)
+}
+
+func (u *Updater) downloadFileOnce(ctx context.Context, downloadURL, dest, tag string) (string, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, downloadURL, nil)
 	if err != nil {
 		return "", err

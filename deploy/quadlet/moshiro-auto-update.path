@@ -1,0 +1,9 @@
+[Unit]
+Description=Trigger Moshiro Podman auto-update immediately on check
+
+[Path]
+PathModified=%h/.local/share/containers/storage/volumes/moshiro-data/_data/.podman-update-trigger
+Unit=moshiro-auto-update.service
+
+[Install]
+WantedBy=default.target

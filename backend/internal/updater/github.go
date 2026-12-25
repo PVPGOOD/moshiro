@@ -40,13 +40,10 @@ func assetName(goos, goarch string) string {
 }
 
 func fetchLatestRelease(ctx context.Context, client *http.Client, endpoint string) (githubRelease, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
-	if err != nil {
-		return githubRelease{}, err
-	}
-	req.Header.Set("Accept", "application/vnd.github+json")
-	req.Header.Set("User-Agent", "moshiro-updater")
-	res, err := client.Do(req)
+	res, _, err := doGETWithMirror(ctx, client, endpoint, func(req *http.Request) {
+		req.Header.Set("Accept", "application/vnd.github+json")
+		req.Header.Set("User-Agent", "moshiro-updater")
+	})
 	if err != nil {
 		return githubRelease{}, err
 	}
@@ -66,13 +63,10 @@ func fetchPreviousRelease(ctx context.Context, client *http.Client, latestEndpoi
 		return githubRelease{}, false
 	}
 	listURL := strings.TrimSuffix(latestEndpoint, "/latest") + "?per_page=10"
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, listURL, nil)
-	if err != nil {
-		return githubRelease{}, false
-	}
-	req.Header.Set("Accept", "application/vnd.github+json")
-	req.Header.Set("User-Agent", "moshiro-updater")
-	res, err := client.Do(req)
+	res, _, err := doGETWithMirror(ctx, client, listURL, func(req *http.Request) {
+		req.Header.Set("Accept", "application/vnd.github+json")
+		req.Header.Set("User-Agent", "moshiro-updater")
+	})
 	if err != nil || res.StatusCode != http.StatusOK {
 		if res != nil {
 			res.Body.Close()
@@ -116,12 +110,9 @@ func findAsset(rel githubRelease, name string) (string, bool) {
 }
 
 func fetchExpectedChecksum(ctx context.Context, client *http.Client, url, targetAsset string) (string, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
-	if err != nil {
-		return "", err
-	}
-	req.Header.Set("User-Agent", "moshiro-updater")
-	res, err := client.Do(req)
+	res, _, err := doGETWithMirror(ctx, client, url, func(req *http.Request) {
+		req.Header.Set("User-Agent", "moshiro-updater")
+	})
 	if err != nil {
 		return "", err
 	}

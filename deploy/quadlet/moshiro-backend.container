@@ -6,6 +6,7 @@ Wants=network-online.target
 [Container]
 Image=ghcr.io/pvpgood/moshiro-backend:latest
 ContainerName=moshiro-backend
+AutoUpdate=registry
 Network=moshiro.network
 PublishPort=127.0.0.1:8080:8080
 Volume=moshiro-data.volume:/data

@@ -6,6 +6,7 @@ Wants=network-online.target
 [Container]
 Image=ghcr.io/pvpgood/moshiro-agent:latest
 ContainerName=moshiro-agent
+AutoUpdate=registry
 Network=moshiro.network
 Exec=-backend https://your-backend.example.com
 
