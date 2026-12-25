@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { BrowserRouter, Navigate, NavLink, Route, Routes, useLocation, useOutlet } from 'react-router'
 import { AnimatePresence, motion, MotionConfig } from 'motion/react'
@@ -9,7 +9,7 @@ import { SettingsPage } from './settings/SettingsPage'
 import { TrafficPage } from './traffic/TrafficPage'
 import { DevPage } from './dev/DevPage'
 import { AgentsPage } from './agents/AgentsPage'
-import { UpdateNoticeModal, checkAndUpdateSeenVersion, consumeJustUpdated, isUpdateNoticeMutedToday, type UpdateSummary } from './about/UpdateNoticeModal'
+import { UpdateNoticeModal, checkAndUpdateSeenVersion, consumeJustUpdated, isUpdateNoticeMutedToday, saveJustUpdated, type UpdateSummary } from './about/UpdateNoticeModal'
 import { Icon, type IconName } from './components'
 import { initTheme } from '@shared/theme'
 import { MOTION_CONFIG, pageMotion, tabIndicatorTransition } from '@shared/motion'
@@ -62,43 +62,82 @@ function AdminLayout({ member, onLogout }: { member: Member; onLogout: () => voi
     })
   }
 
+  const loadedVersionRef = useRef<string | null>(null)
+  const reloadingRef = useRef(false)
+
   useEffect(() => {
+    let active = true
     const controller = new AbortController()
-    api.adminHealth(controller.signal).then(res => {
-      if (res.build) {
-        setBuild(res.build)
-        console.info(`[moshiro] ${res.build.version} (${res.build.commit}, ${res.build.build_time})`)
-        const prevVersion = checkAndUpdateSeenVersion(res.build.version)
-        if (prevVersion && !isUpdateNoticeMutedToday()) {
-          api.updateStatus(controller.signal).then(snap => {
-            if (snap.release_notes) {
-              setNotice(cur => cur ?? {
-                fromVersion: prevVersion,
-                toVersion: res.build?.version || snap.current_version,
-                notes: snap.release_notes || snap.message || '',
-                categories: snap.changelog_categories,
-              })
-            } else {
-              api.checkUpdate().then(checked => {
-                setNotice(cur => cur ?? {
-                  fromVersion: prevVersion,
-                  toVersion: res.build?.version || checked.current_version,
-                  notes: checked.release_notes || checked.message || '版本已更新完成。',
-                  categories: checked.changelog_categories,
-                })
-              }).catch(() => {
-                setNotice(cur => cur ?? {
-                  fromVersion: prevVersion,
-                  toVersion: res.build?.version || '',
-                  notes: '版本已更新完成。',
-                })
-              })
-            }
-          }).catch(() => {})
+
+    async function fetchNotesForVersion(fromVersion: string, toVersion: string): Promise<UpdateSummary> {
+      try {
+        const snap = await api.updateStatus()
+        if (snap.release_notes) {
+          return {
+            fromVersion,
+            toVersion,
+            notes: snap.release_notes,
+            categories: snap.changelog_categories,
+          }
         }
+        const checked = await api.checkUpdate()
+        return {
+          fromVersion,
+          toVersion,
+          notes: checked.release_notes || checked.message || '版本已更新完成。',
+          categories: checked.changelog_categories,
+        }
+      } catch {
+        return { fromVersion, toVersion, notes: '版本已更新完成。' }
       }
-    }).catch(() => {})
-    return () => controller.abort()
+    }
+
+    async function verifyLiveVersion(initial: boolean) {
+      if (reloadingRef.current) return
+      try {
+        const res = await api.adminHealth(initial ? controller.signal : undefined)
+        if (!active || !res.build) return
+        setBuild(res.build)
+        const liveVersion = res.web_version || res.build.version
+        if (initial) {
+          console.info(`[moshiro] ${res.build.version} (${res.build.commit}, ${res.build.build_time})`)
+          loadedVersionRef.current = liveVersion
+          const prevSeen = checkAndUpdateSeenVersion(liveVersion)
+          if (prevSeen && !isUpdateNoticeMutedToday()) {
+            const summary = await fetchNotesForVersion(prevSeen, liveVersion)
+            if (active) setNotice(cur => cur ?? summary)
+          }
+          return
+        }
+        // Detect when the browser tab holds a cached older frontend while backend/web updated.
+        const loaded = loadedVersionRef.current
+        if (loaded && liveVersion && liveVersion !== 'dev' && loaded !== liveVersion) {
+          reloadingRef.current = true
+          const summary = await fetchNotesForVersion(loaded, liveVersion)
+          checkAndUpdateSeenVersion(liveVersion)
+          saveJustUpdated(summary)
+          window.location.reload()
+        }
+      } catch {}
+    }
+
+    void verifyLiveVersion(true)
+    const onFocus = () => void verifyLiveVersion(false)
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        void verifyLiveVersion(false)
+      }
+    }
+    const timer = window.setInterval(() => void verifyLiveVersion(false), 60_000)
+    window.addEventListener('focus', onFocus)
+    document.addEventListener('visibilitychange', onVisibility)
+    return () => {
+      active = false
+      controller.abort()
+      window.clearInterval(timer)
+      window.removeEventListener('focus', onFocus)
+      document.removeEventListener('visibilitychange', onVisibility)
+    }
   }, [])
 
   useEffect(() => {

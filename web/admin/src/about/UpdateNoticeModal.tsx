@@ -88,28 +88,38 @@ export function checkAndUpdateSeenVersion(currentVersion?: string): string | nul
 
 function fireCelebration() {
   if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return
-  const colors = ['#235c3d', '#58685b', '#a87c24', '#8fb39b']
+  const colors = ['#235c3d', '#4f7a62', '#a87c24', '#8fb39b', '#d9a441']
   void confetti({
-    particleCount: 42,
-    angle: 60,
-    spread: 58,
-    startVelocity: 36,
-    origin: { x: 0.18, y: 0.6 },
+    particleCount: 44,
+    angle: 62,
+    spread: 60,
+    startVelocity: 38,
+    origin: { x: 0.16, y: 0.62 },
     colors,
     zIndex: 9999,
   })
   void confetti({
-    particleCount: 42,
-    angle: 120,
-    spread: 58,
-    startVelocity: 36,
-    origin: { x: 0.82, y: 0.6 },
+    particleCount: 44,
+    angle: 118,
+    spread: 60,
+    startVelocity: 38,
+    origin: { x: 0.84, y: 0.62 },
     colors,
     zIndex: 9999,
   })
+  window.setTimeout(() => {
+    void confetti({
+      particleCount: 30,
+      spread: 76,
+      startVelocity: 30,
+      origin: { x: 0.5, y: 0.42 },
+      colors,
+      zIndex: 9999,
+    })
+  }, 160)
 }
 
-export function UpdateNoticeModal({ open, summary, celebrate, onClose }: {
+export function UpdateNoticeModal({ open, summary, celebrate = true, onClose }: {
   open: boolean
   summary: UpdateSummary | null
   celebrate?: boolean
@@ -121,7 +131,7 @@ export function UpdateNoticeModal({ open, summary, celebrate, onClose }: {
     if (!open || !celebrate) return
     const timer = window.setTimeout(() => {
       fireCelebration()
-    }, 180)
+    }, 140)
     return () => window.clearTimeout(timer)
   }, [open, celebrate])
 
@@ -136,7 +146,7 @@ export function UpdateNoticeModal({ open, summary, celebrate, onClose }: {
   const showTransition = Boolean(summary?.fromVersion && summary?.toVersion && summary.fromVersion !== summary.toVersion)
 
   return (
-    <Modal open={open && summary !== null} title="更新说明" onClose={handleClose}>
+    <Modal open={open && summary !== null} title="更新说明" size="wide" onClose={handleClose}>
       {summary && (
         <div className="update-notice">
           <div className="update-version-header">
@@ -152,7 +162,7 @@ export function UpdateNoticeModal({ open, summary, celebrate, onClose }: {
               </div>
             )}
             <span className="update-version-caption">
-              {celebrate ? '已更新完成' : '本次版本亮点'}
+              {showTransition ? '版本已更新' : '本次版本亮点'}
             </span>
           </div>
           <div className="update-notes-single">

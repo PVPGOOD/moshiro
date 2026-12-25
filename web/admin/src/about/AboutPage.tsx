@@ -25,10 +25,12 @@ export function AboutPage() {
     update,
     logs,
     logsLoading,
+    policySaving,
     busy,
     error,
     runAction,
     refreshLogs,
+    saveMirrorPolicy,
   } = useUpdateController(section === 'update')
 
   function selectSection(next: Section) {
@@ -79,8 +81,10 @@ export function AboutPage() {
                   busy={busy}
                   logs={logs}
                   logsLoading={logsLoading}
+                  policySaving={policySaving}
                   onAction={kind => void runAction(kind)}
                   onRefreshLogs={() => void refreshLogs()}
+                  onSaveMirrorPolicy={saveMirrorPolicy}
                 />
               </motion.div>
             )}

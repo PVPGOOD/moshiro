@@ -21,8 +21,10 @@ export function UpdateSection({
   busy,
   logs,
   logsLoading,
+  policySaving,
   onAction,
   onRefreshLogs,
+  onSaveMirrorPolicy,
 }: {
   currentVersion?: string
   update: UpdateSnapshot | null
@@ -30,14 +32,26 @@ export function UpdateSection({
   busy: UpdateAction | null
   logs?: UpdateLogsResponse | null
   logsLoading?: boolean
+  policySaving?: boolean
   onAction: (action: UpdateAction) => void
   onRefreshLogs?: () => void
+  onSaveMirrorPolicy?: (input: { policy: string; mirror?: string; github_mirror?: string }) => Promise<boolean>
 }) {
   const [silentUpdate, setSilentUpdate] = useState(() => {
     try { return localStorage.getItem('moshiro_silent_update') === '1' } catch { return false }
   })
   const [notesOpen, setNotesOpen] = useState(false)
   const [logsOpen, setLogsOpen] = useState(false)
+  const [pullPolicy, setPullPolicy] = useState(update?.container_pull_policy || 'auto')
+  const [containerMirror, setContainerMirror] = useState(update?.container_mirror || 'docker.qwq.lu')
+  const [githubMirror, setGithubMirror] = useState(update?.github_mirror ?? 'https://gh.qwq.lu/')
+  const [policySaved, setPolicySaved] = useState(false)
+
+  useEffect(() => {
+    if (update?.container_pull_policy) setPullPolicy(update.container_pull_policy)
+    if (update?.container_mirror !== undefined) setContainerMirror(update.container_mirror)
+    if (update?.github_mirror !== undefined) setGithubMirror(update.github_mirror)
+  }, [update?.container_pull_policy, update?.container_mirror, update?.github_mirror])
 
   useEffect(() => {
     if (update?.state === 'failed' && !logsOpen) {
@@ -223,8 +237,79 @@ export function UpdateSection({
             notes: update?.release_notes || update?.message || '暂无更新说明。',
             categories: update?.changelog_categories,
           }}
+          celebrate
           onClose={() => setNotesOpen(false)}
         />
+
+        <div className="about-mirror-block">
+          <div className="about-mirror-head">
+            <div>
+              <strong>更新源与镜像加速</strong>
+              <p className="about-hint">
+                {containerMode
+                  ? '配置 GitHub 更新镜像与容器加速源（同时覆盖 Backend 与 Agent 镜像拉取）。'
+                  : '配置 GitHub 更新镜像兜底（填 off 可关闭加速仅直连）。'}
+              </p>
+            </div>
+            <button
+              type="button"
+              className="button secondary"
+              disabled={Boolean(policySaving) || !onSaveMirrorPolicy}
+              onClick={() => {
+                if (!onSaveMirrorPolicy) return
+                setPolicySaved(false)
+                void onSaveMirrorPolicy({
+                  policy: pullPolicy,
+                  mirror: containerMirror.trim(),
+                  github_mirror: githubMirror.trim() || 'off',
+                }).then(ok => {
+                  if (ok) {
+                    setPolicySaved(true)
+                    window.setTimeout(() => setPolicySaved(false), 2500)
+                  }
+                })
+              }}
+            >
+              {policySaving ? '保存中…' : policySaved ? '已保存' : '保存配置'}
+            </button>
+          </div>
+          <div className="about-mirror-grid">
+            <label className="field">
+              <span>GitHub 更新镜像</span>
+              <input
+                type="text"
+                value={githubMirror}
+                placeholder="https://gh.qwq.lu/（填 off 关闭）"
+                onChange={e => setGithubMirror(e.target.value)}
+              />
+            </label>
+            {containerMode && (
+              <>
+                <label className="field">
+                  <span>容器拉取策略</span>
+                  <select value={pullPolicy} onChange={e => setPullPolicy(e.target.value)}>
+                    {(update?.container_pull_policy_options ?? [
+                      { code: 'auto', label: '直连优先 + 镜像兜底' },
+                      { code: 'mirror', label: '镜像优先 + 直连兜底' },
+                      { code: 'direct', label: '仅直连官方源' },
+                    ]).map(opt => (
+                      <option key={opt.code} value={opt.code}>{opt.label}</option>
+                    ))}
+                  </select>
+                </label>
+                <label className="field">
+                  <span>容器加速镜像（Backend / Agent）</span>
+                  <input
+                    type="text"
+                    value={containerMirror}
+                    placeholder="docker.qwq.lu"
+                    onChange={e => setContainerMirror(e.target.value)}
+                  />
+                </label>
+              </>
+            )}
+          </div>
+        </div>
 
         <div className="about-policy-row">
           <div>
