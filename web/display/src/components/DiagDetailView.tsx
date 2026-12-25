@@ -1,6 +1,11 @@
 import { motion } from 'motion/react'
 import { sectionMotion } from '@shared/motion'
-import { TelemetryChart, TimeWindowScrubber, type ChartMode, type TimeRange } from '../charts'
+import {
+  TelemetryChart,
+  TimeWindowControl,
+  type TimeRange,
+  type TimeSelection,
+} from '../charts'
 import { DisplayIcon } from '../Icon'
 import type { DiagHistoryResponse } from '../types'
 
@@ -8,10 +13,9 @@ type Props = {
   diagId: number
   history: DiagHistoryResponse | null
   loading: boolean
-  timeRange: TimeRange
-  onTimeRangeChange: (r: TimeRange) => void
-  chartMode: ChartMode
-  onChartModeChange: (m: ChartMode) => void
+  timeSelection: TimeSelection
+  onTimeSelectionChange: (s: TimeSelection) => void
+  resolvedRange: TimeRange
   onBack: () => void
 }
 
@@ -19,12 +23,13 @@ export function DiagDetailView({
   diagId,
   history,
   loading,
-  timeRange,
-  onTimeRangeChange,
-  chartMode,
-  onChartModeChange,
+  timeSelection,
+  onTimeSelectionChange,
+  resolvedRange,
   onBack,
 }: Props) {
+  const effectiveRange = resolvedRange
+
   return (
     <motion.div key={`diag-${diagId}`} {...sectionMotion} className="canvas-stack">
       <header className="detail-hero-card">
@@ -47,11 +52,6 @@ export function DiagDetailView({
               )}
             </div>
           </div>
-          <div className="segmented" role="group" aria-label="图表形态">
-            {([['both', '折线+点'], ['line', '折线'], ['dots', '点状']] as const).map(([m, label]) => (
-              <button key={m} type="button" aria-pressed={chartMode === m} onClick={() => onChartModeChange(m)}>{label}</button>
-            ))}
-          </div>
         </div>
         {history && (
           <div className="detail-hero-meta">
@@ -64,26 +64,36 @@ export function DiagDetailView({
         )}
       </header>
 
-      <TimeWindowScrubber
-        range={timeRange}
-        onChange={onTimeRangeChange}
-        activityTimestamps={(history?.series ?? []).map(b => b.ts)}
-        activeDays={history?.active_days}
-      />
-
       {loading && !history ? (
         <div className="empty-card"><span>加载单测历史趋势…</span></div>
       ) : history ? (
         <>
-          <TelemetryChart
-            title={`${history.task.kind_label} 延迟趋势`}
-            icon="radar"
-            unit="ms"
-            points={(history.series ?? []).map(b => ({ ts: b.ts, avg: b.latency_ms }))}
-            range={timeRange}
-            color="#2d55a6"
-            mode={chartMode}
-          />
+          <div className="telemetry-panel">
+            <div className="telemetry-chart-stage">
+              <TelemetryChart
+                title={`${history.task.kind_label} 延迟趋势`}
+                icon="radar"
+                unit="ms"
+                points={(history.series ?? []).map(b => ({ ts: b.ts, avg: b.latency_ms }))}
+                range={effectiveRange}
+                stepSec={history.step_sec}
+                color="#2d55a6"
+                showPeakBands
+              />
+            </div>
+            <div className="telemetry-scrubber-dock">
+              <TimeWindowControl
+                selection={timeSelection}
+                onChange={onTimeSelectionChange}
+                activeDays={history.active_days}
+                stepSec={history.step_sec}
+                showPeaks
+                allowSeconds={false}
+                minMinute={Math.max(1, Math.ceil((history.task.interval_sec || 60) / 60))}
+                title="探测窗口"
+              />
+            </div>
+          </div>
 
           {history.latest?.pmtu && (
             <section className="surface-section">

@@ -1,15 +1,15 @@
-import { useMemo } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { motion } from 'motion/react'
-import { sectionMotion } from '@shared/motion'
+import { sectionMotion, tabIndicatorTransition } from '@shared/motion'
 import {
   formatBytesRate,
   NetTrafficChart,
   TelemetryChart,
-  TimeWindowScrubber,
-  type ChartMode,
+  TimeWindowControl,
   type NetRatePoint,
   type SeriesPoint,
   type TimeRange,
+  type TimeSelection,
 } from '../charts'
 import { formatBootTime, formatBytes, formatOSLabel, formatUptimeFull, meterTone, relativeTime } from '../format'
 import { DisplayIcon, type DisplayIconName } from '../Icon'
@@ -20,10 +20,9 @@ type Props = {
   node: PublicNode
   history: NodeHistoryResponse | null
   loading: boolean
-  timeRange: TimeRange
-  onTimeRangeChange: (r: TimeRange) => void
-  chartMode: ChartMode
-  onChartModeChange: (m: ChartMode) => void
+  timeSelection: TimeSelection
+  onTimeSelectionChange: (s: TimeSelection) => void
+  resolvedRange: TimeRange
   category: NodeMetricCategory
   onCategoryChange: (c: NodeMetricCategory) => void
   relatedTasks: PublicTask[]
@@ -42,14 +41,23 @@ type CategoryEntry = {
   percent?: number
 }
 
+type LiveSample = {
+  ts: number
+  cpu?: number
+  mem?: number
+  disk?: number
+  proc?: number
+  rxBps: number
+  txBps: number
+}
+
 export function NodeDetailView({
   node,
   history,
   loading,
-  timeRange,
-  onTimeRangeChange,
-  chartMode,
-  onChartModeChange,
+  timeSelection,
+  onTimeSelectionChange,
+  resolvedRange,
   category,
   onCategoryChange,
   relatedTasks,
@@ -58,9 +66,13 @@ export function NodeDetailView({
   onOpenTask,
   onOpenDiag,
 }: Props) {
+  const [liveSamples, setLiveSamples] = useState<LiveSample[]>([])
+  const t = node.telemetry
+  const [liveUptimeSec, setLiveUptimeSec] = useState<number | undefined>(t?.host_uptime_sec)
+  const lastSyncRef = useRef<number>(0)
+
   const categories = useMemo<CategoryEntry[]>(() => {
     const f = history?.fields ?? { cpu: true, memory: true, disk: true, network: true, process: false }
-    const t = node.telemetry
     const out: CategoryEntry[] = []
     if (f.cpu) {
       out.push({
@@ -111,30 +123,144 @@ export function NodeDetailView({
       })
     }
     return out
-  }, [history?.fields, node.telemetry])
+  }, [history?.fields, t])
 
   const effectiveCat: NodeMetricCategory = categories.some(c => c.id === category) ? category : (categories[0]?.id ?? 'cpu')
 
-  const series = useMemo(() => {
-    const pts = history?.points ?? []
+  useEffect(() => {
+    setLiveSamples([])
+    lastSyncRef.current = 0
+  }, [node.name])
+
+  useEffect(() => {
+    if (!t) return
+    const incoming: LiveSample[] = []
+    if (t.recent_ticks && t.recent_ticks.length > 0) {
+      for (const tk of t.recent_ticks) {
+        if (!Number.isFinite(tk.ts) || tk.ts <= 0) continue
+        incoming.push({
+          ts: tk.ts,
+          cpu: tk.cpu,
+          mem: tk.mem,
+          disk: tk.disk,
+          proc: tk.proc,
+          rxBps: tk.rx ?? 0,
+          txBps: tk.tx ?? 0,
+        })
+      }
+    } else {
+      const ts = t.collected_at ? Math.floor(new Date(t.collected_at).getTime() / 1000) : Math.floor(Date.now() / 1000)
+      if (Number.isFinite(ts) && ts > 0) {
+        incoming.push({
+          ts,
+          cpu: t.cpu_percent,
+          mem: t.mem_percent,
+          disk: t.disk_percent,
+          proc: t.process_count,
+          rxBps: t.net_rx_bytes_per_sec ?? 0,
+          txBps: t.net_tx_bytes_per_sec ?? 0,
+        })
+      }
+    }
+    if (incoming.length === 0) return
+    setLiveSamples(prev => {
+      const byTS = new Map<number, LiveSample>()
+      for (const s of prev) byTS.set(s.ts, s)
+      for (const s of incoming) byTS.set(s.ts, s)
+      const merged = [...byTS.values()].sort((a, b) => a.ts - b.ts)
+      return merged.length > 600 ? merged.slice(merged.length - 600) : merged
+    })
+  }, [node.name, t?.collected_at, t?.cpu_percent, t?.mem_percent, t?.disk_percent, t?.net_rx_bytes_per_sec, t?.net_tx_bytes_per_sec, t?.recent_ticks])
+
+  useEffect(() => {
+    if (t?.host_uptime_sec === undefined) {
+      setLiveUptimeSec(undefined)
+      return
+    }
+    const now = Date.now()
+    if (lastSyncRef.current === 0 || now - lastSyncRef.current >= 30000) {
+      setLiveUptimeSec(t.host_uptime_sec)
+      lastSyncRef.current = now
+    }
+  }, [node.name, t?.host_boot_time, t?.host_uptime_sec])
+
+  useEffect(() => {
+    lastSyncRef.current = 0
+  }, [node.name, t?.host_boot_time])
+
+  useEffect(() => {
+    if (liveUptimeSec === undefined) return
+    const timer = window.setInterval(() => {
+      setLiveUptimeSec(prev => (prev === undefined ? undefined : prev + 1))
+    }, 1000)
+    return () => window.clearInterval(timer)
+  }, [liveUptimeSec === undefined])
+
+  // Blend persisted backend history with newly arrived SSE samples for short live windows (<= 30m).
+  const isLiveTail = timeSelection.mode === 'recent' && timeSelection.windowSec <= 1800
+
+  const { activeRange, activeStepSec, series } = useMemo(() => {
+    const backendPts = history?.points ?? []
+    const backendStep = history?.step_sec ?? 60
+
     const cpu: SeriesPoint[] = []
     const mem: SeriesPoint[] = []
     const disk: SeriesPoint[] = []
     const net: NetRatePoint[] = []
     const proc: SeriesPoint[] = []
-    for (const p of pts) {
+
+    let lastTS = 0
+    for (const p of backendPts) {
+      if (p.ts > lastTS) lastTS = p.ts
       if (p.cpu_avg !== undefined) cpu.push({ ts: p.ts, avg: p.cpu_avg, min: p.cpu_min, max: p.cpu_max })
       if (p.mem_avg !== undefined) mem.push({ ts: p.ts, avg: p.mem_avg, min: p.mem_min, max: p.mem_max })
       if (p.disk_avg !== undefined) disk.push({ ts: p.ts, avg: p.disk_avg, min: p.disk_min, max: p.disk_max })
       if (p.net_rx_avg_bps !== undefined || p.net_tx_avg_bps !== undefined) {
-        net.push({ ts: p.ts, rxBps: p.net_rx_avg_bps ?? 0, txBps: p.net_tx_avg_bps ?? 0 })
+        net.push({
+          ts: p.ts,
+          rxBps: p.net_rx_avg_bps ?? 0,
+          txBps: p.net_tx_avg_bps ?? 0,
+          rxMaxBps: p.net_rx_max_bps,
+          txMaxBps: p.net_tx_max_bps,
+        })
       }
       if (p.process_avg !== undefined) proc.push({ ts: p.ts, avg: p.process_avg, max: p.process_max })
     }
-    return { cpu, mem, disk, net, proc, timestamps: pts.map(p => p.ts) }
-  }, [history])
 
-  const t = node.telemetry
+    let range = resolvedRange
+    let step = backendStep
+
+    if (isLiveTail && timeSelection.mode === 'recent') {
+      const latestLiveTS = liveSamples.length > 0 ? liveSamples[liveSamples.length - 1].ts : 0
+      const nowSec = Math.max(latestLiveTS, lastTS, Math.floor(Date.now() / 1000))
+      const fromTS = nowSec - timeSelection.windowSec
+      range = { from: fromTS, to: nowSec }
+      if (timeSelection.windowSec <= 90) step = 1
+      else if (timeSelection.windowSec <= 300) step = 3
+
+      // Append live SSE samples strictly newer than persisted backend points (or use them when backend is warming up).
+      for (const s of liveSamples) {
+        if (s.ts < fromTS || s.ts <= lastTS) continue
+        if (s.cpu !== undefined) cpu.push({ ts: s.ts, avg: s.cpu })
+        if (s.mem !== undefined) mem.push({ ts: s.ts, avg: s.mem })
+        if (s.disk !== undefined) disk.push({ ts: s.ts, avg: s.disk })
+        net.push({ ts: s.ts, rxBps: s.rxBps, txBps: s.txBps })
+        if (s.proc !== undefined) proc.push({ ts: s.ts, avg: s.proc })
+      }
+    }
+
+    return {
+      activeRange: range,
+      activeStepSec: step,
+      series: {
+        cpu: cpu.filter(p => p.ts >= range.from - step && p.ts <= range.to + 5),
+        mem: mem.filter(p => p.ts >= range.from - step && p.ts <= range.to + 5),
+        disk: disk.filter(p => p.ts >= range.from - step && p.ts <= range.to + 5),
+        net: net.filter(p => p.ts >= range.from - step && p.ts <= range.to + 5),
+        proc: proc.filter(p => p.ts >= range.from - step && p.ts <= range.to + 5),
+      },
+    }
+  }, [history, liveSamples, isLiveTail, timeSelection, resolvedRange])
 
   return (
     <motion.div key={`node-${node.name}`} {...sectionMotion} className="canvas-stack">
@@ -167,8 +293,8 @@ export function NodeDetailView({
               {t.host_boot_time && (
                 <span><DisplayIcon name="power" size={13} />开机 <strong className="mono">{formatBootTime(t.host_boot_time)}</strong></span>
               )}
-              {t.host_uptime_sec !== undefined && (
-                <span><DisplayIcon name="schedule" size={13} />运行 <strong className="mono">{formatUptimeFull(t.host_uptime_sec)}</strong></span>
+              {liveUptimeSec !== undefined && (
+                <span><DisplayIcon name="schedule" size={13} />运行 <strong className="mono">{formatUptimeFull(liveUptimeSec)}</strong></span>
               )}
               {(t.net_tx_total_bytes !== undefined || t.net_rx_total_bytes !== undefined) && (
                 <span>
@@ -197,50 +323,69 @@ export function NodeDetailView({
                       className={active ? 'metric-tab is-active' : 'metric-tab'}
                       onClick={() => onCategoryChange(cat.id)}
                     >
-                      <DisplayIcon name={cat.icon} size={14} />
-                      <span>{cat.label}</span>
+                      {active && (
+                        <motion.span
+                          layoutId="node-metric-tab-pill"
+                          className="metric-tab-bg"
+                          transition={tabIndicatorTransition}
+                        />
+                      )}
+                      <span className="metric-tab-inner">
+                        <DisplayIcon name={cat.icon} size={14} />
+                        <span>{cat.label}</span>
+                      </span>
                     </button>
                   )
                 })}
               </div>
 
-              <div className="segmented" role="group" aria-label="图表形态">
-                {([['both', '折线+点'], ['line', '折线'], ['dots', '点状']] as const).map(([m, label]) => (
-                  <button key={m} type="button" aria-pressed={chartMode === m} onClick={() => onChartModeChange(m)}>{label}</button>
-                ))}
-              </div>
+              <span className="panel-status-pill">
+                {isLiveTail ? (
+                  <>
+                    <span className="twc-live-dot" aria-hidden="true" />
+                    <span>实时更新</span>
+                  </>
+                ) : (
+                  <span>历史聚合</span>
+                )}
+              </span>
             </div>
 
             <div className="telemetry-chart-stage">
-              {loading && !history ? (
+              {loading && !history && !isLiveTail ? (
                 <p className="muted-note">加载历史指标…</p>
               ) : (
                 <>
                   {effectiveCat === 'cpu' && (
-                    <TelemetryChart title="CPU 使用率" icon="cpu" unit="%" points={series.cpu} range={timeRange} color="#262626" mode={chartMode} fixedMax={100} />
+                    <TelemetryChart title="CPU 使用率" icon="cpu" unit="%" points={series.cpu} range={activeRange} stepSec={activeStepSec} color="#262626" fixedMax={100} />
                   )}
                   {effectiveCat === 'memory' && (
-                    <TelemetryChart title="内存 (RAM) 占用" icon="memory" unit="%" points={series.mem} range={timeRange} color="#2d55a6" mode={chartMode} fixedMax={100} />
+                    <TelemetryChart title="内存 (RAM) 占用" icon="memory" unit="%" points={series.mem} range={activeRange} stepSec={activeStepSec} color="#2d55a6" fixedMax={100} />
                   )}
                   {effectiveCat === 'disk' && (
-                    <TelemetryChart title="存储 (磁盘) 占用" icon="storage" unit="%" points={series.disk} range={timeRange} color="#226344" mode={chartMode} fixedMax={100} />
+                    <TelemetryChart title="存储 (磁盘) 占用" icon="storage" unit="%" points={series.disk} range={activeRange} stepSec={activeStepSec} color="#226344" fixedMax={100} />
                   )}
                   {effectiveCat === 'network' && (
-                    <NetTrafficChart points={series.net} range={timeRange} mode={chartMode} />
+                    <NetTrafficChart points={series.net} range={activeRange} stepSec={activeStepSec} showPeakBands={timeSelection.mode === 'history' || timeSelection.windowSec >= 21600} />
                   )}
                   {effectiveCat === 'process' && (
-                    <TelemetryChart title="系统进程数" icon="layers" unit="" points={series.proc} range={timeRange} color="#7a5311" mode={chartMode} />
+                    <TelemetryChart title="系统进程数" icon="layers" unit="" points={series.proc} range={activeRange} stepSec={activeStepSec} color="#7a5311" />
                   )}
                 </>
               )}
             </div>
 
             <div className="telemetry-scrubber-dock">
-              <TimeWindowScrubber
-                range={timeRange}
-                onChange={onTimeRangeChange}
-                activityTimestamps={series.timestamps}
+              <TimeWindowControl
+                selection={timeSelection}
+                onChange={onTimeSelectionChange}
                 activeDays={history?.active_days}
+                stepSec={activeStepSec}
+                showPeaks={effectiveCat === 'network'}
+                isLive={isLiveTail}
+                allowSeconds
+                minMinute={1}
+                title="采样窗口"
               />
             </div>
           </div>
