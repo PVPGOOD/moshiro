@@ -24,9 +24,11 @@ docker compose -f deploy/compose/compose.yaml --profile agent up -d
 单元文件：[deploy/quadlet/](../deploy/quadlet/)
 
 ```sh
-cp deploy/quadlet/moshiro-*.container deploy/quadlet/moshiro-data.volume ~/.config/containers/systemd/
+cp deploy/quadlet/moshiro-*.container deploy/quadlet/moshiro-data.volume deploy/quadlet/moshiro.network ~/.config/containers/systemd/
 systemctl --user daemon-reload
 systemctl --user start moshiro-backend.service
 ```
 
 如需运行 Agent，先编辑 `moshiro-agent.container` 中的 `-backend` 地址，再启动 `moshiro-agent.service`。
+
+Quadlet 使用启用 IPv4 和 IPv6 的 Podman 网络。Agent 上报公网 IPv6 仍需要宿主机有可用的 IPv6 出站连接。升级已有部署时，复制新版单元后执行 `systemctl --user daemon-reload`，再重启已运行的 Moshiro 服务以接入新网络。

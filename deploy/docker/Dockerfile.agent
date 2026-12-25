@@ -1,5 +1,5 @@
 FROM gcr.io/distroless/static-debian12:nonroot
 ARG TARGETARCH
-COPY dist/bin/linux-${TARGETARCH}/moshiro-agent /moshiro-agent
+COPY --chmod=0755 dist/bin/linux-${TARGETARCH}/moshiro-agent /moshiro-agent
 USER nonroot:nonroot
 ENTRYPOINT ["/moshiro-agent"]
