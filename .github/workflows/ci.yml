@@ -2,18 +2,125 @@ name: CI/CD
 
 on:
   pull_request:
-    types: [opened, synchronize, reopened, edited, ready_for_review]
+    types: [opened, synchronize, reopened, ready_for_review]
   push:
     branches: [main]
     tags: ['v*']
   workflow_dispatch:
 
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+
 permissions:
   contents: read
 
 jobs:
+  changes:
+    name: Detect changes
+    runs-on: ubuntu-latest
+    outputs:
+      go: ${{ steps.detect.outputs.go }}
+      has_web: ${{ steps.detect.outputs.has_web }}
+      web_apps: ${{ steps.detect.outputs.web_apps }}
+      release_scope: ${{ steps.detect.outputs.release_scope }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: detect
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PUSH_BEFORE: ${{ github.event.before }}
+        run: |
+          set -euo pipefail
+          run_go="false"
+          run_display="false"
+          run_admin="false"
+          release_scope="full"
+
+          if [[ "$EVENT_NAME" == "workflow_dispatch" ]]; then
+            run_go="true"
+            run_display="true"
+            run_admin="true"
+          elif [[ "$EVENT_NAME" == "push" && "$REF_NAME" == refs/tags/v* ]]; then
+            # main CI already verified Go tests; tag builds package web-only or full release by diffing previous v* tag.
+            run_go="false"
+            run_display="true"
+            run_admin="true"
+            prev_tag=$(git describe --tags --abbrev=0 --match 'v*' HEAD^ 2>/dev/null || true)
+            if [[ -n "$prev_tag" ]]; then
+              changed=$(git diff --name-only "$prev_tag..HEAD")
+              if ! printf '%s\n' "$changed" | grep -Eq '^(go\.mod|go\.sum|internal/|backend/|agent/|deploy/docker/|\.github/scripts/package-release\.sh)'; then
+                release_scope="web"
+              fi
+            fi
+          else
+            changed=""
+            if [[ "$EVENT_NAME" == "pull_request" && -n "$PR_BASE_SHA" ]] && git cat-file -e "$PR_BASE_SHA^{commit}" 2>/dev/null; then
+              changed=$(git diff --name-only "$PR_BASE_SHA...HEAD")
+            elif [[ "$EVENT_NAME" == "push" && -n "$PUSH_BEFORE" && "$PUSH_BEFORE" != "0000000000000000000000000000000000000000" ]] && git cat-file -e "$PUSH_BEFORE^{commit}" 2>/dev/null; then
+              changed=$(git diff --name-only "$PUSH_BEFORE..HEAD")
+            else
+              run_go="true"
+              run_display="true"
+              run_admin="true"
+            fi
+
+            if [[ -n "$changed" ]]; then
+              if printf '%s\n' "$changed" | grep -Eq '^(\.github/workflows/ci\.yml|\.github/scripts/)'; then
+                run_go="true"
+                run_display="true"
+                run_admin="true"
+              else
+                if printf '%s\n' "$changed" | grep -Eq '^(go\.mod|go\.sum|internal/|backend/|agent/|deploy/docker/)'; then
+                  run_go="true"
+                fi
+                if printf '%s\n' "$changed" | grep -Eq '^web/(display|shared)/'; then
+                  run_display="true"
+                fi
+                if printf '%s\n' "$changed" | grep -Eq '^web/(admin|shared)/'; then
+                  run_admin="true"
+                fi
+              fi
+            fi
+          fi
+
+          apps="[]"
+          has_web="false"
+          if [[ "$run_display" == "true" && "$run_admin" == "true" ]]; then
+            apps='["display","admin"]'
+            has_web="true"
+          elif [[ "$run_display" == "true" ]]; then
+            apps='["display"]'
+            has_web="true"
+          elif [[ "$run_admin" == "true" ]]; then
+            apps='["admin"]'
+            has_web="true"
+          fi
+
+          echo "go=$run_go" >> "$GITHUB_OUTPUT"
+          echo "has_web=$has_web" >> "$GITHUB_OUTPUT"
+          echo "web_apps=$apps" >> "$GITHUB_OUTPUT"
+          echo "release_scope=$release_scope" >> "$GITHUB_OUTPUT"
+          echo "Detected: go=$run_go has_web=$has_web web_apps=$apps release_scope=$release_scope"
+      - name: Check changelog and release notes
+        shell: bash
+        run: |
+          if [[ "${{ github.event_name }}" == "push" && "${{ github.ref }}" == refs/tags/v* ]]; then
+            bash .github/scripts/check-changelog.sh "${{ github.ref_name }}"
+          else
+            bash .github/scripts/check-changelog.sh
+          fi
+
   go:
     name: Go (${{ matrix.os }})
+    needs: [changes]
+    if: needs.changes.outputs.go == 'true'
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -87,11 +194,13 @@ jobs:
 
   web:
     name: Web ${{ matrix.app }}
+    needs: [changes]
+    if: needs.changes.outputs.has_web == 'true'
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
-        app: [display, admin]
+        app: ${{ fromJson(needs.changes.outputs.web_apps) }}
     defaults:
       run:
         working-directory: web/${{ matrix.app }}
@@ -116,9 +225,9 @@ jobs:
           if-no-files-found: error
 
   package:
-    name: Package release
-    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')
-    needs: [go, web]
+    name: Package release (${{ needs.changes.outputs.release_scope }})
+    if: ${{ !failure() && !cancelled() && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/') }}
+    needs: [changes, go, web]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -128,15 +237,18 @@ jobs:
       - name: Verify release commit
         run: git merge-base --is-ancestor HEAD origin/main
       - uses: actions/setup-go@v7
+        if: needs.changes.outputs.release_scope == 'full'
         with:
           go-version-file: go.mod
           cache: false
       - name: Resolve Go cache paths
+        if: needs.changes.outputs.release_scope == 'full'
         id: go-env
         run: |
           echo "gocache=$(go env GOCACHE)" >> "$GITHUB_OUTPUT"
           echo "gomodcache=$(go env GOMODCACHE)" >> "$GITHUB_OUTPUT"
       - name: Cache Go cross-build intermediates
+        if: needs.changes.outputs.release_scope == 'full'
         uses: actions/cache@v6
         with:
           path: |
@@ -155,7 +267,14 @@ jobs:
           name: web-admin-dist
           path: web/admin/dist
       - name: Build release packages
-        run: bash .github/scripts/package-release.sh "$GITHUB_REF_NAME"
+        env:
+          RELEASE_SCOPE: ${{ needs.changes.outputs.release_scope }}
+        run: |
+          if [[ "$RELEASE_SCOPE" == "web" ]]; then
+            bash .github/scripts/package-release.sh "$GITHUB_REF_NAME" --web-only
+          else
+            bash .github/scripts/package-release.sh "$GITHUB_REF_NAME"
+          fi
       - uses: actions/upload-artifact@v7
         with:
           name: release-packages
@@ -166,6 +285,7 @@ jobs:
           retention-days: 1
           if-no-files-found: error
       - uses: actions/upload-artifact@v7
+        if: needs.changes.outputs.release_scope == 'full'
         with:
           name: linux-binaries
           path: dist/bin/linux-*/*
@@ -174,7 +294,8 @@ jobs:
 
   release:
     name: Publish GitHub Release
-    needs: package
+    if: ${{ !failure() && !cancelled() && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/') }}
+    needs: [changes, package]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -192,17 +313,21 @@ jobs:
       - name: Generate release notes
         env:
           GH_REPO: ${{ github.repository }}
-        run: bash .github/scripts/release-notes.sh "$GITHUB_REF_NAME" > dist/release-notes.md
+          RELEASE_SCOPE: ${{ needs.changes.outputs.release_scope }}
+        run: bash .github/scripts/release-notes.sh "$GITHUB_REF_NAME" "$GH_REPO" "$RELEASE_SCOPE" > dist/release-notes.md
       - name: Publish release
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-        run: gh release create "$GITHUB_REF_NAME" --verify-tag --notes-file dist/release-notes.md dist/*.tar.gz dist/*.zip dist/SHA256SUMS
+        run: |
+          shopt -s nullglob
+          assets=(dist/*.tar.gz dist/*.zip dist/SHA256SUMS)
+          gh release create "$GITHUB_REF_NAME" --verify-tag --notes-file dist/release-notes.md "${assets[@]}"
 
   container:
     name: Publish container (${{ matrix.component }})
-    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')
-    needs: [package]
+    if: ${{ !failure() && !cancelled() && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/') && needs.changes.outputs.release_scope == 'full' }}
+    needs: [changes, package]
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -253,7 +378,7 @@ jobs:
 
   cleanup:
     name: Cleanup workflow artifacts
-    if: ${{ success() && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/') }}
+    if: ${{ !failure() && !cancelled() && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/') }}
     needs: [release, container]
     runs-on: ubuntu-latest
     permissions:
