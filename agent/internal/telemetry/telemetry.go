@@ -9,6 +9,23 @@ import (
 	"time"
 )
 
+const (
+	diskRefreshTTL  = 30 * time.Second
+	procRefreshTTL  = 15 * time.Second
+	ifFamRefreshTTL = 60 * time.Second
+)
+
+// Tick is a compact 1-second telemetry sample batched in heartbeats for sub-3s resolution at minimal bandwidth.
+type Tick struct {
+	TS               int64   `json:"ts"`
+	CPUPercent       float64 `json:"cpu"`
+	MemPercent       float64 `json:"mem"`
+	DiskPercent      float64 `json:"disk"`
+	ProcessCount     int     `json:"proc,omitempty"`
+	NetRxBytesPerSec uint64  `json:"rx"`
+	NetTxBytesPerSec uint64  `json:"tx"`
+}
+
 // Snapshot matches backend agent.Telemetry.
 type Snapshot struct {
 	CPUCores         int     `json:"cpu_cores"`
@@ -60,12 +77,25 @@ type Collector struct {
 	prevCPU   cpuSample
 	prevNet   netSample
 	pubIP     *publicIPCache
+
+	osName    string
+	diskPath  string
+	diskTotal uint64
+	diskUsed  uint64
+	diskPct   float64
+	diskAt    time.Time
+	procCount int
+	procAt    time.Time
+	hasV4     bool
+	hasV6     bool
+	ifFamAt   time.Time
 }
 
 func NewCollector() *Collector {
 	c := &Collector{
 		startedAt: time.Now(),
 		pubIP:     newPublicIPCache(),
+		osName:    readOSName(),
 	}
 	if s, ok := readCPUSample(); ok {
 		c.prevCPU = s
@@ -76,12 +106,7 @@ func NewCollector() *Collector {
 	return c
 }
 
-func (c *Collector) Collect() Snapshot {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-
-	now := time.Now()
-	var cpuPct float64
+func (c *Collector) sampleFastLocked(now time.Time) (cpuPct, memPct float64, memTotal, memUsed, rxBps, txBps, rxTotal, txTotal uint64) {
 	if cur, ok := readCPUSample(); ok {
 		if c.prevCPU.valid && cur.total > c.prevCPU.total {
 			dTotal := cur.total - c.prevCPU.total
@@ -102,7 +127,6 @@ func (c *Collector) Collect() Snapshot {
 		c.prevCPU = cur
 	}
 
-	var rxBps, txBps, rxTotal, txTotal uint64
 	if rx, tx, ok := readNetBytes(); ok {
 		rxTotal, txTotal = rx, tx
 		if c.prevNet.valid {
@@ -119,17 +143,50 @@ func (c *Collector) Collect() Snapshot {
 		c.prevNet = netSample{rx: rx, tx: tx, at: now, valid: true}
 	}
 
-	memTotal, memUsed := readMemory()
-	memPct := 0.0
+	memTotal, memUsed = readMemory()
 	if memTotal > 0 {
 		memPct = round1(float64(memUsed) * 100.0 / float64(memTotal))
 	}
 
-	diskPath, diskTotal, diskUsed := readDisk()
-	diskPct := 0.0
-	if diskTotal > 0 {
-		diskPct = round1(float64(diskUsed) * 100.0 / float64(diskTotal))
+	if c.diskAt.IsZero() || now.Sub(c.diskAt) >= diskRefreshTTL {
+		c.diskPath, c.diskTotal, c.diskUsed = readDisk()
+		c.diskPct = 0
+		if c.diskTotal > 0 {
+			c.diskPct = round1(float64(c.diskUsed) * 100.0 / float64(c.diskTotal))
+		}
+		c.diskAt = now
 	}
+	if c.procAt.IsZero() || now.Sub(c.procAt) >= procRefreshTTL {
+		c.procCount = readProcessCount()
+		c.procAt = now
+	}
+	return cpuPct, memPct, memTotal, memUsed, rxBps, txBps, rxTotal, txTotal
+}
+
+// CollectTick captures a lightweight 1-second sample using cached slow-changing OS fields.
+func (c *Collector) CollectTick() Tick {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	now := time.Now()
+	cpuPct, memPct, _, _, rxBps, txBps, _, _ := c.sampleFastLocked(now)
+	return Tick{
+		TS:               now.UTC().Unix(),
+		CPUPercent:       cpuPct,
+		MemPercent:       memPct,
+		DiskPercent:      c.diskPct,
+		ProcessCount:     c.procCount,
+		NetRxBytesPerSec: rxBps,
+		NetTxBytesPerSec: txBps,
+	}
+}
+
+func (c *Collector) Collect() Snapshot {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	now := time.Now()
+	cpuPct, memPct, memTotal, memUsed, rxBps, txBps, rxTotal, txTotal := c.sampleFastLocked(now)
 
 	rss := readSelfRSS()
 	if rss == 0 {
@@ -144,7 +201,11 @@ func (c *Collector) Collect() Snapshot {
 		bootTime = now.UTC().Add(-time.Duration(uptimeSec) * time.Second).Truncate(time.Second).Format(time.RFC3339)
 	}
 
-	hasV4, hasV6 := detectIPFamilies()
+	if c.ifFamAt.IsZero() || now.Sub(c.ifFamAt) >= ifFamRefreshTTL {
+		c.hasV4, c.hasV6 = detectIPFamilies()
+		c.ifFamAt = now
+	}
+	hasV4, hasV6 := c.hasV4, c.hasV6
 	var pubV4, pubV6 string
 	if c.pubIP != nil {
 		pubV4, pubV6 = c.pubIP.Get()
@@ -162,14 +223,14 @@ func (c *Collector) Collect() Snapshot {
 		MemTotalBytes:    memTotal,
 		MemUsedBytes:     memUsed,
 		MemPercent:       memPct,
-		DiskTotalBytes:   diskTotal,
-		DiskUsedBytes:    diskUsed,
-		DiskPercent:      diskPct,
-		DiskPath:         diskPath,
-		ProcessCount:     readProcessCount(),
+		DiskTotalBytes:   c.diskTotal,
+		DiskUsedBytes:    c.diskUsed,
+		DiskPercent:      c.diskPct,
+		DiskPath:         c.diskPath,
+		ProcessCount:     c.procCount,
 		HostUptimeSec:    uptimeSec,
 		HostBootTime:     bootTime,
-		OSName:           readOSName(),
+		OSName:           c.osName,
 		NetRxBytesPerSec: rxBps,
 		NetTxBytesPerSec: txBps,
 		NetRxTotalBytes:  rxTotal,

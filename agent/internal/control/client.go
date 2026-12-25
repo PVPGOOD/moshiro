@@ -66,22 +66,28 @@ type HeartbeatPayload struct {
 	ConfigAppliedVersion int                 `json:"config_applied_version,omitempty"`
 	LastError            string              `json:"last_error,omitempty"`
 	Telemetry            *telemetry.Snapshot `json:"telemetry,omitempty"`
+	TelemetryBatch       []telemetry.Tick    `json:"telemetry_batch,omitempty"`
 }
 
 type ConfigSyncPayload struct {
-	ConfigVersion          int      `json:"config_version"`
-	ProbePort              int      `json:"probe_port"`
-	Protocols              []string `json:"protocols"`
-	HeartbeatSec           int      `json:"heartbeat_sec"`
-	MaxBandwidthMB         int      `json:"max_bandwidth_mb"`
-	MaxConcurrency         int      `json:"max_concurrency"`
-	AutoUpdate             bool     `json:"auto_update"`
-	UpdateCheckIntervalMin int      `json:"update_check_interval_min"`
-	UpdateChannel          string   `json:"update_channel"`
-	UpdatePinnedVersion    string   `json:"update_pinned_version,omitempty"`
-	UpdateDownloadBase     string   `json:"update_download_base,omitempty"`
-	UpdatePaused           bool     `json:"update_paused"`
-	Paused                 bool     `json:"paused"`
+	ConfigVersion          int               `json:"config_version"`
+	ProbePort              int               `json:"probe_port"`
+	Protocols              []string          `json:"protocols"`
+	HeartbeatSec           int               `json:"heartbeat_sec"`
+	TelemetrySampleSec     int               `json:"telemetry_sample_sec,omitempty"`
+	TelemetryReportSec     int               `json:"telemetry_report_sec,omitempty"`
+	LightReportSec         int               `json:"light_report_sec,omitempty"`
+	MaxBandwidthMB         int               `json:"max_bandwidth_mb"`
+	MaxConcurrency         int               `json:"max_concurrency"`
+	AutoUpdate             bool              `json:"auto_update"`
+	UpdateCheckIntervalMin int               `json:"update_check_interval_min"`
+	UpdateChannel          string            `json:"update_channel"`
+	UpdatePinnedVersion    string            `json:"update_pinned_version,omitempty"`
+	UpdateDownloadBase     string            `json:"update_download_base,omitempty"`
+	UpdatePaused           bool              `json:"update_paused"`
+	Paused                 bool              `json:"paused"`
+	PeerGrants             []probe.PeerGrant `json:"peer_grants,omitempty"`
+	ProbeSchedules         []probe.Schedule  `json:"probe_schedules,omitempty"`
 }
 
 type ConfigAckPayload struct {
@@ -100,38 +106,13 @@ type UpdateTriggerPayload struct {
 	TargetVersion string `json:"target_version,omitempty"`
 }
 
-type ProbePreparePayload struct {
-	AttemptID   string   `json:"attempt_id"`
-	TaskToken   string   `json:"task_token"`
-	Protocols   []string `json:"protocols"`
-	DurationSec int      `json:"duration_sec"`
-	MaxBytesMB  int      `json:"max_bytes_mb"`
-	TTLSec      int      `json:"ttl_sec"`
+type ProbeTriggerPayload struct {
+	AttemptID string         `json:"attempt_id"`
+	Schedule  probe.Schedule `json:"schedule"`
 }
 
-type ProbeReadyPayload struct {
-	AttemptID string `json:"attempt_id"`
-	ProbePort int    `json:"probe_port"`
-	Ready     bool   `json:"ready"`
-	Error     string `json:"error,omitempty"`
-}
-
-type ProbeStartPayload struct {
-	AttemptID      string   `json:"attempt_id"`
-	TaskID         int64    `json:"task_id"`
-	SourceAgentID  int64    `json:"source_agent_id"`
-	TargetAgentID  int64    `json:"target_agent_id"`
-	Direction      string   `json:"direction"`
-	TargetHost     string   `json:"target_host"`
-	TargetHostV4   string   `json:"target_host_v4,omitempty"`
-	TargetHostV6   string   `json:"target_host_v6,omitempty"`
-	TargetPort     int      `json:"target_port"`
-	Protocols      []string `json:"protocols"`
-	IPFamily       string   `json:"ip_family,omitempty"`
-	TaskToken      string   `json:"task_token"`
-	DurationSec    int      `json:"duration_sec"`
-	MaxBytesMB     int      `json:"max_bytes_mb"`
-	MaxBandwidthMB int      `json:"max_bandwidth_mb,omitempty"`
+type LightBatchPayload struct {
+	Samples []probe.LightSample `json:"samples"`
 }
 
 type Options struct {
@@ -170,6 +151,7 @@ type runtimeState struct {
 	cliUpdateAPIBase string
 	updatePaused     bool
 	updateWakeCh     chan struct{}
+	hbWakeCh         chan struct{}
 	activeProbes     atomic.Int32
 	updating         atomic.Bool
 
@@ -180,6 +162,7 @@ type runtimeState struct {
 	conn    *websocket.Conn
 
 	probeSrv  *probe.Server
+	runner    *probe.Runner
 	collector *telemetry.Collector
 	updater   *selfupdate.Updater
 	api       *localapi.Server
@@ -262,6 +245,27 @@ func (rs *runtimeState) currentWorkState() string {
 	return "idle"
 }
 
+func (rs *runtimeState) telemetryIntervals() (sampleSec, reportSec int) {
+	rs.mu.RLock()
+	sampleSec = rs.cfg.TelemetrySampleSec
+	reportSec = rs.cfg.TelemetryReportSec
+	rs.mu.RUnlock()
+	if sampleSec < 1 {
+		sampleSec = 1
+	} else if sampleSec > 30 {
+		sampleSec = 30
+	}
+	if reportSec < sampleSec {
+		reportSec = sampleSec * 3
+	}
+	if reportSec < 1 {
+		reportSec = 3
+	} else if reportSec > 60 {
+		reportSec = 60
+	}
+	return sampleSec, reportSec
+}
+
 func (rs *runtimeState) applyConfig(ctx context.Context, next ConfigSyncPayload) {
 	rs.mu.Lock()
 	if next.ConfigVersion > 0 {
@@ -273,6 +277,15 @@ func (rs *runtimeState) applyConfig(ctx context.Context, next ConfigSyncPayload)
 	}
 	if next.HeartbeatSec >= 5 {
 		rs.cfg.HeartbeatSec = next.HeartbeatSec
+	}
+	if next.TelemetrySampleSec >= 1 {
+		rs.cfg.TelemetrySampleSec = next.TelemetrySampleSec
+	}
+	if next.TelemetryReportSec >= 1 {
+		rs.cfg.TelemetryReportSec = next.TelemetryReportSec
+	}
+	if next.LightReportSec >= 1 {
+		rs.cfg.LightReportSec = next.LightReportSec
 	}
 	if next.MaxBandwidthMB > 0 {
 		rs.cfg.MaxBandwidthMB = next.MaxBandwidthMB
@@ -296,12 +309,15 @@ func (rs *runtimeState) applyConfig(ctx context.Context, next ConfigSyncPayload)
 	cliBase := rs.cliUpdateAPIBase
 	rs.mu.Unlock()
 
-	// CLI -update-api overrides remote setting; otherwise follow remote UpdateDownloadBase.
 	if cliBase == "" && rs.updater != nil {
 		rs.updater.SetAPIBase(cfgSnap.UpdateDownloadBase)
 	}
 	select {
 	case rs.updateWakeCh <- struct{}{}:
+	default:
+	}
+	select {
+	case rs.hbWakeCh <- struct{}{}:
 	default:
 	}
 
@@ -310,6 +326,11 @@ func (rs *runtimeState) applyConfig(ctx context.Context, next ConfigSyncPayload)
 		log.Printf("probe server reconfigure error: %v", err)
 		syncErr = err.Error()
 	}
+	rs.probeSrv.SetPeerGrants(next.PeerGrants)
+	if rs.runner != nil {
+		rs.runner.ApplyConfig(cfgSnap.Paused, cfgSnap.LightReportSec, cfgSnap.MaxBandwidthMB, next.ProbeSchedules)
+	}
+
 	if cfgPath != "" {
 		if err := enroll.Save(cfgPath, cfgSnap); err != nil {
 			log.Printf("save config error: %v", err)
@@ -325,6 +346,9 @@ func (rs *runtimeState) applyConfig(ctx context.Context, next ConfigSyncPayload)
 		ProbePort:              cfgSnap.ProbePort,
 		Protocols:              cfgSnap.Protocols,
 		HeartbeatSec:           cfgSnap.HeartbeatSec,
+		TelemetrySampleSec:     cfgSnap.TelemetrySampleSec,
+		TelemetryReportSec:     cfgSnap.TelemetryReportSec,
+		LightReportSec:         cfgSnap.LightReportSec,
 		MaxBandwidthMB:         cfgSnap.MaxBandwidthMB,
 		MaxConcurrency:         cfgSnap.MaxConcurrency,
 		AutoUpdate:             cfgSnap.AutoUpdate,
@@ -368,109 +392,19 @@ func (rs *runtimeState) runUpdate(ctx context.Context, force bool, targetVersion
 	_ = rs.updater.CheckAndApply(ctx, force, targetVersion)
 }
 
-func (rs *runtimeState) handleProbeStart(ctx context.Context, p ProbeStartPayload) {
+func (rs *runtimeState) handleProbeTrigger(ctx context.Context, p ProbeTriggerPayload) {
 	if !rs.acquireProbeSlot(ctx) {
 		return
 	}
 	defer rs.releaseProbeSlot()
-
 	rs.activeProbes.Add(1)
 	rs.api.UpdateStatus(func(s *localapi.Snapshot) { s.WorkState = rs.currentWorkState() })
 	defer func() {
 		rs.activeProbes.Add(-1)
 		rs.api.UpdateStatus(func(s *localapi.Snapshot) { s.WorkState = rs.currentWorkState() })
 	}()
-
-	dur := time.Duration(p.DurationSec) * time.Second
-	if dur <= 0 {
-		dur = 8 * time.Second
-	}
-	maxBytes := int64(p.MaxBytesMB) * 1024 * 1024
-	if maxBytes <= 0 {
-		maxBytes = 4 * 1024 * 1024
-	}
-	rs.mu.RLock()
-	maxBW := rs.cfg.MaxBandwidthMB
-	rs.mu.RUnlock()
-	if p.MaxBandwidthMB > 0 && (maxBW == 0 || p.MaxBandwidthMB < maxBW) {
-		maxBW = p.MaxBandwidthMB
-	}
-	protocols := p.Protocols
-	if len(protocols) == 0 {
-		protocols = []string{probe.ProtocolH1, probe.ProtocolH2, probe.ProtocolH3}
-	}
-
-	// Build family -> concrete host map so dual-stack nodes with separate IPv4/IPv6 addresses probe cleanly.
-	type familyTarget struct {
-		family string
-		host   string
-	}
-	var targets []familyTarget
-	reqFam := strings.ToLower(strings.TrimSpace(p.IPFamily))
-	switch reqFam {
-	case "dual":
-		if p.TargetHostV4 != "" || p.TargetHostV6 != "" {
-			if p.TargetHostV4 != "" {
-				targets = append(targets, familyTarget{family: "ipv4", host: p.TargetHostV4})
-			}
-			if p.TargetHostV6 != "" {
-				targets = append(targets, familyTarget{family: "ipv6", host: p.TargetHostV6})
-			}
-		} else {
-			for _, fam := range probe.ResolveFamilies(ctx, p.TargetHost, reqFam) {
-				targets = append(targets, familyTarget{family: fam, host: p.TargetHost})
-			}
-		}
-	case "ipv6":
-		h := p.TargetHostV6
-		if h == "" {
-			h = p.TargetHost
-		}
-		targets = append(targets, familyTarget{family: "ipv6", host: h})
-	case "ipv4":
-		h := p.TargetHostV4
-		if h == "" {
-			h = p.TargetHost
-		}
-		targets = append(targets, familyTarget{family: "ipv4", host: h})
-	default:
-		for _, fam := range probe.ResolveFamilies(ctx, p.TargetHost, reqFam) {
-			h := p.TargetHost
-			if fam == "ipv4" && p.TargetHostV4 != "" {
-				h = p.TargetHostV4
-			} else if fam == "ipv6" && p.TargetHostV6 != "" {
-				h = p.TargetHostV6
-			}
-			targets = append(targets, familyTarget{family: fam, host: h})
-		}
-	}
-
-	for _, ft := range targets {
-		for _, proto := range protocols {
-			if ctx.Err() != nil {
-				return
-			}
-			pctx, cancel := context.WithTimeout(ctx, dur+12*time.Second)
-			rep := probe.Run(pctx, probe.Target{
-				AttemptID:      p.AttemptID,
-				TaskID:         p.TaskID,
-				SourceAgentID:  p.SourceAgentID,
-				TargetAgentID:  p.TargetAgentID,
-				Direction:      p.Direction,
-				Host:           ft.host,
-				Port:           p.TargetPort,
-				Protocol:       proto,
-				IPFamily:       ft.family,
-				TaskToken:      p.TaskToken,
-				Duration:       dur,
-				MaxBytes:       maxBytes,
-				MaxBandwidthMB: maxBW,
-			})
-			cancel()
-			if err := rs.send(ctx, "probe.report", rep); err != nil {
-				log.Printf("send probe.report (%s/%s) failed: %v", proto, ft.family, err)
-			}
-		}
+	if rs.runner != nil {
+		rs.runner.TriggerBulk(ctx, p.Schedule, p.AttemptID)
 	}
 }
 
@@ -489,7 +423,7 @@ func (rs *runtimeState) handleDiagRun(ctx context.Context, req diag.Request) {
 }
 
 // Run maintains the persistent WSS control connection, dual-stack probe server,
-// host telemetry heartbeats, and agent-side silent self-update loop.
+// autonomous small/bulk probe runner, host telemetry heartbeats, and silent self-update loop.
 func Run(ctx context.Context, cfg enroll.Config, api *localapi.Server, opts Options) {
 	endpoint, err := wsEndpoint(cfg.BackendURL)
 	if err != nil {
@@ -528,10 +462,22 @@ func Run(ctx context.Context, cfg enroll.Config, api *localapi.Server, opts Opti
 		configPath:       opts.ConfigPath,
 		cliUpdateAPIBase: strings.TrimSpace(opts.UpdateAPIBase),
 		updateWakeCh:     make(chan struct{}, 1),
+		hbWakeCh:         make(chan struct{}, 1),
 		probeSrv:         probeSrv,
 		collector:        telemetry.NewCollector(),
 		api:              api,
 	}
+	rs.runner = probe.NewRunner(
+		ctx,
+		func(samples []probe.LightSample) error {
+			return rs.send(ctx, "probe.light_batch", LightBatchPayload{Samples: samples})
+		},
+		func(rep probe.Report) error {
+			return rs.send(ctx, "probe.report", rep)
+		},
+	)
+	defer rs.runner.Close()
+
 	rs.updater = selfupdate.New(selfupdate.Config{
 		CurrentVersion: buildinfo.Version,
 		APIBase:        effectiveUpdateBase,
@@ -544,7 +490,7 @@ func Run(ctx context.Context, cfg enroll.Config, api *localapi.Server, opts Opti
 		},
 	})
 
-	// Background silent self-update check loop (respects dynamic check interval, channel, and pinned version).
+	// Background silent self-update check loop.
 	go func() {
 		nextInterval := func() time.Duration {
 			rs.mu.RLock()
@@ -690,22 +636,51 @@ func (rs *runtimeState) connectOnce(ctx context.Context, endpoint string) error 
 	hbCtx, stopHB := context.WithCancel(ctx)
 	defer stopHB()
 	go func() {
+		sampleSec, reportSec := rs.telemetryIntervals()
+		batchSize := reportSec / sampleSec
+		if batchSize < 1 {
+			batchSize = 1
+		}
+		ticker := time.NewTicker(time.Duration(sampleSec) * time.Second)
+		defer ticker.Stop()
+
+		batch := make([]telemetry.Tick, 0, batchSize)
 		for {
-			rs.mu.RLock()
-			sec := rs.cfg.HeartbeatSec
-			rs.mu.RUnlock()
-			if sec < 5 {
-				sec = 15
-			}
 			select {
 			case <-hbCtx.Done():
 				return
-			case <-time.After(time.Duration(sec) * time.Second):
+			case <-rs.hbWakeCh:
+				ns, nr := rs.telemetryIntervals()
+				if ns != sampleSec || nr != reportSec {
+					sampleSec, reportSec = ns, nr
+					batchSize = reportSec / sampleSec
+					if batchSize < 1 {
+						batchSize = 1
+					}
+					ticker.Reset(time.Duration(sampleSec) * time.Second)
+				}
+				continue
+			case <-ticker.C:
 			}
+			if len(batch) < batchSize-1 {
+				batch = append(batch, rs.collector.CollectTick())
+				continue
+			}
+
 			rs.mu.RLock()
 			curCfgVer := rs.cfg.ConfigVersion
 			rs.mu.RUnlock()
 			tel := rs.collector.Collect()
+			tsNow := time.Now().UTC().Unix()
+			batch = append(batch, telemetry.Tick{
+				TS:               tsNow,
+				CPUPercent:       tel.CPUPercent,
+				MemPercent:       tel.MemPercent,
+				DiskPercent:      tel.DiskPercent,
+				ProcessCount:     tel.ProcessCount,
+				NetRxBytesPerSec: tel.NetRxBytesPerSec,
+				NetTxBytesPerSec: tel.NetTxBytesPerSec,
+			})
 			pst := rs.probeSrv.Status()
 			ws := rs.currentWorkState()
 			if err := rs.send(hbCtx, "agent.heartbeat", HeartbeatPayload{
@@ -720,6 +695,7 @@ func (rs *runtimeState) connectOnce(ctx context.Context, endpoint string) error 
 				ConfigAppliedVersion: curCfgVer,
 				LastError:            pst.LastError,
 				Telemetry:            &tel,
+				TelemetryBatch:       batch,
 			}); err == nil {
 				rs.api.UpdateStatus(func(s *localapi.Snapshot) {
 					s.WorkState = ws
@@ -737,6 +713,7 @@ func (rs *runtimeState) connectOnce(ctx context.Context, endpoint string) error 
 					s.LastHeartbeatAt = time.Now().UTC().Format(time.RFC3339)
 				})
 			}
+			batch = batch[:0]
 		}
 	}()
 
@@ -759,27 +736,10 @@ func (rs *runtimeState) connectOnce(ctx context.Context, endpoint string) error 
 			var trig UpdateTriggerPayload
 			_ = json.Unmarshal(env.Payload, &trig)
 			go rs.runUpdate(ctx, trig.Force, trig.TargetVersion)
-		case "probe.prepare":
-			var prep ProbePreparePayload
-			if json.Unmarshal(env.Payload, &prep) == nil && prep.AttemptID != "" {
-				ttl := time.Duration(prep.TTLSec) * time.Second
-				if ttl <= 0 {
-					ttl = 90 * time.Second
-				}
-				maxBytes := int64(prep.MaxBytesMB) * 1024 * 1024
-				rs.probeSrv.Authorize(prep.AttemptID, prep.TaskToken, ttl, maxBytes)
-				pReady, pPort, pErr := rs.probeSrv.Ready()
-				_ = rs.send(ctx, "probe.ready", ProbeReadyPayload{
-					AttemptID: prep.AttemptID,
-					ProbePort: pPort,
-					Ready:     pReady,
-					Error:     pErr,
-				})
-			}
-		case "probe.start":
-			var st ProbeStartPayload
-			if json.Unmarshal(env.Payload, &st) == nil && st.AttemptID != "" {
-				go rs.handleProbeStart(ctx, st)
+		case "probe.trigger":
+			var trig ProbeTriggerPayload
+			if json.Unmarshal(env.Payload, &trig) == nil && trig.Schedule.TaskID > 0 {
+				go rs.handleProbeTrigger(ctx, trig)
 			}
 		case "diag.run":
 			var req diag.Request

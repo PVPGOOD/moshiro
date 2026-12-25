@@ -13,8 +13,8 @@ import (
 const (
 	defaultIPv4LookupURL = "https://4.qwq.lu"
 	defaultIPv6LookupURL = "https://6.qwq.lu"
-	publicIPRefreshTTL   = 10 * time.Minute
-	publicIPRetryTTL     = 90 * time.Second
+	publicIPRefreshTTL   = 1 * time.Minute
+	publicIPRetryTTL     = 30 * time.Second
 )
 
 type publicIPCache struct {

@@ -14,10 +14,7 @@ import (
 
 const (
 	probeChunkSize       = 64 * 1024
-	adaptiveWindowDur    = 250 * time.Millisecond
 	adaptiveStallTimeout = 1500 * time.Millisecond
-	adaptiveMinBytes     = 512 * 1024
-	adaptiveMinElapsed   = 600 * time.Millisecond
 	adaptiveDegradedMbps = 0.8
 )
 
@@ -34,7 +31,7 @@ var (
 )
 
 // sharedProbePayload returns a read-only 64 KiB pseudo-random incompressible buffer
-// allocated once and reused across all probe servers and clients (zero per-probe allocation).
+// allocated once and reused across all probe servers and clients.
 func sharedProbePayload() []byte {
 	sharedPayloadOnce.Do(func() {
 		buf := make([]byte, probeChunkSize)
@@ -61,274 +58,7 @@ type AdaptiveOutcome struct {
 	Windows         int     `json:"windows"`
 }
 
-// adaptivePayloadReader streams incompressible bytes with optional MB/s pacing,
-// time budget, and peak-hour degradation early-stop for HTTP uploads.
-type adaptivePayloadReader struct {
-	ctx            context.Context
-	chunk          []byte
-	maxBytes       int64
-	budget         time.Duration
-	maxBytesPerSec float64
-
-	startedAt     time.Time
-	winStart      time.Time
-	winBytes      int64
-	totalSent     int64
-	recentMbps    []float64
-	degradedCount int
-	stopReason    string
-	done          bool
-}
-
-func newAdaptivePayloadReader(ctx context.Context, maxBytes int64, budget time.Duration, maxBandwidthMB int) *adaptivePayloadReader {
-	var bps float64
-	if maxBandwidthMB > 0 {
-		bps = float64(maxBandwidthMB) * 1024 * 1024
-	}
-	return &adaptivePayloadReader{
-		ctx:            ctx,
-		chunk:          sharedProbePayload(),
-		maxBytes:       maxBytes,
-		budget:         budget,
-		maxBytesPerSec: bps,
-	}
-}
-
-func (r *adaptivePayloadReader) Read(p []byte) (int, error) {
-	if r.done || r.totalSent >= r.maxBytes {
-		if r.stopReason == "" {
-			r.stopReason = "completed"
-		}
-		return 0, io.EOF
-	}
-	if r.ctx.Err() != nil {
-		if r.stopReason == "" {
-			r.stopReason = "budget_reached"
-		}
-		r.done = true
-		return 0, io.EOF
-	}
-	now := time.Now()
-	if r.startedAt.IsZero() {
-		r.startedAt = now
-		r.winStart = now
-	}
-
-	elapsed := now.Sub(r.startedAt)
-	if r.budget > 0 && elapsed >= r.budget {
-		r.stopReason = "budget_reached"
-		r.done = true
-		return 0, io.EOF
-	}
-
-	// Token-bucket pacing to respect max_bandwidth_mb without bursting host NICs.
-	if r.maxBytesPerSec > 0 && r.totalSent > 0 {
-		wantElapsed := time.Duration(float64(r.totalSent) / r.maxBytesPerSec * float64(time.Second))
-		if wait := wantElapsed - elapsed; wait > 2*time.Millisecond {
-			if wait > 80*time.Millisecond {
-				wait = 80 * time.Millisecond
-			}
-			timer := time.NewTimer(wait)
-			select {
-			case <-r.ctx.Done():
-				timer.Stop()
-				r.stopReason = "budget_reached"
-				r.done = true
-				return 0, io.EOF
-			case <-timer.C:
-			}
-			now = time.Now()
-			elapsed = now.Sub(r.startedAt)
-		}
-	}
-
-	// Evaluate window convergence / peak-hour degradation every 250ms.
-	if winElapsed := now.Sub(r.winStart); winElapsed >= adaptiveWindowDur {
-		if winElapsed >= adaptiveStallTimeout && r.winBytes == 0 {
-			r.stopReason = "stalled"
-			r.done = true
-			return 0, io.EOF
-		}
-		winMbps := calcMbps(r.winBytes, winElapsed)
-		r.recentMbps = append(r.recentMbps, winMbps)
-		if winMbps < adaptiveDegradedMbps {
-			r.degradedCount++
-		} else {
-			r.degradedCount = 0
-		}
-		r.winStart = now
-		r.winBytes = 0
-
-		if elapsed >= 3*adaptiveWindowDur && r.degradedCount >= 2 {
-			r.stopReason = "degraded_rate"
-			r.done = true
-			return 0, io.EOF
-		}
-		if r.totalSent >= adaptiveMinBytes && elapsed >= adaptiveMinElapsed && isRateConverged(r.recentMbps) {
-			r.stopReason = "converged"
-			r.done = true
-			return 0, io.EOF
-		}
-	}
-
-	want := int64(len(p))
-	rem := r.maxBytes - r.totalSent
-	if want > rem {
-		want = rem
-	}
-	if want > int64(len(r.chunk)) {
-		want = int64(len(r.chunk))
-	}
-	offset := int(r.totalSent % int64(len(r.chunk)))
-	avail := int64(len(r.chunk) - offset)
-	if want > avail {
-		want = avail
-	}
-	n := copy(p, r.chunk[offset:offset+int(want)])
-	r.totalSent += int64(n)
-	r.winBytes += int64(n)
-	return n, nil
-}
-
-func (r *adaptivePayloadReader) Outcome() AdaptiveOutcome {
-	elapsed := time.Since(r.startedAt)
-	if r.startedAt.IsZero() {
-		elapsed = 0
-	}
-	reason := r.stopReason
-	if reason == "" {
-		reason = "completed"
-	}
-	saved := r.maxBytes - r.totalSent
-	if saved < 0 {
-		saved = 0
-	}
-	return AdaptiveOutcome{
-		Bytes:           r.totalSent,
-		PlannedBytes:    r.maxBytes,
-		SavedBytes:      saved,
-		ElapsedMS:       ms(elapsed),
-		Mbps:            calcMbps(r.totalSent, elapsed),
-		EarlyStopReason: reason,
-		Windows:         len(r.recentMbps),
-	}
-}
-
-// adaptiveConsume reads from r with sliding 250ms throughput windows, optional pacing,
-// convergence early-stop (lossless traffic reduction), and peak-hour stall/degradation fail-fast.
-func adaptiveConsume(ctx context.Context, r io.Reader, plannedBytes int64, budget time.Duration, maxBandwidthMB int) AdaptiveOutcome {
-	bufPtr := readBufPool.Get().(*[]byte)
-	defer readBufPool.Put(bufPtr)
-	buf := *bufPtr
-
-	var bps float64
-	if maxBandwidthMB > 0 {
-		bps = float64(maxBandwidthMB) * 1024 * 1024
-	}
-
-	start := time.Now()
-	winStart := start
-	lastProgress := start
-	var totalBytes, winBytes int64
-	var recentMbps []float64
-	degradedCount := 0
-	reason := "completed"
-
-	for {
-		if ctx.Err() != nil {
-			reason = "budget_reached"
-			break
-		}
-		now := time.Now()
-		elapsed := now.Sub(start)
-		if budget > 0 && elapsed >= budget {
-			reason = "budget_reached"
-			break
-		}
-		if now.Sub(lastProgress) >= adaptiveStallTimeout {
-			reason = "stalled"
-			break
-		}
-
-		// Apply gentle pacing if the node configured max_bandwidth_mb.
-		if bps > 0 && totalBytes > 0 {
-			wantElapsed := time.Duration(float64(totalBytes) / bps * float64(time.Second))
-			if wait := wantElapsed - elapsed; wait > 2*time.Millisecond {
-				if wait > 80*time.Millisecond {
-					wait = 80 * time.Millisecond
-				}
-				timer := time.NewTimer(wait)
-				select {
-				case <-ctx.Done():
-					timer.Stop()
-					reason = "budget_reached"
-					goto done
-				case <-timer.C:
-				}
-			}
-		}
-
-		n, err := r.Read(buf)
-		now = time.Now()
-		if n > 0 {
-			totalBytes += int64(n)
-			winBytes += int64(n)
-			lastProgress = now
-		}
-		if err != nil {
-			if err != io.EOF && totalBytes == 0 {
-				reason = "stalled"
-			}
-			break
-		}
-
-		elapsed = now.Sub(start)
-		if winElapsed := now.Sub(winStart); winElapsed >= adaptiveWindowDur {
-			winMbps := calcMbps(winBytes, winElapsed)
-			recentMbps = append(recentMbps, winMbps)
-			if winMbps < adaptiveDegradedMbps {
-				degradedCount++
-			} else {
-				degradedCount = 0
-			}
-			winStart = now
-			winBytes = 0
-
-			if elapsed >= 3*adaptiveWindowDur && degradedCount >= 2 {
-				reason = "degraded_rate"
-				break
-			}
-			if totalBytes >= adaptiveMinBytes && elapsed >= adaptiveMinElapsed && isRateConverged(recentMbps) {
-				reason = "converged"
-				break
-			}
-		}
-		if plannedBytes > 0 && totalBytes >= plannedBytes {
-			reason = "completed"
-			break
-		}
-	}
-
-done:
-	elapsed := time.Since(start)
-	saved := plannedBytes - totalBytes
-	if saved < 0 {
-		saved = 0
-	}
-	return AdaptiveOutcome{
-		Bytes:           totalBytes,
-		PlannedBytes:    plannedBytes,
-		SavedBytes:      saved,
-		ElapsedMS:       ms(elapsed),
-		Mbps:            calcMbps(totalBytes, elapsed),
-		EarlyStopReason: reason,
-		Windows:         len(recentMbps),
-	}
-}
-
-// adaptiveRawDown performs chunked adaptive DOWN over an existing Raw TCP / Raw QUIC stream.
-// Starts with a lightweight 256 KiB probe slice and scales to 512 KiB slices; stops early
-// when throughput stabilizes (lossless traffic savings) or immediately on peak-hour stall/degradation.
+// adaptiveRawDown performs chunked adaptive DOWN over a TCP / TLS / QUIC stream.
 func adaptiveRawDown(ctx context.Context, rw io.Writer, br *bufio.Reader, plannedBytes int64, budget time.Duration, maxBandwidthMB int) AdaptiveOutcome {
 	start := time.Now()
 	var totalBytes int64
@@ -390,12 +120,10 @@ func adaptiveRawDown(ctx context.Context, rw io.Writer, br *bufio.Reader, planne
 		sMbps := calcMbps(n, sElapsed)
 		sliceRates = append(sliceRates, sMbps)
 
-		// Fail-fast during peak-hour congestion: if the very first 256KiB slice is severely degraded or slow, don't waste remaining MBs.
 		if sElapsed >= adaptiveStallTimeout || sMbps < adaptiveDegradedMbps {
 			reason = "degraded_rate"
 			break
 		}
-		// Converged early-stop once >= 768 KiB measured and consecutive slices agree within 12%.
 		if totalBytes >= 768*1024 && len(sliceRates) >= 2 && isPairConverged(sliceRates[len(sliceRates)-2], sliceRates[len(sliceRates)-1]) {
 			reason = "converged"
 			break
@@ -418,7 +146,7 @@ func adaptiveRawDown(ctx context.Context, rw io.Writer, br *bufio.Reader, planne
 	}
 }
 
-// adaptiveRawUp performs chunked adaptive UP over an existing Raw TCP / Raw QUIC stream.
+// adaptiveRawUp performs chunked adaptive UP over a TCP / TLS / QUIC stream.
 func adaptiveRawUp(ctx context.Context, rw io.Writer, br *bufio.Reader, plannedBytes int64, budget time.Duration, maxBandwidthMB int) AdaptiveOutcome {
 	start := time.Now()
 	var totalBytes int64
@@ -555,23 +283,6 @@ func writeExactWithPacing(ctx context.Context, w io.Writer, want int64, payload 
 		}
 	}
 	return sent, nil
-}
-
-func isRateConverged(windows []float64) bool {
-	if len(windows) < 3 {
-		return false
-	}
-	tail := windows[len(windows)-3:]
-	avg := (tail[0] + tail[1] + tail[2]) / 3
-	if avg <= 0 {
-		return false
-	}
-	for _, v := range tail {
-		if math.Abs(v-avg)/avg > 0.12 {
-			return false
-		}
-	}
-	return true
 }
 
 func isPairConverged(a, b float64) bool {

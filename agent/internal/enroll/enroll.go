@@ -22,7 +22,7 @@ type Request struct {
 	Commit  string `json:"commit"`
 }
 
-// Config is the persisted agent config received from POST /api/v1/agent/enroll.
+// Config is the persisted agent config received from POST /api/v1/agent/enroll and config.sync.
 type Config struct {
 	BackendURL             string   `json:"backend_url,omitempty"`
 	NodeID                 int64    `json:"node_id"`
@@ -32,6 +32,9 @@ type Config struct {
 	ProbePort              int      `json:"probe_port"`
 	Protocols              []string `json:"protocols"`
 	HeartbeatSec           int      `json:"heartbeat_sec"`
+	TelemetrySampleSec     int      `json:"telemetry_sample_sec,omitempty"`
+	TelemetryReportSec     int      `json:"telemetry_report_sec,omitempty"`
+	LightReportSec         int      `json:"light_report_sec,omitempty"`
 	MaxBandwidthMB         int      `json:"max_bandwidth_mb"`
 	MaxConcurrency         int      `json:"max_concurrency"`
 	AutoUpdate             bool     `json:"auto_update"`

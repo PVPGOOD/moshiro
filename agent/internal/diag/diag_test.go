@@ -41,7 +41,7 @@ func TestDiagHTTPAndPMTUAndPingLoopback(t *testing.T) {
 	// 2. Peer Agent UDP DF PMTU test against local probe.Server
 	srv := probe.NewServer()
 	defer srv.Close()
-	if err := srv.Reconfigure(0, []string{probe.ProtocolH3, probe.ProtocolQUIC}); err != nil {
+	if err := srv.Reconfigure(0, []string{probe.ProtocolQUIC}); err != nil {
 		t.Fatalf("probe server reconfigure failed: %v", err)
 	}
 	_, port, _ := srv.Ready()
