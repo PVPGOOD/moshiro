@@ -85,3 +85,25 @@ func TestMCPScopeEnforcement(t *testing.T) {
 		t.Fatalf("expected scope error -32003, got %s", w.Body.String())
 	}
 }
+
+func TestEncodeToolOutputJSONLDefault(t *testing.T) {
+	items := []map[string]any{
+		{"id": 1, "name": "a"},
+		{"id": 2, "name": "b"},
+	}
+	got := encodeToolOutput(items, "")
+	want := "{\"id\":1,\"name\":\"a\"}\n{\"id\":2,\"name\":\"b\"}"
+	if got != want {
+		t.Fatalf("default slice JSONL mismatch:\ngot:  %q\nwant: %q", got, want)
+	}
+
+	single := encodeToolOutput(map[string]any{"ok": true, "n": 2}, "")
+	if single != "{\"n\":2,\"ok\":true}" {
+		t.Fatalf("default object should be compact single-line JSON, got %q", single)
+	}
+
+	pretty := encodeToolOutput(map[string]any{"ok": true}, "json")
+	if !bytes.Contains([]byte(pretty), []byte("\n  \"ok\": true\n")) {
+		t.Fatalf("expected pretty JSON when format=json, got %q", pretty)
+	}
+}

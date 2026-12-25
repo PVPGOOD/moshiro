@@ -465,5 +465,44 @@ func migrateStore(db *sql.DB) error {
 			return err
 		}
 	}
+	if version < 13 {
+		existing := make(map[string]bool)
+		rows, err := tx.Query(`PRAGMA table_info(agent_nodes)`)
+		if err != nil {
+			return err
+		}
+		for rows.Next() {
+			var cid int
+			var name, ctype string
+			var notnull, pk int
+			var dflt sql.NullString
+			if err := rows.Scan(&cid, &name, &ctype, &notnull, &dflt, &pk); err != nil {
+				rows.Close()
+				return err
+			}
+			existing[name] = true
+		}
+		rows.Close()
+		cols := map[string]string{
+			"install_step":              "TEXT NOT NULL DEFAULT ''",
+			"install_progress":          "INTEGER NOT NULL DEFAULT 0",
+			"install_message":           "TEXT NOT NULL DEFAULT ''",
+			"install_error":             "TEXT NOT NULL DEFAULT ''",
+			"install_updated_at":        "TEXT NOT NULL DEFAULT ''",
+			"install_deadline_at":       "TEXT NOT NULL DEFAULT ''",
+			"install_report_hash":       "TEXT NOT NULL DEFAULT ''",
+			"install_report_expires_at": "TEXT NOT NULL DEFAULT ''",
+		}
+		for col, def := range cols {
+			if !existing[col] {
+				if _, err := tx.Exec(`ALTER TABLE agent_nodes ADD COLUMN ` + col + ` ` + def); err != nil {
+					return err
+				}
+			}
+		}
+		if _, err := tx.Exec(`PRAGMA user_version = 13;`); err != nil {
+			return err
+		}
+	}
 	return tx.Commit()
 }

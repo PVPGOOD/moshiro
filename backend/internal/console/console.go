@@ -296,6 +296,7 @@ func (c *Console) Mount(api *http.ServeMux) {
 		httpx.Endpoint{Method: "POST", Path: "/api/v1/admin/agents/{id}/token", Policy: httpx.Policy{Role: adminRole, RateLimit: httpx.RateWrite, StepUp: true, Sensitive: &httpx.Sensitive{Label: "签发节点令牌", Tone: "warning"}}, Handler: c.rotateAgentToken},
 		httpx.Endpoint{Method: "POST", Path: "/api/v1/admin/agents/{id}/update", Policy: httpx.Policy{Role: adminRole, RateLimit: httpx.RateWrite, StepUp: true, Sensitive: &httpx.Sensitive{Label: "触发节点更新", Tone: "warning"}}, Handler: c.triggerAgentUpdate},
 		httpx.Endpoint{Method: "POST", Path: "/api/v1/admin/agents/update-all", Policy: httpx.Policy{Role: adminRole, RateLimit: httpx.RateWrite, StepUp: true, Sensitive: &httpx.Sensitive{Label: "批量触发节点更新", Tone: "warning"}}, Handler: c.triggerAllAgentUpdates},
+		httpx.Endpoint{Method: "POST", Path: "/api/v1/admin/agents/{id}/uninstall", Policy: httpx.Policy{Role: adminRole, RateLimit: httpx.RateWrite, StepUp: true, Sensitive: &httpx.Sensitive{Label: "卸载节点", Tone: "danger"}}, Handler: c.uninstallAgent},
 		httpx.Endpoint{Method: "DELETE", Path: "/api/v1/admin/agents/{id}", Policy: httpx.Policy{Role: adminRole, RateLimit: httpx.RateWrite, StepUp: true, Sensitive: &httpx.Sensitive{Label: "删除节点", Tone: "danger"}}, Handler: c.deleteAgent},
 		httpx.Endpoint{Method: "GET", Path: "/api/v1/admin/agent-tasks", Policy: httpx.Policy{Role: adminRole}, Handler: c.listAgentTasks},
 		httpx.Endpoint{Method: "POST", Path: "/api/v1/admin/agent-tasks", Policy: httpx.Policy{Role: adminRole, RateLimit: httpx.RateWrite, StepUp: true, Sensitive: &httpx.Sensitive{Label: "创建互测任务", Tone: "info"}}, Handler: c.createAgentTask},
@@ -315,7 +316,9 @@ func (c *Console) Mount(api *http.ServeMux) {
 		httpx.Endpoint{Method: "PATCH", Path: "/api/v1/admin/mcp/config", Policy: httpx.Policy{Role: adminRole, RateLimit: httpx.RateWrite, StepUp: true, Sensitive: &httpx.Sensitive{Label: "MCP 开关", Tone: "warning"}}, Handler: c.setMCPConfig},
 	)
 	api.HandleFunc("GET /api/v1/display/stream", c.streamDisplayAgents)
+	api.Handle("POST /api/v1/admin/agent-diag/stream", c.sessions.LoadAndSave(http.HandlerFunc(c.streamAgentDiag)))
 	api.HandleFunc("GET /api/v1/agent/install/{token}", c.agentInstallScript)
+	api.HandleFunc("POST /api/v1/agent/install/{token}/status", c.agentInstallStatus)
 	api.HandleFunc("GET /api/v1/agent/connect", c.agentHub.HandleConnect)
 	api.Handle("/api/v1/mcp", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if !c.mcpEnabled.Load() {

@@ -50,6 +50,14 @@ CREATE TABLE IF NOT EXISTS agent_nodes (
 	enroll_token_hash TEXT NOT NULL DEFAULT '',
 	enroll_token_prefix TEXT NOT NULL DEFAULT '',
 	enroll_expires_at TEXT NOT NULL DEFAULT '',
+	install_step TEXT NOT NULL DEFAULT '',
+	install_progress INTEGER NOT NULL DEFAULT 0,
+	install_message TEXT NOT NULL DEFAULT '',
+	install_error TEXT NOT NULL DEFAULT '',
+	install_updated_at TEXT NOT NULL DEFAULT '',
+	install_deadline_at TEXT NOT NULL DEFAULT '',
+	install_report_hash TEXT NOT NULL DEFAULT '',
+	install_report_expires_at TEXT NOT NULL DEFAULT '',
 	cred_hash TEXT NOT NULL DEFAULT '',
 	enrolled_at TEXT NOT NULL DEFAULT '',
 	version TEXT NOT NULL DEFAULT '',
@@ -112,6 +120,7 @@ var (
 	ErrInvalidToken = errors.New("invalid or expired enrollment token")
 	ErrUnauthorized = errors.New("invalid agent credential")
 	ErrDisabled     = errors.New("agent is disabled")
+	ErrRevoked      = errors.New("agent credential revoked")
 	ErrOffline      = errors.New("agent is offline")
 )
 

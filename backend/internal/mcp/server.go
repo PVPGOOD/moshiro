@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"reflect"
 	"strings"
 
 	"moshiro/backend/internal/apikey"
@@ -74,6 +75,31 @@ func extractBearer(r *http.Request) string {
 		return strings.TrimSpace(auth[7:])
 	}
 	return strings.TrimSpace(r.Header.Get("X-API-Key"))
+}
+
+func encodeToolOutput(out any, format string) string {
+	if strings.EqualFold(strings.TrimSpace(format), "json") {
+		encoded, _ := json.MarshalIndent(out, "", "  ")
+		return string(encoded)
+	}
+	// Default: compact JSONL. Slices/arrays emit one compact JSON object per line;
+	// single objects emit a single compact line (valid JSON and valid 1-line JSONL).
+	if out != nil {
+		rv := reflect.ValueOf(out)
+		if rv.Kind() == reflect.Slice || rv.Kind() == reflect.Array {
+			lines := make([]string, 0, rv.Len())
+			for i := 0; i < rv.Len(); i++ {
+				line, err := json.Marshal(rv.Index(i).Interface())
+				if err != nil {
+					continue
+				}
+				lines = append(lines, string(line))
+			}
+			return strings.Join(lines, "\n")
+		}
+	}
+	encoded, _ := json.Marshal(out)
+	return string(encoded)
 }
 
 func writeRPC(w http.ResponseWriter, status int, resp rpcResponse) {
@@ -191,12 +217,15 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			})
 			return
 		}
-		encoded, _ := json.MarshalIndent(out, "", "  ")
+		format := ""
+		if v, ok := params.Arguments["format"].(string); ok {
+			format = v
+		}
 		writeRPC(w, http.StatusOK, rpcResponse{
 			JSONRPC: "2.0",
 			ID:      req.ID,
 			Result: map[string]any{
-				"content": []map[string]any{{"type": "text", "text": string(encoded)}},
+				"content": []map[string]any{{"type": "text", "text": encodeToolOutput(out, format)}},
 			},
 		})
 	default:

@@ -38,6 +38,38 @@ func computeNodeState(n *Node, enrolled bool, now time.Time) {
 	n.WorkStateLabel, n.WorkStateTone = workStateMeta(n.WorkState)
 	n.UpdateStateLabel, n.UpdateStateTone = UpdateStateMeta(n.UpdateState)
 
+	// Install step state machine with timeout fallback (single source of truth).
+	if n.State == StateOnline {
+		n.InstallStep = InstallStepHealthy
+		if n.InstallProgress < 100 {
+			n.InstallProgress = 100
+		}
+		n.InstallError = ""
+		n.InstallDeadlineAt = ""
+	} else if !enrolled && n.InstallStep == "" {
+		n.InstallStep = InstallStepPending
+	}
+	if IsActiveInstallStep(n.InstallStep) && n.InstallStep != InstallStepPending || (!enrolled && IsActiveInstallStep(n.InstallStep)) {
+		dlRaw := n.InstallDeadlineAt
+		if dlRaw == "" {
+			dlRaw = n.TokenExpiresAt
+		}
+		if dlRaw != "" {
+			if dl, err := time.Parse(time.RFC3339, dlRaw); err == nil && now.After(dl) {
+				n.InstallStep = InstallStepTimeout
+				if n.InstallError == "" {
+					n.InstallError = "超过 15 分钟未完成安装或未收到节点上线回报，请检查网络/环境并重新签发令牌。"
+				}
+				if n.InstallMessage == "" {
+					n.InstallMessage = "安装超时"
+				}
+			}
+		}
+	}
+	if n.InstallStep != "" {
+		n.InstallStepLabel, n.InstallStepTone = InstallStepMeta(n.InstallStep)
+	}
+
 	// Config sync status (single source of truth).
 	switch {
 	case !enrolled:
@@ -86,6 +118,7 @@ func scanNode(scanner interface{ Scan(dest ...any) error }, now time.Time) (Node
 		&n.TokenPrefix, &n.TokenExpiresAt, &enrolledAt,
 		&n.Version, &n.Commit, &n.BuildTime, &n.GoVersion, &n.RuntimeMode, &n.OS, &n.Arch, &n.WorkState,
 		&n.UpdateState, &n.UpdateProgress, &n.UpdateTargetVersion, &n.UpdateMessage,
+		&n.InstallStep, &n.InstallProgress, &n.InstallMessage, &n.InstallError, &n.InstallUpdatedAt, &n.InstallDeadlineAt,
 		&telemetryJSON, &displayFieldsJSON,
 		&n.LastHeartbeatAt, &n.LastError, &n.CreatedAt, &n.UpdatedAt,
 	)
@@ -139,6 +172,7 @@ const selectNodeCols = `
 	enroll_token_prefix, enroll_expires_at, enrolled_at,
 	version, commit_hash, build_time, go_version, runtime_mode, os, arch, work_state,
 	update_state, update_progress, update_target_version, update_message,
+	install_step, install_progress, install_message, install_error, install_updated_at, install_deadline_at,
 	telemetry_json, display_fields_json,
 	last_heartbeat_at, last_error, created_at, updated_at`
 
@@ -240,12 +274,16 @@ func (s *Service) CreateNode(ctx context.Context, origin string, input CreateNod
 			heartbeat_sec, telemetry_sample_sec, telemetry_report_sec, light_report_sec, max_bandwidth_mb, max_concurrency,
 			auto_update, update_check_interval_min, update_channel, update_pinned_version, update_download_base,
 			config_version, display_fields_json, enroll_token_hash, enroll_token_prefix, enroll_expires_at,
+			install_step, install_progress, install_message, install_error, install_updated_at, install_deadline_at,
+			install_report_hash, install_report_expires_at,
 			created_at, updated_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?)
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, 0, '等待执行安装脚本', '', ?, ?, ?, ?, ?, ?)
 	`, name, strings.TrimSpace(input.Region), strings.TrimSpace(input.ProbeHost),
 		strings.TrimSpace(input.ProbeHostV4), strings.TrimSpace(input.ProbeHostV6), port, string(protocolsJSON),
 		hb, telSample, telReport, lightReport, bw, conc, autoUpdate, updInterval, updChannel, updPinned, updBase,
-		displayFieldsJSON, tokenHash, tokenPrefix, expiresAt, nowStr, nowStr)
+		displayFieldsJSON, tokenHash, tokenPrefix, expiresAt,
+		InstallStepPending, nowStr, expiresAt, tokenHash, expiresAt,
+		nowStr, nowStr)
 	if err != nil {
 		if strings.Contains(err.Error(), "UNIQUE") {
 			return CreatedNode{}, ErrConflict
@@ -543,10 +581,15 @@ func (s *Service) RotateToken(ctx context.Context, origin string, id int64) (Cre
 	tokenPrefix := token[:10]
 	now := time.Now().UTC()
 	expiresAt := now.Add(tokenTTL).Format(time.RFC3339)
+	nowStr := now.Format(time.RFC3339)
 	if _, err := s.db.ExecContext(ctx, `
-		UPDATE agent_nodes SET enroll_token_hash = ?, enroll_token_prefix = ?, enroll_expires_at = ?, updated_at = ?
+		UPDATE agent_nodes SET
+			enroll_token_hash = ?, enroll_token_prefix = ?, enroll_expires_at = ?,
+			install_step = ?, install_progress = 0, install_message = '等待执行安装脚本', install_error = '',
+			install_updated_at = ?, install_deadline_at = ?, install_report_hash = ?, install_report_expires_at = ?,
+			updated_at = ?
 		WHERE id = ?
-	`, tokenHash, tokenPrefix, expiresAt, now.Format(time.RFC3339), id); err != nil {
+	`, tokenHash, tokenPrefix, expiresAt, InstallStepPending, nowStr, expiresAt, tokenHash, expiresAt, nowStr, id); err != nil {
 		return CreatedNode{}, err
 	}
 	node, err := s.GetNode(ctx, id)
@@ -568,6 +611,97 @@ func (s *Service) DeleteNode(ctx context.Context, id int64) error {
 		return ErrNotFound
 	}
 	return nil
+}
+
+type InstallStatusInput struct {
+	Step     string `json:"step"`
+	Progress int    `json:"progress"`
+	Message  string `json:"message"`
+	Error    string `json:"error"`
+}
+
+func sanitizeInstallStep(raw string) string {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case InstallStepPending, InstallStepPreflight, InstallStepDownloading, InstallStepInstalling,
+		InstallStepEnrolling, InstallStepStarting, InstallStepHealthy, InstallStepTimeout,
+		InstallStepEnvError, InstallStepFailed, InstallStepRolledBack:
+		return strings.ToLower(strings.TrimSpace(raw))
+	default:
+		return ""
+	}
+}
+
+// RecordInstallStatus updates non-privileged install step progress using the 15-minute install token.
+func (s *Service) RecordInstallStatus(ctx context.Context, token string, input InstallStatusInput) error {
+	trimmed := strings.TrimSpace(token)
+	if !strings.HasPrefix(trimmed, "mst_") || len(trimmed) < 16 {
+		return ErrInvalidToken
+	}
+	step := sanitizeInstallStep(input.Step)
+	if step == "" {
+		return ErrBadInput
+	}
+	wantHash := hashToken(trimmed)
+	var id int64
+	var storedHash, expiresAt string
+	var disabled int
+	err := s.db.QueryRowContext(ctx, `
+		SELECT id, install_report_hash, install_report_expires_at, disabled
+		FROM agent_nodes WHERE install_report_hash = ?
+	`, wantHash).Scan(&id, &storedHash, &expiresAt, &disabled)
+	if errors.Is(err, sql.ErrNoRows) {
+		return ErrInvalidToken
+	}
+	if err != nil {
+		return err
+	}
+	if subtle.ConstantTimeCompare([]byte(wantHash), []byte(storedHash)) != 1 {
+		return ErrInvalidToken
+	}
+	if disabled != 0 {
+		return ErrDisabled
+	}
+	now := time.Now().UTC()
+	if t, err := time.Parse(time.RFC3339, expiresAt); err == nil && now.After(t) {
+		return ErrInvalidToken
+	}
+	prog := input.Progress
+	if prog < 0 {
+		prog = 0
+	} else if prog > 100 {
+		prog = 100
+	}
+	if step == InstallStepHealthy {
+		prog = 100
+	}
+	msg := strings.TrimSpace(input.Message)
+	if len(msg) > 240 {
+		msg = msg[:240]
+	}
+	errMsg := strings.TrimSpace(input.Error)
+	if len(errMsg) > 500 {
+		errMsg = errMsg[:500]
+	}
+	nowStr := now.Format(time.RFC3339)
+	clearReport := step == InstallStepHealthy
+	if clearReport {
+		_, err = s.db.ExecContext(ctx, `
+			UPDATE agent_nodes SET
+				install_step = ?, install_progress = ?, install_message = ?, install_error = '',
+				install_updated_at = ?, install_deadline_at = '',
+				install_report_hash = '', install_report_expires_at = '',
+				updated_at = ?
+			WHERE id = ?
+		`, step, prog, msg, nowStr, nowStr, id)
+		return err
+	}
+	_, err = s.db.ExecContext(ctx, `
+		UPDATE agent_nodes SET
+			install_step = ?, install_progress = ?, install_message = ?, install_error = ?,
+			install_updated_at = ?, updated_at = ?
+		WHERE id = ?
+	`, step, prog, msg, errMsg, nowStr, nowStr, id)
+	return err
 }
 
 func (s *Service) HasToken(ctx context.Context, token string) (bool, error) {
@@ -646,10 +780,11 @@ func (s *Service) Enroll(ctx context.Context, origin string, input EnrollInput) 
 		UPDATE agent_nodes SET
 			enroll_token_hash = '', enroll_token_prefix = '', enroll_expires_at = '',
 			cred_hash = ?, enrolled_at = ?, os = ?, arch = ?, version = ?, commit_hash = ?,
-			updated_at = ?
+			install_step = ?, install_progress = 75, install_message = '节点已完成认领，等待启动服务', install_error = '',
+			install_updated_at = ?, updated_at = ?
 		WHERE id = ?
 	`, hashToken(cred), nowStr, strings.TrimSpace(input.OS), strings.TrimSpace(input.Arch),
-		strings.TrimSpace(input.Version), strings.TrimSpace(input.Commit), nowStr, id); err != nil {
+		strings.TrimSpace(input.Version), strings.TrimSpace(input.Commit), InstallStepEnrolling, nowStr, nowStr, id); err != nil {
 		return EnrollResult{}, err
 	}
 	var rawProtos []string
@@ -686,10 +821,10 @@ func (s *Service) VerifyCredential(ctx context.Context, raw string) (Node, error
 	}
 	wantHash := hashToken(trimmed)
 	var id int64
-	var storedHash string
+	var storedHash, installStep string
 	var disabled int
-	err := s.db.QueryRowContext(ctx, `SELECT id, cred_hash, disabled FROM agent_nodes WHERE cred_hash = ?`, wantHash).
-		Scan(&id, &storedHash, &disabled)
+	err := s.db.QueryRowContext(ctx, `SELECT id, cred_hash, disabled, install_step FROM agent_nodes WHERE cred_hash = ?`, wantHash).
+		Scan(&id, &storedHash, &disabled, &installStep)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Node{}, ErrUnauthorized
 	}
@@ -699,8 +834,72 @@ func (s *Service) VerifyCredential(ctx context.Context, raw string) (Node, error
 	if subtle.ConstantTimeCompare([]byte(wantHash), []byte(storedHash)) != 1 {
 		return Node{}, ErrUnauthorized
 	}
+	if installStep == InstallStepUninstalling || installStep == InstallStepUninstalled {
+		return Node{}, ErrRevoked
+	}
 	if disabled != 0 {
 		return Node{}, ErrDisabled
 	}
 	return s.GetNode(ctx, id)
+}
+
+const uninstallTimeout = 2 * time.Minute
+
+// BeginUninstall moves a node into uninstalling state, clears enrollment/report tokens,
+// and sets a timeout deadline after which SweepExpiredUninstalls finalizes removal.
+func (s *Service) BeginUninstall(ctx context.Context, id int64) (Node, error) {
+	node, err := s.GetNode(ctx, id)
+	if err != nil {
+		return Node{}, err
+	}
+	now := time.Now().UTC()
+	nowStr := now.Format(time.RFC3339)
+	deadline := now.Add(uninstallTimeout).Format(time.RFC3339)
+	if _, err := s.db.ExecContext(ctx, `
+		UPDATE agent_nodes SET
+			disabled = 1,
+			enroll_token_hash = '', enroll_token_prefix = '', enroll_expires_at = '',
+			install_report_hash = '', install_report_expires_at = '',
+			install_step = ?, install_progress = 0, install_message = '正在卸载并吊销凭据', install_error = '',
+			install_updated_at = ?, install_deadline_at = ?, updated_at = ?
+		WHERE id = ?
+	`, InstallStepUninstalling, nowStr, deadline, nowStr, id); err != nil {
+		return Node{}, err
+	}
+	node.InstallStep = InstallStepUninstalling
+	node.InstallStepLabel, node.InstallStepTone = InstallStepMeta(InstallStepUninstalling)
+	node.InstallDeadlineAt = deadline
+	return node, nil
+}
+
+// FinalizeUninstall deletes a node whose uninstall was acknowledged or timed out.
+func (s *Service) FinalizeUninstall(ctx context.Context, id int64) error {
+	return s.DeleteNode(ctx, id)
+}
+
+// SweepExpiredUninstalls removes nodes stuck in uninstalling past their timeout deadline.
+func (s *Service) SweepExpiredUninstalls(ctx context.Context) int {
+	nowStr := time.Now().UTC().Format(time.RFC3339)
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT id FROM agent_nodes
+		WHERE install_step = ? AND install_deadline_at <> '' AND install_deadline_at <= ?
+	`, InstallStepUninstalling, nowStr)
+	if err != nil {
+		return 0
+	}
+	var ids []int64
+	for rows.Next() {
+		var id int64
+		if rows.Scan(&id) == nil {
+			ids = append(ids, id)
+		}
+	}
+	rows.Close()
+	removed := 0
+	for _, id := range ids {
+		if err := s.DeleteNode(ctx, id); err == nil {
+			removed++
+		}
+	}
+	return removed
 }

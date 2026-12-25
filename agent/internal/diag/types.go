@@ -192,7 +192,32 @@ type TraceResult struct {
 }
 
 // Run dispatches a diagnostic request to the appropriate tool.
+// PingSample is emitted per packet during real-time streaming diagnostics.
+type PingSample struct {
+	Seq   int     `json:"seq"`
+	OK    bool    `json:"ok"`
+	RTTMS float64 `json:"rtt_ms,omitempty"`
+	TTL   int     `json:"ttl,omitempty"`
+	Mode  string  `json:"mode,omitempty"`
+}
+
+// Event streams incremental diagnostic progress back to Backend over WSS.
+type Event struct {
+	RequestID string      `json:"request_id,omitempty"`
+	Kind      string      `json:"kind"`
+	Stage     string      `json:"stage"` // start / hop / ping / done
+	TargetIP  string      `json:"target_ip,omitempty"`
+	IPFamily  string      `json:"ip_family,omitempty"`
+	Message   string      `json:"message,omitempty"`
+	Hop       *TraceHop   `json:"hop,omitempty"`
+	Ping      *PingSample `json:"ping,omitempty"`
+}
+
 func Run(ctx context.Context, req Request) Result {
+	return RunWithEvents(ctx, req, nil)
+}
+
+func RunWithEvents(ctx context.Context, req Request, onEvent func(Event)) Result {
 	kind := strings.ToLower(strings.TrimSpace(req.Kind))
 	timeout := time.Duration(req.TimeoutSec) * time.Second
 	if timeout <= 0 {
@@ -216,6 +241,16 @@ func Run(ctx context.Context, req Request) Result {
 		CollectedAt: time.Now().UTC().Format(time.RFC3339),
 	}
 
+	emit := func(ev Event) {
+		if onEvent == nil {
+			return
+		}
+		ev.RequestID = req.RequestID
+		ev.Kind = kind
+		onEvent(ev)
+	}
+	emit(Event{Stage: "start", Message: "开始执行 " + strings.ToUpper(kind)})
+
 	switch kind {
 	case KindHTTP:
 		return runHTTP(rctx, req, res)
@@ -228,9 +263,9 @@ func Run(ctx context.Context, req Request) Result {
 	case KindPMTU:
 		return runPMTU(rctx, req, res)
 	case KindPing:
-		return runPing(rctx, req, res)
+		return runPingStream(rctx, req, res, emit)
 	case KindTrace:
-		return runTrace(rctx, req, res)
+		return runTraceStream(rctx, req, res, emit)
 	default:
 		res.ErrorKind = "invalid_kind"
 		res.Error = "unsupported diagnostic kind: " + kind

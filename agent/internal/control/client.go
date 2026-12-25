@@ -23,6 +23,7 @@ import (
 	"moshiro-agent/internal/probe"
 	"moshiro-agent/internal/selfupdate"
 	"moshiro-agent/internal/telemetry"
+	"moshiro-agent/internal/uninstall"
 )
 
 const ProtocolVersion = 1
@@ -432,7 +433,9 @@ func (rs *runtimeState) handleDiagRun(ctx context.Context, req diag.Request) {
 		rs.api.UpdateStatus(func(s *localapi.Snapshot) { s.WorkState = rs.currentWorkState() })
 	}()
 
-	res := diag.Run(ctx, req)
+	res := diag.RunWithEvents(ctx, req, func(ev diag.Event) {
+		_ = rs.send(ctx, "diag.event", ev)
+	})
 	if err := rs.send(ctx, "diag.result", res); err != nil {
 		log.Printf("send diag.result (%s) failed: %v", req.Kind, err)
 	}
@@ -559,12 +562,41 @@ func Run(ctx context.Context, cfg enroll.Config, api *localapi.Server, opts Opti
 	}()
 
 	backoff := time.Second
+	unauthStreak := 0
 	for ctx.Err() == nil {
-		err := rs.connectOnce(ctx, endpoint)
+		statusCode, err := rs.connectOnce(ctx, endpoint)
 		if ctx.Err() != nil {
 			return
 		}
 		rs.setConn(nil)
+		if statusCode == http.StatusGone {
+			_ = uninstall.Run(uninstall.Options{
+				ConfigPath:  opts.ConfigPath,
+				Reason:      "credential revoked by backend (HTTP 410)",
+				IsSelf:      true,
+				InContainer: detectRuntimeMode() == "container",
+			})
+			os.Exit(0)
+		}
+		if statusCode == http.StatusUnauthorized {
+			unauthStreak++
+			if unauthStreak >= 2 {
+				_ = uninstall.Run(uninstall.Options{
+					ConfigPath:  opts.ConfigPath,
+					Reason:      "token/credential invalid after consecutive HTTP 401 checks",
+					IsSelf:      true,
+					InContainer: detectRuntimeMode() == "container",
+				})
+				os.Exit(0)
+			}
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(5 * time.Second):
+			}
+			continue
+		}
+		unauthStreak = 0
 		api.UpdateStatus(func(s *localapi.Snapshot) {
 			s.Connected = false
 			if err != nil {
@@ -584,21 +616,25 @@ func Run(ctx context.Context, cfg enroll.Config, api *localapi.Server, opts Opti
 	}
 }
 
-func (rs *runtimeState) connectOnce(ctx context.Context, endpoint string) error {
+func (rs *runtimeState) connectOnce(ctx context.Context, endpoint string) (int, error) {
 	rs.mu.RLock()
 	cred := rs.cfg.Credential
 	rs.mu.RUnlock()
 
 	dialCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	conn, _, err := websocket.Dial(dialCtx, endpoint, &websocket.DialOptions{
+	conn, resp, err := websocket.Dial(dialCtx, endpoint, &websocket.DialOptions{
 		HTTPHeader: http.Header{
 			"Authorization": {"Bearer " + cred},
 		},
 		CompressionMode: websocket.CompressionContextTakeover,
 	})
 	if err != nil {
-		return err
+		code := 0
+		if resp != nil {
+			code = resp.StatusCode
+		}
+		return code, err
 	}
 	defer conn.Close(websocket.StatusNormalClosure, "")
 	conn.SetReadLimit(512 * 1024)
@@ -646,7 +682,7 @@ func (rs *runtimeState) connectOnce(ctx context.Context, endpoint string) error 
 		ConfigAppliedVersion: cfgVer,
 		Telemetry:            &snap,
 	}); err != nil {
-		return err
+		return 0, err
 	}
 
 	hbCtx, stopHB := context.WithCancel(ctx)
@@ -736,7 +772,7 @@ func (rs *runtimeState) connectOnce(ctx context.Context, endpoint string) error 
 	for {
 		_, data, err := conn.Read(ctx)
 		if err != nil {
-			return err
+			return 0, err
 		}
 		var env Envelope
 		if err := json.Unmarshal(data, &env); err != nil || env.V != ProtocolVersion {
@@ -752,6 +788,18 @@ func (rs *runtimeState) connectOnce(ctx context.Context, endpoint string) error 
 			var trig UpdateTriggerPayload
 			_ = json.Unmarshal(env.Payload, &trig)
 			go rs.runUpdate(ctx, trig.Force, trig.TargetVersion)
+		case "agent.uninstall":
+			ackCtx, ackCancel := context.WithTimeout(context.Background(), 3*time.Second)
+			_ = rs.send(ackCtx, "agent.uninstalled", map[string]string{"status": "uninstalling"})
+			ackCancel()
+			_ = conn.Close(websocket.StatusNormalClosure, "uninstalling")
+			_ = uninstall.Run(uninstall.Options{
+				ConfigPath:  rs.configPath,
+				Reason:      "remote uninstall requested by backend",
+				IsSelf:      true,
+				InContainer: detectRuntimeMode() == "container",
+			})
+			os.Exit(0)
 		case "probe.trigger":
 			var trig ProbeTriggerPayload
 			if json.Unmarshal(env.Payload, &trig) == nil && trig.Schedule.TaskID > 0 {
