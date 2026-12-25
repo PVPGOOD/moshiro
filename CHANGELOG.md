@@ -4,10 +4,12 @@
 
 ## [Unreleased]
 
+## [v0.6.3] - 2026-12-25
+
 ### 修复
 
-- 修复 Backend 和 Agent 容器镜像中二进制缺少执行权限的问题。
-- 为 Podman Quadlet 启用双栈网络，使 Agent 在宿主机支持 IPv6 时可检测公网 IPv6。
+- 修复 Backend 和 Agent 容器镜像中二进制缺少执行权限的问题（PR #50）。
+- 为 Podman Quadlet 启用双栈网络，使 Agent 在宿主机支持 IPv6 时可检测公网 IPv6（PR #50）。
 
 ## [v0.6.2] - 2026-12-25
 
