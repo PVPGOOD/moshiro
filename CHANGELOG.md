@@ -4,14 +4,18 @@
 
 ## [Unreleased]
 
+## [v0.7.6] - 2026-12-26
+
+> 本版本将容器拉取默认策略调整为加速镜像优先（`docker.qwq.lu`），并修复更新检查取消误报失败、更新说明空白、前端版本硬编码与镜像配置表单样式问题。
+
 ### 优化
 
-- **容器拉取默认切换为镜像优先（`docker.qwq.lu`）**：Backend 与 Quadlet 更新脚本默认拉取策略由 `auto` 调整为 `mirror`（镜像优先 + 直连兜底），规避 `ghcr.io` 频繁 `EOF` 导致的无效等待；管理端「更新源与镜像加速」表单补齐统一间距、边框与焦点样式。
+- **容器拉取默认切换为镜像优先（PR #77）**：Backend 与 Quadlet 更新脚本默认拉取策略由 `auto` 调整为 `mirror`（`docker.qwq.lu` 优先 + 直连兜底），规避 `ghcr.io` 频繁 `EOF` 导致的无效等待；管理端「更新源与镜像加速」表单补齐统一间距、边框与焦点样式。
 
 ### 修复
 
-- **修复更新检查取消误报失败与更新说明空白**：`updater.Service.Check` 脱离请求取消信号（`context.WithoutCancel` + 30s 超时）并忽略 `context.Canceled` 避免误置 `failed`；新增 `.update-release-notes.json` 持久化重启后即时回填，前端弹窗在空/占位文案时自动补拉真实更新说明。
-- **修复「版本与环境」前端版本固定显示 `v0.1.0`**：`VersionSection` 改为从后端单一真源动态读取 `update.web_version || build.version`。
+- **修复更新检查取消误报失败与更新说明空白（PR #77）**：`updater.Service.Check` 脱离请求取消信号（`context.WithoutCancel` + 30s 超时）并忽略 `context.Canceled` 避免误置 `failed`；新增 `.update-release-notes.json` 持久化重启后即时回填，前端弹窗在空/占位文案时自动补拉真实更新说明。
+- **修复「版本与环境」前端版本固定显示 `v0.1.0`（PR #77）**：`VersionSection` 改为从后端单一真源动态读取 `update.web_version || build.version`。
 
 ## [v0.7.5] - 2026-12-26
 
