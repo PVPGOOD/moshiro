@@ -4,6 +4,14 @@
 
 ## [Unreleased]
 
+### 优化
+
+- **Agent 一键安装脚本幂等状态机**：收束为「探测与环境检查 → 下载与原子替换（含 `.bak` 备份）→ 认领配置 → `systemd` 服务与启动自检（失败自动回滚）」四阶段流水线，支持检测已有旧版本自动升级及残留进程提示；`moshiro-agent` 新增 `-version` 参数。
+
+### 修复
+
+- **容器 Agent 运行模式识别与更新状态归位**：Agent 补齐 `/run/.containerenv` 与 `container` 环境变量检测，容器模式跳过原生二进制自更新并回传 `up_to_date`；Backend `TriggerUpdateAll` 跳过容器节点，并在 `RecordHello` 收到匹配版本或容器节点回报时自动清理陈旧 `failed` / 进行中状态。
+
 ## [v0.7.4] - 2026-12-26
 
 > 本版本将 Agent 安装、认领与 WSS 配置下发收束至管理端口以收窄访客入口暴露面，并全面升级 Linux / Windows 一键安装脚本与 systemd 自更新兼容性。

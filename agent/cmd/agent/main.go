@@ -22,12 +22,18 @@ import (
 )
 
 func main() {
+	showVersion := flag.Bool("version", false, "print version and exit")
 	backend := flag.String("backend", "http://127.0.0.1:8080", "backend base URL")
 	configPath := flag.String("config", "", "path to enrolled agent.json")
 	enrollToken := flag.String("enroll-token", "", "one-time enrollment token (mst_...)")
 	listen := flag.String("listen", "127.0.0.1:19401", "local loopback REST API address")
 	updateAPI := flag.String("update-api", os.Getenv("MOSHIRO_UPDATE_API"), "optional override for GitHub Releases API base URL")
 	flag.Parse()
+
+	if *showVersion {
+		fmt.Println(buildinfo.Version)
+		return
+	}
 
 	fmt.Printf("moshiro-agent %s (%s/%s, %s)\n", buildinfo.String(), runtime.GOOS, runtime.GOARCH, runtime.Version())
 

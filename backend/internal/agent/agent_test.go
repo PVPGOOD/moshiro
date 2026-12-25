@@ -225,6 +225,14 @@ func TestRenderInstallScriptsDownloadByPlatform(t *testing.T) {
 		`TOKEN="mst_testtoken"`,
 		DefaultDownloadBase,
 		DefaultGitHubMirror,
+		`[1/4] Preflight`,
+		`[2/4] Binary fetch`,
+		`[3/4] Node enrollment`,
+		`[4/4] Service setup`,
+		`detect_local_version`,
+		`detect_latest_version`,
+		`BAK_PATH`,
+		`MOSHIRO_FORCE_DOWNLOAD`,
 		`moshiro-${OS}-${ARCH}.tar.gz`,
 		`SHA256SUMS`,
 		`tar -tzf`,
@@ -232,9 +240,10 @@ func TestRenderInstallScriptsDownloadByPlatform(t *testing.T) {
 		`.config/moshiro`,
 		`moshiro-agent.service`,
 		`MOSHIRO_SUPERVISED=1`,
+		`is-active --quiet moshiro-agent.service`,
 		`enable-linger`,
 		`firewalld`,
-		`-enroll-token "${TOKEN}"`,
+		`-enroll-token "$TOKEN"`,
 	} {
 		if !strings.Contains(sh, want) {
 			t.Fatalf("shell script missing %q", want)
@@ -261,6 +270,40 @@ func TestRenderInstallScriptsDownloadByPlatform(t *testing.T) {
 		if !strings.Contains(ps, want) {
 			t.Fatalf("powershell script missing %q", want)
 		}
+	}
+}
+
+func TestRecordHelloReconcilesUpdateState(t *testing.T) {
+	svc := New(openTestDB(t))
+	ctx := context.Background()
+
+	created, err := svc.CreateNode(ctx, "https://admin.example.com", CreateNodeInput{Name: "container-node"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.RecordUpdateStatus(ctx, created.Node.ID, UpdateStatusPayload{
+		State:         "failed",
+		Progress:      0,
+		TargetVersion: "v0.7.4",
+		Message:       "read-only fs",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.RecordHello(ctx, created.Node.ID, HelloPayload{
+		Version:     "v0.7.4",
+		RuntimeMode: "container",
+		OS:          "linux",
+		Arch:        "amd64",
+		ProbeReady:  true,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	node, err := svc.GetNode(ctx, created.Node.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if node.UpdateState != "up_to_date" || node.UpdateProgress != 100 {
+		t.Fatalf("expected reconciled up_to_date/100, got state=%q progress=%d", node.UpdateState, node.UpdateProgress)
 	}
 }
 

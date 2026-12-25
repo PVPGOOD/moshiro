@@ -435,7 +435,10 @@ func (h *Hub) TriggerUpdateAll(ctx context.Context, force bool, targetVersion st
 	}
 	res := BulkUpdateResult{Dispatched: []string{}}
 	for _, n := range view.Items {
-		if n.Disabled {
+		if n.Disabled || n.RuntimeMode == "container" {
+			if n.RuntimeMode == "container" {
+				res.Skipped = append(res.Skipped, n.Name)
+			}
 			continue
 		}
 		target := strings.TrimSpace(targetVersion)

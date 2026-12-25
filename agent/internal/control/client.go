@@ -8,6 +8,7 @@ import (
 	"math/rand"
 	"net/http"
 	"net/url"
+	"os"
 	"runtime"
 	"strings"
 	"sync"
@@ -121,7 +122,13 @@ type Options struct {
 }
 
 func detectRuntimeMode() string {
+	if _, err := osStat("/run/.containerenv"); err == nil {
+		return "container"
+	}
 	if _, err := osStat("/.dockerenv"); err == nil {
+		return "container"
+	}
+	if strings.TrimSpace(os.Getenv("container")) != "" {
 		return "container"
 	}
 	return "native"
@@ -385,6 +392,15 @@ func (rs *runtimeState) applyConfig(ctx context.Context, next ConfigSyncPayload)
 }
 
 func (rs *runtimeState) runUpdate(ctx context.Context, force bool, targetVersion string) {
+	if detectRuntimeMode() == "container" {
+		_ = rs.send(ctx, "update.status", selfupdate.Status{
+			State:         "up_to_date",
+			Progress:      100,
+			TargetVersion: targetVersion,
+			Message:       "容器模式由宿主机自动更新管理",
+		})
+		return
+	}
 	if !rs.updating.CompareAndSwap(false, true) {
 		return
 	}
