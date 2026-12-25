@@ -114,7 +114,21 @@ func makeChunks(total int64, workers int) []chunkState {
 
 // downloadResumable uses multi-threaded HTTP Range requests with per-chunk retry
 // and sidecar resume metadata, falling back cleanly to single-stream download.
+// For GitHub URLs, transport failures also fall back to the configured mirror prefix.
 func downloadResumable(ctx context.Context, client *http.Client, url, dst string, workers int, onProgress progressFunc) (string, error) {
+	hash, err := downloadResumableOnce(ctx, client, url, dst, workers, onProgress)
+	if err == nil || ctx.Err() != nil {
+		return hash, err
+	}
+	alt := mirrorURL(url)
+	if alt == "" {
+		return "", err
+	}
+	cleanupDownload(dst)
+	return downloadResumableOnce(ctx, client, alt, dst, workers, onProgress)
+}
+
+func downloadResumableOnce(ctx context.Context, client *http.Client, url, dst string, workers int, onProgress progressFunc) (string, error) {
 	total, supportsRange := probeRange(ctx, client, url)
 	if !supportsRange {
 		return downloadSingle(ctx, client, url, dst, total, onProgress)
