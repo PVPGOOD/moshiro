@@ -4,6 +4,19 @@
 
 ## [Unreleased]
 
+## [v0.7.3] - 2026-12-25
+
+> 本版本新增容器镜像 `docker.qwq.lu` 与 GitHub 镜像 `gh.qwq.lu` 可配置加速兜底（同时覆盖 Backend 与 Agent），并优化管理端缓存旧前端自动刷新、宽屏「更新说明」弹窗与烟花动效。
+
+### 新增
+
+- **容器与 GitHub 更新镜像加速配置（PR #70、PR #71）**：新增 `POST /api/v1/admin/update/container-policy`、MCP `update_container_policy` 与管理端「更新源与镜像加速」配置表单；支持 `auto`（直连优先 + 镜像兜底）、`mirror`（镜像优先 + 直连兜底）与 `direct`（仅直连）三种容器拉取策略，同时覆盖 `moshiro-backend` 与 `moshiro-agent`，Quadlet 脚本拉取镜像源后自动 tag 回官方镜像名，Compose 模板支持 `MOSHIRO_IMAGE_PREFIX`。
+- **浏览器缓存旧前端自动检测与刷新弹出更新说明（PR #70、PR #71）**：`index.html` 响应强化为 `Cache-Control: no-store, no-cache, must-revalidate`，`/api/v1/admin/healthz` 透传 `web_version`；管理端在页面聚焦、切回与定时检查时对比服务端版本，发现已升级时自动拉取更新说明、刷新加载新版资源并弹出提示。
+
+### 优化
+
+- **宽屏「更新说明」弹窗与打开即放烟花（PR #71）**：升级 `UpdateNoticeModal` 为宽屏单栏舒适排版并优化摘要卡片与分类列表层级，打开弹窗（自动弹出或手动点击）即触发多层烟花庆祝动画。
+
 ## [v0.7.2] - 2026-12-25
 
 > 本版本实现访客端与管理端原生双端口隔离、双端前端静态资源统一热更新与回滚、CI 路径分流与统一标签按需发版，并建立面向用户与面向开发者的双轨日志体系。
