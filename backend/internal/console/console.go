@@ -88,6 +88,7 @@ func Open(path string, secureCookies bool) (*Console, error) {
 		CurrentVersion: buildinfo.Version,
 		RuntimeMode:    system.DetectRuntime().Mode,
 		BinaryPath:     exePath,
+		DBPath:         path,
 	})
 	sessions := scs.New()
 	sessions.Store = sqliteSessionStore{db}
@@ -119,6 +120,9 @@ func (c *Console) Close() error {
 	if c.schedCancel != nil {
 		c.schedCancel()
 	}
+	if c.updater != nil {
+		c.updater.Close()
+	}
 	return c.db.Close()
 }
 
@@ -143,6 +147,9 @@ func (c *Console) SetMetrics(store *metrics.Store) {
 }
 
 func (c *Console) ConfigureUpdater(webDir, adminWebDir string, onRestart func()) {
+	if c.updater != nil {
+		c.updater.Close()
+	}
 	exePath, _ := os.Executable()
 	c.updater = updater.New(updater.Config{
 		CurrentVersion: buildinfo.Version,
@@ -236,6 +243,7 @@ func (c *Console) Mount(api *http.ServeMux) {
 		httpx.Endpoint{Method: "PATCH", Path: "/api/v1/admin/members/{id}", Policy: httpx.Policy{Role: adminRole, RateLimit: httpx.RateWrite, StepUp: true, Sensitive: &httpx.Sensitive{Label: "成员变更", Tone: "warning"}}, Handler: c.updateMember},
 		httpx.Endpoint{Method: "DELETE", Path: "/api/v1/admin/members/{id}", Policy: httpx.Policy{Role: adminRole, RateLimit: httpx.RateWrite, StepUp: true, Sensitive: &httpx.Sensitive{Label: "成员删除", Tone: "danger"}}, Handler: c.deleteMember},
 		httpx.Endpoint{Method: "GET", Path: "/api/v1/admin/update", Policy: httpx.Policy{Role: adminRole}, Handler: c.updateStatus},
+		httpx.Endpoint{Method: "GET", Path: "/api/v1/admin/update/logs", Policy: httpx.Policy{Role: adminRole}, Handler: c.updateLogs},
 		httpx.Endpoint{Method: "POST", Path: "/api/v1/admin/update/check", Policy: httpx.Policy{Role: adminRole, RateLimit: httpx.RateWrite}, Handler: c.checkUpdate},
 		httpx.Endpoint{Method: "POST", Path: "/api/v1/admin/update/download", Policy: httpx.Policy{Role: adminRole, RateLimit: httpx.RateWrite}, Handler: c.downloadUpdate},
 		httpx.Endpoint{Method: "POST", Path: "/api/v1/admin/update/apply", Policy: httpx.Policy{Role: adminRole, RateLimit: httpx.RateWrite, StepUp: true, Sensitive: &httpx.Sensitive{Label: "更新安装", Tone: "danger"}}, Handler: c.applyUpdate},

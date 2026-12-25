@@ -77,6 +77,7 @@ func runServer(listen, webDir, adminWebDir, dbPath, trafficDBPath, metricsDBPath
 	} else if rolled {
 		_ = updater.RollbackDir(adminWebDir)
 		_ = updater.RollbackSQLite(dbPath)
+		updater.AppendBootLog(dbPath, exePath, "WARN", "启动保护检测到连续异常，已自动回退版本 "+target)
 		slog.Warn("rolled back broken update", "target_version", target)
 		updater.ScheduleRestart(exePath, rtMode, nil)
 		select {}

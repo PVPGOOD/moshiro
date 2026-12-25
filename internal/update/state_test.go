@@ -38,10 +38,25 @@ func TestCanTransition(t *testing.T) {
 	if !CanTransition(StateHealthy, StateAvailable) {
 		t.Fatal("expected healthy -> available to be valid")
 	}
+	if !CanTransition(StateDownloading, StatePending) {
+		t.Fatal("expected downloading -> pending to be valid")
+	}
 	if !CanTransition(StateDownloading, StateApplying) {
 		t.Fatal("expected downloading -> applying to be valid")
 	}
+	if !CanTransition(StateAvailable, StateApplying) {
+		t.Fatal("expected available -> applying to be valid")
+	}
+	if !CanTransition(StateApplying, StateCancelled) {
+		t.Fatal("expected applying -> cancelled to be valid")
+	}
 	if CanTransition(StateDownloading, StateHealthy) {
 		t.Fatal("expected downloading -> healthy to be invalid")
+	}
+	if !StateDownloading.IsActive() || !StateApplying.IsActive() || !StateRollingBack.IsActive() {
+		t.Fatal("expected active states to report IsActive() == true")
+	}
+	if StateAvailable.IsActive() || !StateSucceeded.IsTerminal() || !StateFailed.IsTerminal() {
+		t.Fatal("unexpected IsActive/IsTerminal classification")
 	}
 }

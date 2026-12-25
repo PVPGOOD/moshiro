@@ -294,13 +294,26 @@ func (c *Console) buildMCPServer() *mcp.Server {
 		// 更新与回滚
 		mcp.Tool{
 			Name:        "update_status",
-			Description: "查看当前更新状态、下载进度、回滚备份与 Agent 建议开关",
+			Description: "查看当前更新状态（含原生与容器模式）、下载进度、超时兜底时间、回滚备份与 Agent 建议开关",
 			Scope:       apikey.ScopeUpdateRead,
 			Group:       "update",
 			GroupLabel:  "更新与回滚",
 			InputSchema: objSchema(map[string]any{}),
 			Call: func(_ context.Context, _ apikey.Key, _ map[string]any) (any, error) {
 				return c.updater.Status(), nil
+			},
+		},
+		mcp.Tool{
+			Name:        "update_logs",
+			Description: "查看最近的更新日志（合并 Backend 与宿主机容器更新日志），用于排查更新失败或卡住问题",
+			Scope:       apikey.ScopeUpdateRead,
+			Group:       "update",
+			GroupLabel:  "更新与回滚",
+			InputSchema: objSchema(map[string]any{
+				"limit": map[string]any{"type": "number", "description": "返回最近日志行数，默认 200，最大 1000"},
+			}),
+			Call: func(_ context.Context, _ apikey.Key, args map[string]any) (any, error) {
+				return c.updater.Logs(intArg(args, "limit", 200)), nil
 			},
 		},
 		mcp.Tool{
@@ -311,12 +324,19 @@ func (c *Console) buildMCPServer() *mcp.Server {
 			GroupLabel:  "更新与回滚",
 			InputSchema: objSchema(map[string]any{}),
 			Call: func(ctx context.Context, _ apikey.Key, _ map[string]any) (any, error) {
-				return c.updater.Check(ctx)
+				snap, err := c.updater.Check(ctx)
+				if err != nil {
+					return nil, err
+				}
+				if !snap.AgentsPaused && snap.TargetVersion != "" && c.agentHub != nil {
+					_, _ = c.agentHub.TriggerUpdateAll(ctx, false, snap.TargetVersion)
+				}
+				return snap, nil
 			},
 		},
 		mcp.Tool{
 			Name:        "update_download",
-			Description: "在后台开始下载并校验目标版本发行包",
+			Description: "在后台开始下载并校验目标版本发行包（仅原生运行模式）",
 			Scope:       apikey.ScopeUpdateWrite,
 			Group:       "update",
 			GroupLabel:  "更新与回滚",
@@ -327,7 +347,7 @@ func (c *Console) buildMCPServer() *mcp.Server {
 		},
 		mcp.Tool{
 			Name:        "update_apply",
-			Description: "在后台安装已校验的新版本并触发自动重启",
+			Description: "立即触发版本更新（原生模式安装并重启；容器模式立即写入触发器由宿主机拉取镜像并重启）",
 			Scope:       apikey.ScopeUpdateWrite,
 			Group:       "update",
 			GroupLabel:  "更新与回滚",
@@ -337,8 +357,19 @@ func (c *Console) buildMCPServer() *mcp.Server {
 			},
 		},
 		mcp.Tool{
+			Name:        "update_cancel",
+			Description: "取消正在进行的下载或已触发的容器更新（清理触发文件、通知宿主机中止并解除卡住状态）",
+			Scope:       apikey.ScopeUpdateWrite,
+			Group:       "update",
+			GroupLabel:  "更新与回滚",
+			InputSchema: objSchema(map[string]any{}),
+			Call: func(_ context.Context, _ apikey.Key, _ map[string]any) (any, error) {
+				return c.updater.Cancel()
+			},
+		},
+		mcp.Tool{
 			Name:        "update_rollback",
-			Description: "回滚到上一版本（含二进制、双端前端与数据库快照）",
+			Description: "回滚到上一版本（原生模式恢复二进制与数据库快照；容器模式触发宿主机恢复上一版本镜像）",
 			Scope:       apikey.ScopeUpdateWrite,
 			Group:       "update",
 			GroupLabel:  "更新与回滚",
@@ -356,8 +387,12 @@ func (c *Console) buildMCPServer() *mcp.Server {
 			InputSchema: objSchema(map[string]any{
 				"paused": map[string]any{"type": "boolean", "description": "true 暂停，false 恢复"},
 			}),
-			Call: func(_ context.Context, _ apikey.Key, args map[string]any) (any, error) {
-				return c.updater.SetAgentsPaused(boolArg(args, "paused")), nil
+			Call: func(ctx context.Context, _ apikey.Key, args map[string]any) (any, error) {
+				snap := c.updater.SetAgentsPaused(boolArg(args, "paused"))
+				if c.agentHub != nil {
+					c.agentHub.BroadcastConfig(ctx)
+				}
+				return snap, nil
 			},
 		},
 
