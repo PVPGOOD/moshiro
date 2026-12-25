@@ -186,6 +186,16 @@ export type TrafficDayStat = {
   total_bytes: number
 }
 
+export type MetricDaySummary = {
+  day: string
+  telemetry_count: number
+  probe_count: number
+  diag_count: number
+  total: number
+}
+
+export type MetricDeleteDayResponse = MetricDaySummary
+
 export type TrafficDeleteDayResponse = {
   day: string
   deleted: number
@@ -337,6 +347,9 @@ export type AgentNode = {
   probe_port: number
   protocols: string[]
   heartbeat_sec: number
+  telemetry_sample_sec: number
+  telemetry_report_sec: number
+  light_report_sec: number
   max_bandwidth_mb: number
   max_concurrency: number
   auto_update: boolean
@@ -552,6 +565,10 @@ export type AgentTask = {
   protocol_label: string
   ip_family?: string
   bidirectional: boolean
+  light_enabled: boolean
+  light_interval_sec: number
+  light_payload_bytes: number
+  bulk_enabled: boolean
   interval_sec: number
   duration_sec: number
   max_bytes_mb: number
@@ -766,6 +783,10 @@ export const api = {
     request<{ items: TrafficDayStat[] }>(`admin/traffic/days?kind=${encodeURIComponent(kind)}`, { signal }),
   trafficDeleteDay: (day: string) =>
     request<TrafficDeleteDayResponse>(`admin/traffic/days/${encodeURIComponent(day)}`, { method: 'DELETE' }),
+  metricDays: (signal?: AbortSignal) =>
+    request<{ items: MetricDaySummary[] }>('admin/metrics/days', { signal }),
+  metricDeleteDay: (day: string) =>
+    request<MetricDeleteDayResponse>(`admin/metrics/days/${encodeURIComponent(day)}`, { method: 'DELETE' }),
   notifyGet: (signal?: AbortSignal) => request<NotifyConfigView>('admin/notify', { signal }),
   notifySave: (body: { enabled: boolean; provider: string; url: string; secret?: string; clear_secret?: boolean; events: string[] }) =>
     request<NotifyConfigView>('admin/notify', { method: 'PATCH', body }),
@@ -783,9 +804,9 @@ export const api = {
   agents: (signal?: AbortSignal) => request<AgentNodeListView>('admin/agents', { signal }),
   saveAgentDisplayConfig: (body: DisplayTelemetryFields) =>
     request<DisplayTelemetryFields>('admin/agents/display-config', { method: 'PATCH', body }),
-  createAgent: (body: { name: string; region: string; probe_host: string; probe_host_v4?: string; probe_host_v6?: string; probe_port: number; protocols: string[]; heartbeat_sec: number; max_bandwidth_mb: number; max_concurrency: number; auto_update?: boolean; update_check_interval_min?: number; update_channel?: string; update_pinned_version?: string; update_download_base?: string }) =>
+  createAgent: (body: { name: string; region: string; probe_host: string; probe_host_v4?: string; probe_host_v6?: string; probe_port: number; protocols: string[]; heartbeat_sec: number; telemetry_sample_sec?: number; telemetry_report_sec?: number; light_report_sec?: number; max_bandwidth_mb: number; max_concurrency: number; auto_update?: boolean; update_check_interval_min?: number; update_channel?: string; update_pinned_version?: string; update_download_base?: string }) =>
     request<CreatedAgentNode>('admin/agents', { method: 'POST', body }),
-  updateAgent: (id: number, body: Partial<{ name: string; region: string; probe_host: string; probe_host_v4: string; probe_host_v6: string; probe_port: number; protocols: string[]; heartbeat_sec: number; max_bandwidth_mb: number; max_concurrency: number; auto_update: boolean; update_check_interval_min: number; update_channel: string; update_pinned_version: string; update_download_base: string; paused: boolean; disabled: boolean; display_fields: DisplayTelemetryFields; reset_display_fields: boolean }>) =>
+  updateAgent: (id: number, body: Partial<{ name: string; region: string; probe_host: string; probe_host_v4: string; probe_host_v6: string; probe_port: number; protocols: string[]; heartbeat_sec: number; telemetry_sample_sec: number; telemetry_report_sec: number; light_report_sec: number; max_bandwidth_mb: number; max_concurrency: number; auto_update: boolean; update_check_interval_min: number; update_channel: string; update_pinned_version: string; update_download_base: string; paused: boolean; disabled: boolean; display_fields: DisplayTelemetryFields; reset_display_fields: boolean }>) =>
     request<AgentNode>(`admin/agents/${id}`, { method: 'PATCH', body }),
   rotateAgentToken: (id: number) => request<CreatedAgentNode>(`admin/agents/${id}/token`, { method: 'POST' }),
   triggerAgentUpdate: (id: number, body: { force?: boolean; target_version?: string } = {}) =>
@@ -794,9 +815,9 @@ export const api = {
     request<{ dispatched: string[]; skipped?: string[] }>('admin/agents/update-all', { method: 'POST', body }),
   deleteAgent: (id: number) => request<{ status: string }>(`admin/agents/${id}`, { method: 'DELETE' }),
   agentTasks: (signal?: AbortSignal) => request<AgentTaskListView>('admin/agent-tasks', { signal }),
-  createAgentTask: (body: { name: string; source_agent_id: number; target_agent_id: number; protocol: string; ip_family?: string; bidirectional: boolean; interval_sec: number; duration_sec: number; max_bytes_mb: number }) =>
+  createAgentTask: (body: { name: string; source_agent_id: number; target_agent_id: number; protocol: string; ip_family?: string; bidirectional: boolean; light_enabled: boolean; light_interval_sec: number; light_payload_bytes: number; bulk_enabled: boolean; interval_sec: number; duration_sec: number; max_bytes_mb: number }) =>
     request<AgentTask>('admin/agent-tasks', { method: 'POST', body }),
-  updateAgentTask: (id: number, body: Partial<{ name: string; protocol: string; ip_family: string; bidirectional: boolean; interval_sec: number; duration_sec: number; max_bytes_mb: number; enabled: boolean }>) =>
+  updateAgentTask: (id: number, body: Partial<{ name: string; protocol: string; ip_family: string; bidirectional: boolean; light_enabled: boolean; light_interval_sec: number; light_payload_bytes: number; bulk_enabled: boolean; interval_sec: number; duration_sec: number; max_bytes_mb: number; enabled: boolean }>) =>
     request<AgentTask>(`admin/agent-tasks/${id}`, { method: 'PATCH', body }),
   runAgentTask: (id: number) =>
     request<{ task_id: number; dispatched: number; protocols: string[]; directions: string[]; skipped?: string[] }>(`admin/agent-tasks/${id}/run`, { method: 'POST' }),

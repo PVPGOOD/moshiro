@@ -6,6 +6,16 @@ export type StateOption = {
   tone?: string
 }
 
+export type PublicTelemetryTick = {
+  ts: number
+  cpu?: number
+  mem?: number
+  disk?: number
+  proc?: number
+  rx?: number
+  tx?: number
+}
+
 export type PublicTelemetry = {
   cpu_cores?: number
   cpu_percent?: number
@@ -27,6 +37,7 @@ export type PublicTelemetry = {
   host_boot_time?: string
   agent_uptime_sec?: number
   collected_at?: string
+  recent_ticks?: PublicTelemetryTick[]
 }
 
 export type PublicNode = {
@@ -84,6 +95,10 @@ export type PublicTask = {
   protocol: string
   protocol_label: string
   bidirectional: boolean
+  light_enabled?: boolean
+  light_interval_sec?: number
+  light_payload_bytes?: number
+  bulk_enabled?: boolean
   interval_sec: number
   status: string
   status_label: string
@@ -168,9 +183,12 @@ export type ProtocolComparison = {
   success_runs: number
   success_rate: number
   avg_connect_ms: number
+  p95_connect_ms?: number
   avg_tls_ms: number
   avg_ttfb_ms: number
+  p95_ttfb_ms?: number
   rtt_min_ms: number
+  rtt_avg_ms?: number
   rtt_p50_ms: number
   rtt_p95_ms: number
   rtt_p99_ms: number
@@ -181,6 +199,7 @@ export type ProtocolComparison = {
   avg_loss_rate: number
   total_retransmits: number
   rtt_sample_count: number
+  error_breakdown?: Record<string, number>
 }
 
 export type PublicProbeRun = {
@@ -189,16 +208,29 @@ export type PublicProbeRun = {
   protocol_label: string
   ip_family?: string
   alpn?: string
+  tls_version?: string
   direction: string
   success: boolean
   http_status?: number
   error_kind?: string
   connect_ms: number
+  tls_ms?: number
   ttfb_ms?: number
+  rtt_min_ms?: number
   rtt_p50_ms?: number
+  rtt_p95_ms?: number
   rtt_p99_ms?: number
+  rtt_max_ms?: number
+  rtt_jitter_ms?: number
+  rtt_var_ms?: number
   tail_ratio?: number
   throughput_mbps: number
+  cwnd_bytes?: number
+  max_cwnd_bytes?: number
+  pmtu_bytes?: number
+  congestion_algo?: string
+  delivery_rate_mbps?: number
+  pacing_rate_mbps?: number
   loss_rate?: number
   retransmits?: number
   created_at?: string
@@ -235,6 +267,18 @@ export type NodeHistoryResponse = {
   points: TelemetryHistoryPoint[]
 }
 
+export type PublicProbeLightTick = {
+  task_id: number
+  direction: string
+  protocol: string
+  ip_family: string
+  ts: number
+  ok: boolean
+  rtt_ms: number
+  connect_ms?: number
+  retrans?: number
+}
+
 export type TaskHistoryResponse = {
   task: PublicTask
   from: number
@@ -243,6 +287,7 @@ export type TaskHistoryResponse = {
   step_sec: number
   active_days?: string[]
   series: ProbeSeriesBucket[]
+  bulk_series?: ProbeSeriesBucket[]
   scatter: ProbeScatterPoint[]
   compare: {
     since_hours: number

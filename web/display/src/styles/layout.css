@@ -123,9 +123,10 @@
 .node-card:hover {
   background: var(--surface-card-strong);
   box-shadow: var(--md-sys-elevation-hover), 0 0 0 1px var(--md-sys-border-hover);
-  transform: translateY(-1px);
 }
-.node-card:active { transform: translateY(0); }
+.node-card:active {
+  box-shadow: var(--md-sys-elevation-1), 0 0 0 1px var(--md-sys-border-hover);
+}
 
 .node-card-head {
   display: flex;
@@ -179,6 +180,20 @@
   gap: 0.34rem;
   padding-block-start: 0.7rem;
   border-block-start: 1px solid var(--md-sys-border-subtle);
+}
+
+.net-pair {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+.net-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.16rem;
+}
+.net-item .m-icon {
+  opacity: 0.65;
 }
 
 /* Detail views: cohesive surface hierarchy */
@@ -367,11 +382,11 @@
 }
 
 .metric-tab {
+  position: relative;
   appearance: none;
   display: inline-flex;
   align-items: center;
-  gap: 0.38rem;
-  padding: 0.36rem 0.72rem;
+  padding: 0.36rem 0.76rem;
   border: 0;
   border-radius: var(--md-sys-shape-full);
   background: transparent;
@@ -379,31 +394,56 @@
   font-size: 0.78rem;
   font-weight: 500;
   cursor: pointer;
-  transition: background-color 140ms ease, color 140ms ease, box-shadow 140ms ease;
+  transition: color 140ms ease, background-color 140ms ease;
 }
 .metric-tab:hover {
   background: var(--md-sys-color-surface-container-low);
   color: var(--md-sys-color-on-surface);
 }
 .metric-tab.is-active {
-  background: var(--md-sys-color-surface-container);
   color: var(--md-sys-color-on-surface);
-  box-shadow: inset 0 0 0 1px var(--md-sys-border-subtle);
 }
-.metric-tab-val {
-  font-size: 0.74rem;
-  font-weight: 600;
-  color: var(--md-sys-color-on-surface);
+.metric-tab.is-active:hover {
+  background: transparent;
+}
+.metric-tab-bg {
+  position: absolute;
+  inset: 0;
+  border-radius: var(--md-sys-shape-full);
+  background: var(--md-sys-color-surface-container);
+  box-shadow: inset 0 0 0 1px var(--md-sys-border-subtle);
+  z-index: 0;
+}
+.metric-tab-inner {
+  position: relative;
+  z-index: 1;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.36rem;
+}
+.panel-status-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.34rem;
+  padding: 0.22rem 0.62rem;
+  border-radius: var(--md-sys-shape-full);
+  background: var(--md-sys-color-surface-container-low);
+  color: var(--md-sys-color-on-surface-variant);
+  font-size: 0.72rem;
+  font-weight: 500;
 }
 
 .telemetry-chart-stage {
-  padding: 0.95rem 1.15rem 0.75rem;
+  padding: 0.95rem 1.15rem 0.85rem;
   min-inline-size: 0;
 }
 
 .telemetry-scrubber-dock {
-  padding: 0.85rem 1.15rem 1rem;
+  padding: 0.85rem 1.15rem 0.95rem;
   border-block-start: 1px solid var(--md-sys-border-subtle);
+  background: color-mix(in srgb, var(--md-sys-color-surface-container-low) 55%, transparent);
+  border-end-start-radius: var(--md-sys-shape-lg);
+  border-end-end-radius: var(--md-sys-shape-lg);
 }
 
 /* Sidebar cards */
@@ -569,3 +609,72 @@
   white-space: nowrap;
 }
 .detail-table tbody tr:last-child td { border-block-end: 0; }
+
+.table-pager {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.65rem 1rem;
+  padding-block-start: 0.65rem;
+  font-size: 0.76rem;
+  color: var(--md-sys-color-on-surface-variant);
+}
+
+.pager-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.65rem;
+}
+
+.pager-size {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+}
+
+.pager-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.28rem;
+}
+
+.pager-btn {
+  appearance: none;
+  min-inline-size: 1.85rem;
+  block-size: 1.85rem;
+  padding: 0 0.52rem;
+  border: 1px solid var(--md-sys-border-subtle);
+  border-radius: var(--md-sys-shape-sm);
+  background: var(--md-sys-color-surface);
+  color: var(--md-sys-color-on-surface);
+  font-size: 0.75rem;
+  font-weight: 500;
+  font-family: var(--md-sys-typescale-mono);
+  cursor: pointer;
+  transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease;
+}
+
+.pager-btn:hover:not(:disabled) {
+  background: var(--md-sys-color-surface-container-low);
+  border-color: var(--md-sys-border-active);
+}
+
+.pager-btn.is-active {
+  background: var(--md-sys-color-surface-container);
+  border-color: var(--md-sys-border-active);
+  font-weight: 600;
+}
+
+.pager-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.section-head-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem 0.75rem;
+}

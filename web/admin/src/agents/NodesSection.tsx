@@ -58,8 +58,11 @@ export function NodesSection() {
   const [probeHostV4, setProbeHostV4] = useState('')
   const [probeHostV6, setProbeHostV6] = useState('')
   const [probePort, setProbePort] = useState(19400)
-  const [protocols, setProtocols] = useState<string[]>(['h1', 'h2', 'h3', 'tcp', 'quic'])
+  const [protocols, setProtocols] = useState<string[]>(['tcp', 'tls', 'quic'])
   const [heartbeatSec, setHeartbeatSec] = useState(15)
+  const [telemetrySampleSec, setTelemetrySampleSec] = useState(1)
+  const [telemetryReportSec, setTelemetryReportSec] = useState(3)
+  const [lightReportSec, setLightReportSec] = useState(3)
   const [maxBandwidthMB, setMaxBandwidthMB] = useState(100)
   const [maxConcurrency, setMaxConcurrency] = useState(2)
   const [autoUpdate, setAutoUpdate] = useState(true)
@@ -103,8 +106,11 @@ export function NodesSection() {
     setProbeHostV4('')
     setProbeHostV6('')
     setProbePort(19400)
-    setProtocols(['h1', 'h2', 'h3', 'tcp', 'quic'])
+    setProtocols(['tcp', 'tls', 'quic'])
     setHeartbeatSec(15)
+    setTelemetrySampleSec(1)
+    setTelemetryReportSec(3)
+    setLightReportSec(3)
     setMaxBandwidthMB(100)
     setMaxConcurrency(2)
     setAutoUpdate(true)
@@ -127,6 +133,9 @@ export function NodesSection() {
     setProbePort(node.probe_port)
     setProtocols(node.protocols)
     setHeartbeatSec(node.heartbeat_sec)
+    setTelemetrySampleSec(node.telemetry_sample_sec || 1)
+    setTelemetryReportSec(node.telemetry_report_sec || 3)
+    setLightReportSec(node.light_report_sec || 3)
     setMaxBandwidthMB(node.max_bandwidth_mb)
     setMaxConcurrency(node.max_concurrency)
     setAutoUpdate(node.auto_update)
@@ -172,6 +181,9 @@ export function NodesSection() {
         probe_port: probePort,
         protocols,
         heartbeat_sec: heartbeatSec,
+        telemetry_sample_sec: telemetrySampleSec,
+        telemetry_report_sec: telemetryReportSec,
+        light_report_sec: lightReportSec,
         max_bandwidth_mb: maxBandwidthMB,
         max_concurrency: maxConcurrency,
         auto_update: autoUpdate,
@@ -211,6 +223,9 @@ export function NodesSection() {
         probe_port: probePort,
         protocols,
         heartbeat_sec: heartbeatSec,
+        telemetry_sample_sec: telemetrySampleSec,
+        telemetry_report_sec: telemetryReportSec,
+        light_report_sec: lightReportSec,
         max_bandwidth_mb: maxBandwidthMB,
         max_concurrency: maxConcurrency,
         auto_update: autoUpdate,
@@ -323,11 +338,9 @@ export function NodesSection() {
   const protoOptions = data.protocol_options.length > 0
     ? data.protocol_options
     : [
-      { code: 'h1', label: 'HTTP/1.1' },
-      { code: 'h2', label: 'HTTP/2' },
-      { code: 'h3', label: 'HTTP/3' },
-      { code: 'tcp', label: 'Raw TCP' },
-      { code: 'quic', label: 'Raw QUIC' },
+      { code: 'tcp', label: 'TCP' },
+      { code: 'tls', label: 'TLS' },
+      { code: 'quic', label: 'QUIC' },
     ]
 
   const onlineCount = data.items.filter(n => n.state === 'online').length
@@ -424,7 +437,21 @@ export function NodesSection() {
             </div>
             <div className="modal-field-grid-3">
               <label className="notify-field">
-                <span>心跳间隔（秒）</span>
+                <span>遥测采样（秒）</span>
+                <input type="number" min={1} max={30} value={telemetrySampleSec} onChange={e => setTelemetrySampleSec(Number(e.target.value))} />
+              </label>
+              <label className="notify-field">
+                <span>遥测上报（秒）</span>
+                <input type="number" min={1} max={60} value={telemetryReportSec} onChange={e => setTelemetryReportSec(Number(e.target.value))} />
+              </label>
+              <label className="notify-field">
+                <span>小包批报（秒）</span>
+                <input type="number" min={1} max={30} value={lightReportSec} onChange={e => setLightReportSec(Number(e.target.value))} />
+              </label>
+            </div>
+            <div className="modal-field-grid-3">
+              <label className="notify-field">
+                <span>心跳超时基准（秒）</span>
                 <input type="number" min={5} max={300} value={heartbeatSec} onChange={e => setHeartbeatSec(Number(e.target.value))} />
               </label>
               <label className="notify-field">

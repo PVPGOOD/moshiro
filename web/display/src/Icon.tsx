@@ -23,6 +23,8 @@ export type DisplayIconName =
   | 'calendar'
   | 'wb_sunny'
   | 'dark_mode'
+  | 'arrow_up'
+  | 'arrow_down'
 
 const PATHS: Record<DisplayIconName, string> = {
   arrow_back: 'M20 11H7.83l5.59-5.59L12 4l-8 8 8 8 1.41-1.41L7.83 13H20v-2z',
@@ -47,6 +49,8 @@ const PATHS: Record<DisplayIconName, string> = {
   calendar: 'M19 4h-1V2h-2v2H8V2H6v2H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6a2 2 0 0 0-2-2zm0 16H5V10h14v10zm0-12H5V6h14v2z',
   wb_sunny: 'M6.76 4.84 4.96 3.05 3.55 4.46l1.79 1.79 1.42-1.41zM1 10.5h3v2H1v-2zm10-9.5h2v3h-2V1zm8.45 3.46-1.41-1.41-1.79 1.79 1.41 1.41 1.79-1.79zm-1.41 14.59 1.79 1.8 1.41-1.41-1.8-1.79-1.4 1.4zM20 10.5h3v2h-3v-2zm-8-5a6 6 0 1 0 0 12 6 6 0 0 0 0-12zm0 10a4 4 0 1 1 0-8 4 4 0 0 1 0 8zm-1 4.5h2v3h-2v-3zM3.55 18.54l1.41 1.41 1.79-1.8-1.41-1.41-1.79 1.8z',
   dark_mode: 'M12 3a9 9 0 1 0 9 9c0-.46-.04-.92-.1-1.36a5.389 5.389 0 0 1-4.4 2.26 5.403 5.403 0 0 1-3.14-9.8c-.44-.06-.9-.1-1.36-.1z',
+  arrow_up: 'M12 4l-6 6h4v10h4V10h4l-6-6z',
+  arrow_down: 'M12 20l6-6h-4V4h-4v10H6l6 6z',
 }
 
 export function DisplayIcon({ name, size = 15, className }: { name: DisplayIconName; size?: number; className?: string }) {

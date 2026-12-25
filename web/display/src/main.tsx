@@ -3,7 +3,7 @@ import { createRoot } from 'react-dom/client'
 import { AnimatePresence, motion, MotionConfig } from 'motion/react'
 import { applyTheme, initTheme, THEME_OPTIONS, type ThemePalette } from '@shared/theme'
 import { MOTION_CONFIG, sectionMotion } from '@shared/motion'
-import { formatBytesRate, makePresetRange, type ChartMode, type ProbeMetricKind, type TimeRange } from './charts'
+import { formatBytesRate, resolveTimeRange, type ProbeMetricKind, type TimeSelection } from './charts'
 import { DiagDetailView } from './components/DiagDetailView'
 import { NodeCard } from './components/NodeCard'
 import { NodeDetailView } from './components/NodeDetailView'
@@ -20,6 +20,7 @@ import type {
   DiagTasksResponse,
   NodeHistoryResponse,
   NodeMetricCategory,
+  PublicProbeLightTick,
   Selection,
   TaskHistoryResponse,
   TasksResponse,
@@ -42,8 +43,8 @@ function App() {
   const [selection, setSelection] = useState<Selection>(null)
   const [refreshing, setRefreshing] = useState(false)
 
-  const [timeRange, setTimeRange] = useState<TimeRange>(() => makePresetRange(1 / 24))
-  const [chartMode, setChartMode] = useState<ChartMode>('line')
+  const [timeSelection, setTimeSelection] = useState<TimeSelection>({ mode: 'recent', windowSec: 300 })
+  const [refreshTick, setRefreshTick] = useState(0)
   const [nodeCategory, setNodeCategory] = useState<NodeMetricCategory>('cpu')
   const [probeMetric, setProbeMetric] = useState<ProbeMetricKind>('rtt')
   const [probeDir, setProbeDir] = useState('')
@@ -51,6 +52,7 @@ function App() {
 
   const [nodeHistory, setNodeHistory] = useState<NodeHistoryResponse | null>(null)
   const [taskHistory, setTaskHistory] = useState<TaskHistoryResponse | null>(null)
+  const [liveProbeTicks, setLiveProbeTicks] = useState<PublicProbeLightTick[]>([])
   const [diagHistory, setDiagHistory] = useState<DiagHistoryResponse | null>(null)
   const [historyLoading, setHistoryLoading] = useState(false)
 
@@ -97,12 +99,68 @@ function App() {
   useEffect(() => {
     const controller = new AbortController()
     void refresh(controller.signal)
-    const timer = window.setInterval(() => void refresh(), 5000)
+
+    let sseHealthy = false
+    const syncTimer = window.setInterval(() => {
+      void refresh()
+      setRefreshTick(v => v + 1)
+    }, 30000)
+
+    let es: EventSource | null = null
+    let fallbackTimer: number | null = null
+    if (typeof EventSource !== 'undefined') {
+      es = new EventSource('/api/v1/display/stream')
+      es.addEventListener('agents', evt => {
+        sseHealthy = true
+        if (fallbackTimer !== null) {
+          window.clearInterval(fallbackTimer)
+          fallbackTimer = null
+        }
+        try {
+          const payload = JSON.parse((evt as MessageEvent<string>).data) as AgentsResponse
+          setAgentsData(payload)
+        } catch {
+          // ignore malformed frame
+        }
+      })
+      es.addEventListener('probe_ticks', evt => {
+        sseHealthy = true
+        try {
+          const batch = JSON.parse((evt as MessageEvent<string>).data) as PublicProbeLightTick[]
+          if (Array.isArray(batch) && batch.length > 0) {
+            setLiveProbeTicks(prev => {
+              const merged = [...prev, ...batch]
+              return merged.length > 1800 ? merged.slice(merged.length - 1800) : merged
+            })
+          }
+        } catch {
+          // ignore malformed frame
+        }
+      })
+      es.onerror = () => {
+        sseHealthy = false
+        if (fallbackTimer === null) {
+          fallbackTimer = window.setInterval(() => {
+            if (!sseHealthy) void refresh()
+          }, 5000)
+        }
+      }
+    } else {
+      fallbackTimer = window.setInterval(() => void refresh(), 5000)
+    }
+
     return () => {
       controller.abort()
-      window.clearInterval(timer)
+      window.clearInterval(syncTimer)
+      if (fallbackTimer !== null) window.clearInterval(fallbackTimer)
+      if (es) es.close()
     }
   }, [refresh])
+
+  const resolvedRange = useMemo(
+    () => resolveTimeRange(timeSelection),
+    [timeSelection, refreshTick],
+  )
 
   useEffect(() => {
     if (!selection) {
@@ -113,9 +171,10 @@ function App() {
     }
     const controller = new AbortController()
     const timer = window.setTimeout(() => {
+      const range = resolveTimeRange(timeSelection)
       setHistoryLoading(true)
       if (selection.kind === 'node') {
-        const url = `/api/v1/display/agents/${encodeURIComponent(selection.name)}/history?from=${timeRange.from}&to=${timeRange.to}`
+        const url = `/api/v1/display/agents/${encodeURIComponent(selection.name)}/history?from=${range.from}&to=${range.to}`
         fetch(url, { signal: controller.signal })
           .then(res => (res.ok ? res.json() : null))
           .then((payload: NodeHistoryResponse | null) => {
@@ -126,7 +185,7 @@ function App() {
             if (!controller.signal.aborted) setHistoryLoading(false)
           })
       } else if (selection.kind === 'task') {
-        const q = new URLSearchParams({ from: String(timeRange.from), to: String(timeRange.to) })
+        const q = new URLSearchParams({ from: String(range.from), to: String(range.to) })
         if (probeDir) q.set('direction', probeDir)
         if (probeFamily) q.set('ip_family', probeFamily)
         fetch(`/api/v1/display/tasks/${selection.id}/history?${q.toString()}`, { signal: controller.signal })
@@ -139,7 +198,7 @@ function App() {
             if (!controller.signal.aborted) setHistoryLoading(false)
           })
       } else {
-        const q = new URLSearchParams({ from: String(timeRange.from), to: String(timeRange.to) })
+        const q = new URLSearchParams({ from: String(range.from), to: String(range.to) })
         fetch(`/api/v1/display/diag-tasks/${selection.id}/history?${q.toString()}`, { signal: controller.signal })
           .then(res => (res.ok ? res.json() : null))
           .then((payload: DiagHistoryResponse | null) => {
@@ -150,12 +209,12 @@ function App() {
             if (!controller.signal.aborted) setHistoryLoading(false)
           })
       }
-    }, 80)
+    }, 120)
     return () => {
       window.clearTimeout(timer)
       controller.abort()
     }
-  }, [selection, timeRange, probeDir, probeFamily])
+  }, [selection, timeSelection, refreshTick, probeDir, probeFamily])
 
   const nodeSummary = agentsData?.summary ?? { total: 0, online: 0, degraded: 0, offline: 0, pending: 0 }
   const nodes = agentsData?.items ?? []
@@ -191,16 +250,19 @@ function App() {
     : []
 
   function openNode(name: string) {
+    setTimeSelection({ mode: 'recent', windowSec: 300 })
     setSelection({ kind: 'node', name })
   }
 
   function openTask(id: number) {
     setProbeDir('')
     setProbeFamily('')
+    setTimeSelection({ mode: 'recent', windowSec: 300 })
     setSelection({ kind: 'task', id })
   }
 
   function openDiag(id: number) {
+    setTimeSelection({ mode: 'recent', windowSec: 86400 })
     setSelection({ kind: 'diag', id })
   }
 
@@ -240,7 +302,17 @@ function App() {
                 />
               ))}
             </div>
-            <button type="button" className="icon-btn" aria-label="刷新状态" title="刷新" disabled={refreshing} onClick={() => void refresh()}>
+            <button
+              type="button"
+              className="icon-btn"
+              aria-label="刷新状态"
+              title="刷新"
+              disabled={refreshing}
+              onClick={() => {
+                void refresh()
+                setRefreshTick(v => v + 1)
+              }}
+            >
               <DisplayIcon name="refresh" size={16} />
             </button>
           </div>
@@ -270,10 +342,9 @@ function App() {
                 node={selectedNode}
                 history={nodeHistory}
                 loading={historyLoading}
-                timeRange={timeRange}
-                onTimeRangeChange={setTimeRange}
-                chartMode={chartMode}
-                onChartModeChange={setChartMode}
+                timeSelection={timeSelection}
+                onTimeSelectionChange={setTimeSelection}
+                resolvedRange={resolvedRange}
                 category={nodeCategory}
                 onCategoryChange={setNodeCategory}
                 relatedTasks={relatedNodeTasks}
@@ -288,11 +359,11 @@ function App() {
               <TaskDetailView
                 taskId={selection.id}
                 history={taskHistory}
+                liveTicks={liveProbeTicks}
                 loading={historyLoading}
-                timeRange={timeRange}
-                onTimeRangeChange={setTimeRange}
-                chartMode={chartMode}
-                onChartModeChange={setChartMode}
+                timeSelection={timeSelection}
+                onTimeSelectionChange={setTimeSelection}
+                resolvedRange={resolvedRange}
                 probeMetric={probeMetric}
                 onProbeMetricChange={setProbeMetric}
                 probeDir={probeDir}
@@ -308,10 +379,9 @@ function App() {
                 diagId={selection.id}
                 history={diagHistory}
                 loading={historyLoading}
-                timeRange={timeRange}
-                onTimeRangeChange={setTimeRange}
-                chartMode={chartMode}
-                onChartModeChange={setChartMode}
+                timeSelection={timeSelection}
+                onTimeSelectionChange={setTimeSelection}
+                resolvedRange={resolvedRange}
                 onBack={() => setSelection(null)}
               />
             )}
