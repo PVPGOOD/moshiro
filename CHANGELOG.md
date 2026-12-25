@@ -4,6 +4,23 @@
 
 ## [Unreleased]
 
+## [v0.7.12] - 2026-12-26
+
+### 新增
+
+- **多源 MMDB 融合（`backend/internal/asn`）**：
+  - 抽取零依赖磁盘随机读 MMDB 模块（`mmdb.go`），支持 `zh-CN` 优先地名、`accuracy_radius_km`、`registered_country`、嵌套 ASN、`proxy` 标志与镜像优先下载（Windows 安全原子替换）。
+  - 接入 `GeoLite2-City.mmdb` / `GeoLite2-ASN.mmdb` 与 `Merged-IP.mmdb`（`geolite.go`，日更缓存），与 `RIPE IPmap`、`DB-IP City Lite`、`ip2asn`、`RIPEstat` 按置信度（`accuracy_radius <= 100km`）、Anycast `is_cdn` 标志、ASN 注册国一致性与 IPv4/IPv6 覆盖优势分层融合。
+  - `LookupResult` 与 Trace 跳点新增可选字段 `accuracy_radius_km`、`region_alt`（按英文城市名去噪，仅保留真实跨国/跨城差异）与 `network_flags`。
+
+### 修复
+
+- **RIPEstat 查询稳定性（`ripestat.go`）**：单次超时调整为 `6s`、批量超时调整为 `9s`，对网络异常 / `5xx` / `429` 增加 1 次重试且不写入负缓存，并将请求取消延后至响应体读取完成。
+
+### 优化
+
+- **整理 HTTP 客户端默认配置**：统一 `agent/` 与 `backend/` 的默认客户端配置并同步开发约定。
+
 ## [v0.7.11] - 2026-12-26
 
 ### 新增
