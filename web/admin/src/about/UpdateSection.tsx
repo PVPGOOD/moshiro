@@ -1,8 +1,9 @@
-import { useState } from 'react'
-import { type UpdateSnapshot } from '../api'
+import { useEffect, useState } from 'react'
+import { type UpdateLogsResponse, type UpdateSnapshot } from '../api'
 import { Badge, Card, CardHeader, Icon } from '../components'
 import { formatLocalTime } from '../time'
 import { UpdateNoticeModal } from './UpdateNoticeModal'
+import { isUpdateActiveState } from './useUpdateController'
 
 export type UpdateAction = 'check' | 'download' | 'apply' | 'pause' | 'resume' | 'cancel' | 'rollback' | 'agents'
 
@@ -13,32 +14,67 @@ function formatBytes(bytes?: number) {
   return `${(bytes / (1024 * 1024)).toFixed(2)} MB`
 }
 
-export function UpdateSection({ currentVersion, update, isContainer, busy, onAction }: {
+export function UpdateSection({
+  currentVersion,
+  update,
+  isContainer,
+  busy,
+  logs,
+  logsLoading,
+  onAction,
+  onRefreshLogs,
+}: {
   currentVersion?: string
   update: UpdateSnapshot | null
   isContainer: boolean
   busy: UpdateAction | null
+  logs?: UpdateLogsResponse | null
+  logsLoading?: boolean
   onAction: (action: UpdateAction) => void
+  onRefreshLogs?: () => void
 }) {
   const [silentUpdate, setSilentUpdate] = useState(() => {
     try { return localStorage.getItem('moshiro_silent_update') === '1' } catch { return false }
   })
   const [notesOpen, setNotesOpen] = useState(false)
+  const [logsOpen, setLogsOpen] = useState(false)
+
+  useEffect(() => {
+    if (update?.state === 'failed' && !logsOpen) {
+      setLogsOpen(true)
+      onRefreshLogs?.()
+    }
+  }, [update?.state])
 
   function toggleSilent(checked: boolean) {
     setSilentUpdate(checked)
     try { localStorage.setItem('moshiro_silent_update', checked ? '1' : '0') } catch {}
   }
 
-  const isActive = update?.state === 'downloading' || update?.state === 'applying'
+  function toggleLogs() {
+    const next = !logsOpen
+    setLogsOpen(next)
+    if (next) {
+      onRefreshLogs?.()
+    }
+  }
+
+  const containerMode = isContainer || update?.trigger_mode === 'container'
+  const isActive = isUpdateActiveState(update?.state)
   const showProgress = isActive || update?.state === 'paused' || update?.state === 'pending'
-  const canDownload = (update?.state === 'available' || update?.state === 'cancelled') && !isContainer
-  const canApply = update?.state === 'pending' && !isContainer
-  const canPause = update?.state === 'downloading'
-  const canResume = update?.state === 'paused' && !isContainer
-  const canCancel = update?.state === 'downloading' || update?.state === 'paused' || update?.state === 'pending'
-  const canRollback = Boolean(update?.has_backup) && !isContainer
-  const hasNewVersion = (update?.state === 'available' || update?.state === 'pending' || update?.state === 'downloading' || update?.state === 'paused') && update.target_version && currentVersion
+  const hasNewTarget = Boolean(update?.target_version && currentVersion && update.target_version !== currentVersion)
+  const canDownload = (update?.state === 'available' || update?.state === 'cancelled') && !containerMode
+  const canApplyNative = update?.state === 'pending' && !containerMode
+  const canApplyContainer = containerMode && !isActive && hasNewTarget && (
+    update?.state === 'available' || update?.state === 'cancelled' || update?.state === 'failed'
+  )
+  const canApply = canApplyNative || canApplyContainer
+  const canPause = update?.state === 'downloading' && !containerMode
+  const canResume = update?.state === 'paused' && !containerMode
+  const canCancel = update?.state === 'downloading' || update?.state === 'paused' || update?.state === 'pending' || (containerMode && isActive)
+  const canRollback = Boolean(update?.has_backup) && !isActive
+  const hasNewVersion = (update?.state === 'available' || update?.state === 'pending' || update?.state === 'downloading' || update?.state === 'paused' || update?.state === 'applying') && hasNewTarget
+  const hasBytes = Boolean((update?.downloaded_bytes && update.downloaded_bytes > 0) || (update?.total_bytes && update.total_bytes > 0))
 
   return (
     <div className="ui-stack">
@@ -57,111 +93,137 @@ export function UpdateSection({ currentVersion, update, isContainer, busy, onAct
           extra={update ? <Badge tone={update.state === 'succeeded' ? 'success' : update.state === 'failed' ? 'danger' : 'neutral'}>{update.state_label ?? update.state}</Badge> : undefined}
         />
 
-      <dl className="about-list">
-        <div><dt>当前版本</dt><dd>{currentVersion ? <code>{currentVersion}</code> : '—'}</dd></div>
-        <div>
-          <dt>目标版本</dt>
-          <dd>
-            {hasNewVersion ? (
-              <code>{currentVersion} → {update.target_version}</code>
-            ) : update?.target_version ? (
-              <code>{update.target_version}</code>
-            ) : '—'}
-          </dd>
-        </div>
-        <div><dt>上次检查</dt><dd>{update?.checked_at ? <time dateTime={update.checked_at}>{formatLocalTime(update.checked_at)}</time> : '尚未检查'}</dd></div>
-        {update?.message && <div><dt>状态说明</dt><dd>{update.message}</dd></div>}
-      </dl>
-
-      {showProgress && update && (
-        <div className="update-progress" aria-label="下载进度">
-          <div className="progress-track" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={update.progress}>
-            <div className="progress-fill" data-state={update.state} style={{ width: `${Math.min(100, Math.max(0, update.progress))}%` }} />
+        <dl className="about-list">
+          <div><dt>当前版本</dt><dd>{currentVersion ? <code>{currentVersion}</code> : '—'}</dd></div>
+          <div>
+            <dt>目标版本</dt>
+            <dd>
+              {hasNewVersion && update?.target_version ? (
+                <code>{currentVersion} → {update.target_version}</code>
+              ) : update?.target_version ? (
+                <code>{update.target_version}</code>
+              ) : '—'}
+            </dd>
           </div>
-          <div className="progress-meta">
-            <span>{update.progress}%</span>
-            <span>
-              {formatBytes(update.downloaded_bytes)}
-              {update.total_bytes ? ` / ${formatBytes(update.total_bytes)}` : ''}
-            </span>
+          <div><dt>上次检查</dt><dd>{update?.checked_at ? <time dateTime={update.checked_at}>{formatLocalTime(update.checked_at)}</time> : '尚未检查'}</dd></div>
+          {update?.deadline_at && isActive && (
+            <div><dt>超时兜底</dt><dd><time dateTime={update.deadline_at}>{formatLocalTime(update.deadline_at)}</time>（10 分钟未完成将自动取消或回退）</dd></div>
+          )}
+          {update?.message && <div><dt>状态说明</dt><dd>{update.message}</dd></div>}
+        </dl>
+
+        {showProgress && update && (
+          <div className="update-progress" aria-label="更新进度">
+            <div className="progress-track" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={update.progress}>
+              <div className="progress-fill" data-state={update.state} style={{ width: `${Math.min(100, Math.max(0, update.progress))}%` }} />
+            </div>
+            <div className="progress-meta">
+              <span>{update.progress}%</span>
+              <span>
+                {hasBytes ? (
+                  <>
+                    {formatBytes(update.downloaded_bytes)}
+                    {update.total_bytes ? ` / ${formatBytes(update.total_bytes)}` : ''}
+                  </>
+                ) : (
+                  containerMode ? '容器镜像拉取与重启' : '准备中'
+                )}
+              </span>
+            </div>
           </div>
-        </div>
-      )}
+        )}
 
-      {isContainer && update?.state === 'available' && (
-        <p className="about-hint">
-          已触发容器更新；未启用宿主机自动触发时，可执行 <code>docker compose pull &amp;&amp; docker compose up -d</code> 或 <code>podman auto-update</code>。
-        </p>
-      )}
-
-      <div className="about-action-bar">
-        <div className="about-actions">
-          <button type="button" className="button secondary" disabled={busy !== null || isActive} onClick={() => onAction('check')}>
-            {busy === 'check' ? '检查中…' : '检查更新'}
-          </button>
-          {canDownload && (
-            <button type="button" className="button primary" disabled={busy !== null} onClick={() => onAction('download')}>
-              {busy === 'download' ? '启动下载…' : '下载更新'}
-            </button>
-          )}
-          {canApply && (
-            <button type="button" className="button primary" disabled={busy !== null} onClick={() => onAction('apply')}>
-              {busy === 'apply' ? '正在安装…' : '立即安装'}
-            </button>
-          )}
-          {canPause && (
-            <button type="button" className="button secondary" disabled={busy === 'pause'} onClick={() => onAction('pause')}>
-              暂停
-            </button>
-          )}
-          {canResume && (
-            <button type="button" className="button primary" disabled={busy !== null} onClick={() => onAction('resume')}>
-              继续下载
-            </button>
-          )}
-          {canCancel && (
-            <button type="button" className="button danger-ghost" disabled={busy === 'cancel'} onClick={() => onAction('cancel')}>
-              取消
-            </button>
-          )}
-          {canRollback && (
-            <button type="button" className="button danger-ghost" disabled={busy !== null || isActive} onClick={() => onAction('rollback')}>
-              {busy === 'rollback' ? '回滚中…' : '回到上一版本'}
-            </button>
-          )}
-          <button type="button" className="button secondary" onClick={() => setNotesOpen(true)}>
-            更新说明
-          </button>
-        </div>
-        <label className="remember-field" style={{ margin: 0 }}>
-          <input type="checkbox" checked={silentUpdate} onChange={event => toggleSilent(event.target.checked)} />
-          <span>静默更新</span>
-        </label>
-      </div>
-
-      <UpdateNoticeModal
-        open={notesOpen}
-        summary={{
-          fromVersion: update?.previous_version || '',
-          toVersion: update?.target_version || currentVersion || '',
-          fromNotes: update?.previous_release_notes,
-          notes: update?.release_notes || update?.message || '暂无更新说明。',
-          categories: update?.changelog_categories,
-        }}
-        onClose={() => setNotesOpen(false)}
-      />
-
-      <div className="about-policy-row">
-        <div>
-          <strong>Agent 更新建议</strong>
+        {containerMode && update?.state === 'available' && (
           <p className="about-hint">
-            {update?.agents_paused ? '已暂停向 Agent 推送更新。' : '检查更新时同步广播在线 Agent 静默更新。'}
+            点击「立即更新」将触发宿主机 Podman Quadlet 拉取镜像并重启（10 分钟超时自动取消或回退上一版本）；未启用宿主机自动触发时，可执行 <code>docker compose pull &amp;&amp; docker compose up -d</code> 或 <code>podman auto-update</code>。
           </p>
+        )}
+
+        <div className="about-action-bar">
+          <div className="about-actions">
+            <button type="button" className="button secondary" disabled={busy !== null || isActive} onClick={() => onAction('check')}>
+              {busy === 'check' ? '检查中…' : '检查更新'}
+            </button>
+            {canDownload && (
+              <button type="button" className="button primary" disabled={busy !== null} onClick={() => onAction('download')}>
+                {busy === 'download' ? '启动下载…' : '下载更新'}
+              </button>
+            )}
+            {canApply && (
+              <button type="button" className="button primary" disabled={busy !== null} onClick={() => onAction('apply')}>
+                {busy === 'apply' ? '正在触发…' : containerMode ? '立即更新' : '立即安装'}
+              </button>
+            )}
+            {canPause && (
+              <button type="button" className="button secondary" disabled={busy === 'pause'} onClick={() => onAction('pause')}>
+                暂停
+              </button>
+            )}
+            {canResume && (
+              <button type="button" className="button primary" disabled={busy !== null} onClick={() => onAction('resume')}>
+                继续下载
+              </button>
+            )}
+            {canCancel && (
+              <button type="button" className="button danger-ghost" disabled={busy === 'cancel'} onClick={() => onAction('cancel')}>
+                {containerMode ? '取消触发' : '取消'}
+              </button>
+            )}
+            {canRollback && (
+              <button type="button" className="button danger-ghost" disabled={busy !== null || isActive} onClick={() => onAction('rollback')}>
+                {busy === 'rollback' ? '回滚中…' : '回到上一版本'}
+              </button>
+            )}
+            <button type="button" className="button secondary" onClick={() => setNotesOpen(true)}>
+              更新说明
+            </button>
+            <button type="button" className="button secondary" onClick={toggleLogs}>
+              {logsOpen ? '收起日志' : '更新日志'}
+            </button>
+          </div>
+          <label className="remember-field" style={{ margin: 0 }}>
+            <input type="checkbox" checked={silentUpdate} onChange={event => toggleSilent(event.target.checked)} />
+            <span>静默更新</span>
+          </label>
         </div>
-        <button type="button" className="button secondary" disabled={busy === 'agents'} onClick={() => onAction('agents')}>
-          {update?.agents_paused ? '恢复 Agent 更新' : '暂停 Agent 更新'}
-        </button>
-      </div>
+
+        {logsOpen && (
+          <div className="update-log-panel">
+            <div className="update-log-head">
+              <strong>更新与容器执行日志</strong>
+              <button type="button" className="button secondary" disabled={logsLoading} onClick={() => onRefreshLogs?.()}>
+                {logsLoading ? '刷新中…' : '刷新日志'}
+              </button>
+            </div>
+            <pre className="update-log-box">
+              {logs && logs.lines.length > 0 ? logs.lines.join('\n') : '暂无更新日志。'}
+            </pre>
+          </div>
+        )}
+
+        <UpdateNoticeModal
+          open={notesOpen}
+          summary={{
+            fromVersion: update?.previous_version || '',
+            toVersion: update?.target_version || currentVersion || '',
+            fromNotes: update?.previous_release_notes,
+            notes: update?.release_notes || update?.message || '暂无更新说明。',
+            categories: update?.changelog_categories,
+          }}
+          onClose={() => setNotesOpen(false)}
+        />
+
+        <div className="about-policy-row">
+          <div>
+            <strong>Agent 更新建议</strong>
+            <p className="about-hint">
+              {update?.agents_paused ? '已暂停向 Agent 推送更新。' : '检查更新时同步广播在线 Agent 静默更新。'}
+            </p>
+          </div>
+          <button type="button" className="button secondary" disabled={busy === 'agents'} onClick={() => onAction('agents')}>
+            {update?.agents_paused ? '恢复 Agent 更新' : '暂停 Agent 更新'}
+          </button>
+        </div>
       </Card>
     </div>
   )

@@ -1,11 +1,11 @@
-import { useEffect, useRef, useState, type FormEvent } from 'react'
-import { api, errorMessage, type BuildInfo, type Member, type NotifyConfigView, type RuntimeInfo, type SystemState, type UpdateSnapshot } from '../api'
+import { useEffect, useState, type FormEvent } from 'react'
+import { api, errorMessage, type Member, type NotifyConfigView } from '../api'
 import { ProfilePage } from '../ProfilePage'
 import { UsersPage } from '../pages'
 import { VersionSection } from '../about/VersionSection'
-import { UpdateSection, type UpdateAction } from '../about/UpdateSection'
+import { UpdateSection } from '../about/UpdateSection'
 import { UpdateOverlay } from '../about/UpdateOverlay'
-import { saveJustUpdated } from '../about/UpdateNoticeModal'
+import { useUpdateController } from '../about/useUpdateController'
 import { AppearanceSection } from './AppearanceSection'
 import { SubNavLayout, type SubNavGroup } from '../components'
 
@@ -309,143 +309,29 @@ function NotifyTab({ mode }: { mode: 'config' | 'events' }) {
 }
 
 function SystemTab({ section }: { section: 'version' | 'update' }) {
-  const [build, setBuild] = useState<BuildInfo | null>(null)
-  const [runtime, setRuntime] = useState<RuntimeInfo | null>(null)
-  const [state, setState] = useState<SystemState | null>(null)
-  const [stateLabel, setStateLabel] = useState<string | undefined>(undefined)
-  const [update, setUpdate] = useState<UpdateSnapshot | null>(null)
-  const [loaded, setLoaded] = useState(false)
-  const [busy, setBusy] = useState<UpdateAction | null>(null)
-  const [error, setError] = useState('')
-  const autoCheckedRef = useRef(false)
-  const wasActiveRef = useRef(false)
-  const updateStateRef = useRef<UpdateSnapshot['state'] | undefined>(undefined)
-  updateStateRef.current = update?.state
-
-  useEffect(() => {
-    const controller = new AbortController()
-    Promise.all([api.adminHealth(controller.signal), api.updateStatus(controller.signal)])
-      .then(([health, snap]) => {
-        if (health.build) setBuild(health.build)
-        if (health.runtime) setRuntime(health.runtime)
-        setState(health.state)
-        setStateLabel(health.state_label)
-        setUpdate(snap)
-        setLoaded(true)
-      })
-      .catch(err => {
-        if (!controller.signal.aborted) {
-          setError(errorMessage(err))
-          setLoaded(true)
-        }
-      })
-    return () => controller.abort()
-  }, [])
-
-  useEffect(() => {
-    if (section !== 'update' || !loaded) {
-      autoCheckedRef.current = false
-      return
-    }
-    if (autoCheckedRef.current) return
-    if (updateStateRef.current === 'downloading' || updateStateRef.current === 'applying') return
-    autoCheckedRef.current = true
-    void runAction('check')
-  }, [section, loaded])
-
-  const isActive = update?.state === 'downloading' || update?.state === 'applying'
-  useEffect(() => {
-    if (!isActive) return
-    wasActiveRef.current = true
-    const timer = window.setInterval(() => {
-      api.updateStatus().then(snap => {
-        setUpdate(snap)
-        if (wasActiveRef.current && snap.state === 'succeeded') {
-          wasActiveRef.current = false
-          saveJustUpdated({
-            fromVersion: snap.previous_version || build?.version || snap.current_version,
-            toVersion: snap.target_version || snap.current_version,
-            fromNotes: snap.previous_release_notes,
-            notes: snap.release_notes || snap.message || '',
-            categories: snap.changelog_categories,
-          })
-          waitForRestartAndReload()
-        }
-      }).catch(() => {})
-    }, 500)
-    return () => window.clearInterval(timer)
-  }, [isActive, build?.version])
-
-  async function runAction(kind: UpdateAction) {
-    setBusy(kind)
-    setError('')
-    try {
-      let snap: UpdateSnapshot
-      switch (kind) {
-        case 'check':
-          snap = await api.checkUpdate()
-          break
-        case 'download':
-          snap = await api.downloadUpdate()
-          break
-        case 'apply':
-          snap = await api.applyUpdate()
-          if (snap.state === 'succeeded') {
-            saveJustUpdated({
-              fromVersion: snap.previous_version || build?.version || snap.current_version,
-              toVersion: snap.target_version || snap.current_version,
-              fromNotes: snap.previous_release_notes,
-              notes: snap.release_notes || snap.message || '',
-              categories: snap.changelog_categories,
-            })
-            waitForRestartAndReload()
-          }
-          break
-        case 'pause':
-          snap = await api.pauseUpdate()
-          break
-        case 'resume':
-          snap = await api.resumeUpdate()
-          break
-        case 'cancel':
-          snap = await api.cancelUpdate()
-          break
-        case 'rollback':
-          snap = await api.rollbackUpdate()
-          break
-        case 'agents':
-          snap = await api.setAgentsPaused(!update?.agents_paused)
-          break
-      }
-      setUpdate(snap)
-    } catch (err) {
-      setError(errorMessage(err))
-    } finally {
-      setBusy(null)
-    }
-  }
-
-  function waitForRestartAndReload() {
-    let attempts = 0
-    const timer = window.setInterval(() => {
-      attempts += 1
-      api.adminHealth().then(res => {
-        if (attempts >= 2 || (res.build && res.build.version !== build?.version)) {
-          window.clearInterval(timer)
-          window.location.href = '/overview'
-        }
-      }).catch(() => {
-        if (attempts > 30) {
-          window.clearInterval(timer)
-          window.location.href = '/overview'
-        }
-      })
-    }, 1000)
-  }
+  const {
+    build,
+    runtime,
+    state,
+    stateLabel,
+    update,
+    logs,
+    logsLoading,
+    busy,
+    error,
+    runAction,
+    refreshLogs,
+  } = useUpdateController(section === 'update')
+  const isContainer = runtime?.mode === 'container'
 
   return (
     <>
-      <UpdateOverlay update={update} onPause={() => void runAction('pause')} onCancel={() => void runAction('cancel')} />
+      <UpdateOverlay
+        update={update}
+        isContainer={isContainer}
+        onPause={() => void runAction('pause')}
+        onCancel={() => void runAction('cancel')}
+      />
       {error && <p className="error" role="alert">{error}</p>}
       {section === 'version' ? (
         <VersionSection build={build} runtime={runtime} state={state} stateLabel={stateLabel} />
@@ -453,9 +339,12 @@ function SystemTab({ section }: { section: 'version' | 'update' }) {
         <UpdateSection
           currentVersion={build?.version}
           update={update}
-          isContainer={runtime?.mode === 'container'}
+          isContainer={isContainer}
           busy={busy}
+          logs={logs}
+          logsLoading={logsLoading}
           onAction={kind => void runAction(kind)}
+          onRefreshLogs={() => void refreshLogs()}
         />
       )}
     </>
