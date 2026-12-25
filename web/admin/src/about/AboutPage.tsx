@@ -70,7 +70,13 @@ export function AboutPage() {
           <AnimatePresence mode="wait">
             {section === 'version' ? (
               <motion.div key="version" {...sectionMotion}>
-                <VersionSection build={build} runtime={runtime} state={state} stateLabel={stateLabel} />
+                <VersionSection
+                  build={build}
+                  webVersion={update?.web_version || build?.version}
+                  runtime={runtime}
+                  state={state}
+                  stateLabel={stateLabel}
+                />
               </motion.div>
             ) : (
               <motion.div key="update" {...sectionMotion}>

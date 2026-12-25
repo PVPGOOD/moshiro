@@ -336,7 +336,13 @@ function SystemTab({ section }: { section: 'version' | 'update' }) {
       />
       {error && <p className="error" role="alert">{error}</p>}
       {section === 'version' ? (
-        <VersionSection build={build} runtime={runtime} state={state} stateLabel={stateLabel} />
+        <VersionSection
+          build={build}
+          webVersion={update?.web_version || build?.version}
+          runtime={runtime}
+          state={state}
+          stateLabel={stateLabel}
+        />
       ) : (
         <UpdateSection
           currentVersion={build?.version}

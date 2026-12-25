@@ -17,9 +17,65 @@ const (
 	containerStatusFile   = ".podman-update-status.json"
 	containerRollbackFile = ".podman-rollback.json"
 	containerPolicyFile   = ".podman-update-policy.json"
+	releaseNotesCacheFile = ".update-release-notes.json"
 
 	hostTakeoverHintAfter = 20 * time.Second
 )
+
+type releaseNotesCache struct {
+	Version      string `json:"version"`
+	ReleaseNotes string `json:"release_notes"`
+	ReleaseURL   string `json:"release_url,omitempty"`
+	UpdatedAt    string `json:"updated_at,omitempty"`
+}
+
+func (s *Service) releaseNotesPath() string {
+	return s.containerPath(releaseNotesCacheFile)
+}
+
+func (s *Service) saveReleaseNotesLocked(version, notes, url string) {
+	if strings.TrimSpace(version) == "" || strings.TrimSpace(notes) == "" {
+		return
+	}
+	p := s.releaseNotesPath()
+	if p == "" {
+		return
+	}
+	_ = writeJSONAtomic(p, releaseNotesCache{
+		Version:      strings.TrimSpace(version),
+		ReleaseNotes: notes,
+		ReleaseURL:   strings.TrimSpace(url),
+		UpdatedAt:    s.now().UTC().Format(time.RFC3339),
+	})
+}
+
+func (s *Service) hydrateReleaseNotesLocked() {
+	if strings.TrimSpace(s.snapshot.ReleaseNotes) != "" {
+		return
+	}
+	p := s.releaseNotesPath()
+	if p == "" {
+		return
+	}
+	raw, err := os.ReadFile(p)
+	if err != nil {
+		return
+	}
+	var cached releaseNotesCache
+	if err := json.Unmarshal(raw, &cached); err != nil {
+		return
+	}
+	if strings.TrimSpace(cached.ReleaseNotes) == "" {
+		return
+	}
+	cur := strings.TrimSpace(s.cfg.CurrentVersion)
+	if cur != "" && cached.Version == cur {
+		s.snapshot.ReleaseNotes = cached.ReleaseNotes
+		if s.snapshot.ReleaseURL == "" && cached.ReleaseURL != "" {
+			s.snapshot.ReleaseURL = cached.ReleaseURL
+		}
+	}
+}
 
 type containerPullConfig struct {
 	Policy       string `json:"policy"`
@@ -99,10 +155,10 @@ func writeJSONAtomic(path string, v any) error {
 
 func normalizeContainerPullPolicy(raw string) (string, bool) {
 	switch strings.ToLower(strings.TrimSpace(raw)) {
-	case "", update.ContainerPullAuto:
-		return update.ContainerPullAuto, true
-	case update.ContainerPullMirror:
+	case "", update.ContainerPullMirror:
 		return update.ContainerPullMirror, true
+	case update.ContainerPullAuto:
+		return update.ContainerPullAuto, true
 	case update.ContainerPullDirect:
 		return update.ContainerPullDirect, true
 	default:
@@ -134,7 +190,7 @@ func (s *Service) containerPullConfig() (string, string) {
 }
 
 func (s *Service) loadMirrorPolicyConfig() (policy, containerMirror, ghMirror string) {
-	policy = update.ContainerPullAuto
+	policy = update.ContainerPullMirror
 	containerMirror = update.DefaultContainerMirror
 	ghMirror = githubMirrorPrefix()
 	if envPolicy := os.Getenv("MOSHIRO_CONTAINER_PULL_POLICY"); envPolicy != "" {
