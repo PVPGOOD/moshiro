@@ -3,8 +3,7 @@
 ## 项目框架
 
 - 使用单仓库。`agent/` 和 `backend/` 使用 Go，共用根目录的 `go.mod`。`web/display/` 和 `web/admin/` 各自是独立的 React、TypeScript、Vite 项目，共用一个 Backend。
-- Agent 运行在 VPS 上，通过长连接接受任务并上报。Backend 管理成员、节点和任务，也可作为测量端点。详见 [项目设计](docs/architecture.md) 和 [Backend 设计](docs/backend.md)。
-- 当前已有两个可运行的前端、管理端注册与登录、概览、审计、角色管理及 CI/CD。Agent 长连接和实际测量仍在设计阶段。
+- Agent 运行在 VPS 上，通过长连接接受配置并上报遥测与双轨探测结果。Backend 管理成员、节点和任务，原生支持访客端与管理端双端口隔离监听及内置 MCP 运维工具。详见 [项目设计](docs/architecture.md) 和 [Backend 设计](docs/backend.md)。
 - 开发测试覆盖 Windows x64 和 Linux x64。Release 另外交叉构建 Windows ARM64 和 Linux ARM64。
 
 ## 设计、实现与文案
@@ -21,15 +20,19 @@
 1. 从 `main` 开分支。小且独立的改动开一个 PR，存在依赖的改动拆成堆叠 PR，依次以 `main`、前一层分支为目标。按变更自然拆分。
 2. Commit 使用 Conventional Commits，描述用简短中文，例如 `feat: 初始化项目`、`ci: 配置发布`、`docs: 更新项目文档`。PR 标题和正文保持简短纯文本，避免复杂语法或转义错误（PowerShell 下使用单引号 here-string 传递），堆叠 PR 在摘要注明依赖。
 3. **提交前安全自查**：检查 diff 中不含密钥、令牌、口令、认领码、真实邮箱、内部地址或隐私描述；文档、注释与提示文案保持中性、简约。
-4. 先在 Windows x64 和 Linux x64 跑对应检查，通过后推送分支并开 PR。按依赖顺序合并。上一层合并后，将下一层的新增提交移到 `main` 的最新提交之上，更新 PR 目标并重新检查。
+4. **本地测试优先**：堆叠 PR 每一层在推送前必须先在本地通过对应全量检查（`gofmt` / `go vet` / `go test` / 双端前端 `typecheck` 与 `build` / 脚本语法检查），确认底层与各层均在本地通过后再推送分支并开 PR，避免底层失败导致上层并发空跑 CI。按依赖顺序合并：上一层合并后，先将下一层 PR 目标切换至 `main`，再将新增提交变基到 `main` 最新提交之上并推送触发重新检查。
 5. GitHub Actions 通过且评审意见解决后，使用 Squash and Merge 合并到 `main`。**合并到 `main` 的 commit message 需参考该批堆叠 PR 的全部改动重新撰写，并在正文或末尾使用纯文本列出关联 PR**（GitHub commit message 不渲染 Markdown 链接，直接写 `#12` 会自动生成超链接，推荐格式：`PR: <标题> (#12)`，堆叠合并时逐行列出）。
 6. 发布时，等 `main` 上的 CI 通过，再为通过检查的提交打标签（如 `v0.1.0`），标签工作流会自动构建并发布 GitHub Release（Linux/Windows 的 `amd64` 与 `arm64` 发行包）。
 
-## Changelog 约定
+## Changelog 与更新说明约定（双轨维护）
 
-- `CHANGELOG.md` 遵循 [Semantic Versioning](https://semver.org/)，按版本倒序记录，顶部保留 `## [Unreleased]`。
-- 每个版本下按需使用 `新增`、`优化`、`修复`、`安全`、`移除` 分类，条目使用中性、简约的中文并标注关联 PR（如 `PR #5`），不含密钥或隐私信息。
-- 合并重要改动到 `main` 时顺手补入 `[Unreleased]`；打 `vX.Y.Z` 标签发布前，将 `[Unreleased]` 归档为 `## [vX.Y.Z] - YYYY-MM-DD`。
+- **面向开发者（`CHANGELOG.md` + `docs/changelog/`）**：
+  - `CHANGELOG.md` 遵循 [Semantic Versioning](https://semver.org/)，顶部保留 `## [Unreleased]`，仅保留**当前次版本线**（如 `v0.7.x`）；更早次版本按文件归档到 `docs/changelog/vX.Y.md`（或合并早期区间如 `v0.1-v0.2.md`），并在 `CHANGELOG.md` 底部保留归档索引。
+  - 每个版本下按需使用 `新增`、`优化`、`修复`、`安全`、`移除` 分类，记录模块、接口、工程细节并标注关联 PR（如 `PR #66`），不含密钥或隐私信息。
+- **面向用户（`docs/release-notes.md`）**：
+  - 专供 GitHub Release 顶部与管理端「更新说明」弹窗直接展示，只写用户能直观感知的变化，语言中性、简短、直白。
+  - **禁止**在 `docs/release-notes.md` 中写入 PR 编号、代码路径、内部字段名或下载链接表格。
+- **CI 强制校验**：打 `vX.Y.Z` 标签发布前，须同时在 `CHANGELOG.md` 与 `docs/release-notes.md` 归档对应 `## [vX.Y.Z] - YYYY-MM-DD` 小节；CI 会通过 `.github/scripts/check-changelog.sh` 自动校验两套日志格式与完整性。
 
 ## 前端
 
