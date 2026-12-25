@@ -34,7 +34,7 @@ func main() {
 		return
 	}
 	listen := flag.String("listen", "127.0.0.1:8080", "HTTP listen address (guest/public entrypoint when -admin-listen is set)")
-	adminListen := flag.String("admin-listen", "", "optional dedicated HTTP listen address for admin frontend and admin/MCP APIs")
+	adminListen := flag.String("admin-listen", "", "optional dedicated HTTP listen address for admin frontend and admin/MCP/agent APIs")
 	webDir := flag.String("web-dir", "", "directory containing the built display frontend")
 	adminWebDir := flag.String("admin-web-dir", "", "directory containing the built admin frontend")
 	dbPath := flag.String("db", "data/moshiro.db", "SQLite database file")
@@ -263,14 +263,14 @@ func allowAPIOnly(next http.Handler, allow func(p string) bool) http.Handler {
 func isGuestAPIPath(p string) bool {
 	return p == "/api/healthz" ||
 		strings.HasPrefix(p, "/api/v1/display/") ||
-		strings.HasPrefix(p, "/api/v1/auth/") ||
-		strings.HasPrefix(p, "/api/v1/agent/")
+		strings.HasPrefix(p, "/api/v1/auth/")
 }
 
 func isAdminAPIPath(p string) bool {
 	return p == "/api/healthz" ||
 		strings.HasPrefix(p, "/api/v1/admin/") ||
 		strings.HasPrefix(p, "/api/v1/auth/") ||
+		strings.HasPrefix(p, "/api/v1/agent/") ||
 		p == "/api/v1/mcp"
 }
 
@@ -334,8 +334,8 @@ func routesDynamic(resolveWebDir func() string, management *console.Console, tru
 	return mux
 }
 
-// guestRoutes serves the public display frontend and guest/agent/auth APIs only,
-// blocking /api/v1/admin/* and /api/v1/mcp so the guest port can be exposed directly via Tunnel.
+// guestRoutes serves the public display frontend and guest/auth APIs only,
+// blocking /api/v1/admin/*, /api/v1/agent/*, and /api/v1/mcp so the guest port can be exposed directly via Tunnel.
 func guestRoutes(resolveWebDir func() string, management *console.Console, trusted []*net.IPNet) http.Handler {
 	mux := http.NewServeMux()
 	api := buildAPIMux(management)
@@ -345,7 +345,7 @@ func guestRoutes(resolveWebDir func() string, management *console.Console, trust
 	return mux
 }
 
-// adminRoutes serves the admin SPA frontend and admin/auth/MCP APIs on a dedicated port
+// adminRoutes serves the admin SPA frontend and admin/auth/agent/MCP APIs on a dedicated port
 // suitable for binding to a separate domain or private Cloudflare Tunnel.
 func adminRoutes(resolveAdminDir func() string, management *console.Console, trusted []*net.IPNet) http.Handler {
 	mux := http.NewServeMux()

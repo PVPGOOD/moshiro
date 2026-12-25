@@ -231,6 +231,7 @@ func TestDualPortIsolation(t *testing.T) {
 		{http.MethodGet, "/api/v1/display/agents", http.StatusOK, `"summary":`},
 		{http.MethodGet, "/api/v1/auth/status", http.StatusOK, `"state":"initializing"`},
 		{http.MethodGet, "/api/v1/admin/healthz", http.StatusNotFound, `"not_found"`},
+		{http.MethodGet, "/api/v1/agent/install/mst_test", http.StatusNotFound, `"not_found"`},
 		{http.MethodPost, "/api/v1/mcp", http.StatusNotFound, `"not_found"`},
 	}
 	for _, tc := range guestCases {
@@ -253,6 +254,7 @@ func TestDualPortIsolation(t *testing.T) {
 		{http.MethodGet, "/api/healthz", http.StatusOK, `"status":"ok"`},
 		{http.MethodGet, "/api/v1/auth/status", http.StatusOK, `"state":"initializing"`},
 		{http.MethodGet, "/api/v1/admin/healthz", http.StatusUnauthorized, `"authentication_required"`},
+		{http.MethodGet, "/api/v1/agent/install/mst_test", http.StatusNotFound, "invalid or expired token"},
 		{http.MethodPost, "/api/v1/mcp", http.StatusUnauthorized, ""},
 		{http.MethodGet, "/api/v1/display/agents", http.StatusNotFound, `"not_found"`},
 	}
@@ -262,5 +264,56 @@ func TestDualPortIsolation(t *testing.T) {
 		if res.Code != tc.status || !strings.Contains(res.Body.String(), tc.body) {
 			t.Errorf("admin %s %s: got HTTP %d %q, want %d with %q", tc.method, tc.path, res.Code, res.Body.String(), tc.status, tc.body)
 		}
+	}
+}
+
+func TestDualPortAgentOriginUsesAdminDomain(t *testing.T) {
+	management, err := console.Open(filepath.Join(t.TempDir(), "moshiro.db"), false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { management.Close() })
+
+	admin := adminRoutes(func() string { return "" }, management, nil)
+	claimCode := management.ClaimCode()
+	initReq := httptest.NewRequest(http.MethodPost, "/api/v1/auth/initialize", strings.NewReader(
+		`{"claim_code":"`+claimCode+`","username":"owner","email":"owner@example.com","password":"owner12345","admin_origin":"https://admin.example.com","display_origin":"https://status.example.com"}`,
+	))
+	initReq.Header.Set("Content-Type", "application/json")
+	initRes := httptest.NewRecorder()
+	admin.ServeHTTP(initRes, initReq)
+	if initRes.Code != http.StatusCreated {
+		t.Fatalf("initialize failed: %d %s", initRes.Code, initRes.Body.String())
+	}
+	cookies := initRes.Result().Cookies()
+
+	createAgent := func(name string) string {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodPost, "https://admin.example.com/api/v1/admin/agents", strings.NewReader(`{"name":"`+name+`"}`))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Origin", "https://admin.example.com")
+		for _, c := range cookies {
+			req.AddCookie(c)
+		}
+		res := httptest.NewRecorder()
+		admin.ServeHTTP(res, req)
+		if res.Code != http.StatusCreated {
+			t.Fatalf("create agent %s failed: %d %s", name, res.Code, res.Body.String())
+		}
+		return res.Body.String()
+	}
+
+	body := createAgent("edge-admin-origin")
+	if !strings.Contains(body, "https://admin.example.com/api/v1/agent/install/") {
+		t.Fatalf("expected install URL to use admin origin, got %s", body)
+	}
+	if strings.Contains(body, "https://status.example.com/api/v1/agent/install/") {
+		t.Fatalf("install URL must not use display origin, got %s", body)
+	}
+
+	t.Setenv("MOSHIRO_AGENT_ORIGIN", "https://agent.example.com/")
+	bodyEnv := createAgent("edge-env-origin")
+	if !strings.Contains(bodyEnv, "https://agent.example.com/api/v1/agent/install/") {
+		t.Fatalf("expected install URL to use MOSHIRO_AGENT_ORIGIN override, got %s", bodyEnv)
 	}
 }

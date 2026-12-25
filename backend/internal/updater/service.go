@@ -163,6 +163,11 @@ func (s *Service) snapshotViewLocked() update.Snapshot {
 	return snap
 }
 
+// GitHubMirror returns the active GitHub mirror prefix, or empty when disabled.
+func (s *Service) GitHubMirror() string {
+	return githubMirrorPrefix()
+}
+
 func (s *Service) Status() update.Snapshot {
 	s.mu.Lock()
 	defer s.mu.Unlock()

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"os"
 	"strconv"
 	"strings"
 	"time"
@@ -20,15 +21,33 @@ func withRequestOrigin(ctx context.Context, origin string) context.Context {
 	return context.WithValue(ctx, requestOriginKey{}, strings.TrimSpace(origin))
 }
 
+func envAgentOrigin() string {
+	for _, key := range []string{"MOSHIRO_AGENT_ORIGIN", "MOSHIRO_PUBLIC_ORIGIN"} {
+		if v := strings.TrimRight(strings.TrimSpace(os.Getenv(key)), "/"); v != "" {
+			return v
+		}
+	}
+	return ""
+}
+
 func (c *Console) originFromContext(ctx context.Context) string {
 	if v, ok := ctx.Value(requestOriginKey{}).(string); ok && v != "" {
 		return v
 	}
-	return c.notify.AdminOrigin()
+	if env := envAgentOrigin(); env != "" {
+		return env
+	}
+	return strings.TrimRight(strings.TrimSpace(c.notify.AdminOrigin()), "/")
 }
 
-func (c *Console) requestOrigin(r *http.Request) string {
-	if origin := strings.TrimSpace(c.notify.AdminOrigin()); origin != "" {
+// agentOrigin resolves the admin backend origin used by Agent install, enroll, WSS connect,
+// and config push. In dual-port mode /api/v1/agent/* is served on the admin port only (never
+// on the guest display port), with optional MOSHIRO_AGENT_ORIGIN / MOSHIRO_PUBLIC_ORIGIN override.
+func (c *Console) agentOrigin(r *http.Request) string {
+	if env := envAgentOrigin(); env != "" {
+		return env
+	}
+	if origin := strings.TrimRight(strings.TrimSpace(c.notify.AdminOrigin()), "/"); origin != "" {
 		return origin
 	}
 	scheme := "http"
@@ -55,14 +74,18 @@ func (c *Console) agentInstallScript(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "invalid or expired token", http.StatusNotFound)
 		return
 	}
-	origin := c.requestOrigin(r)
+	origin := c.agentOrigin(r)
+	ghMirror := agent.DefaultGitHubMirror
+	if c.updater != nil {
+		ghMirror = c.updater.GitHubMirror()
+	}
 	if isPS {
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
-		_, _ = w.Write([]byte(agent.RenderPowerShellScript(origin, token)))
+		_, _ = w.Write([]byte(agent.RenderPowerShellScriptWithMirror(origin, token, ghMirror)))
 		return
 	}
 	w.Header().Set("Content-Type", "text/x-shellscript; charset=utf-8")
-	_, _ = w.Write([]byte(agent.RenderShellScript(origin, token)))
+	_, _ = w.Write([]byte(agent.RenderShellScriptWithMirror(origin, token, ghMirror)))
 }
 
 func (c *Console) enrollAgent(r *http.Request) (httpx.Result, error) {
@@ -70,7 +93,7 @@ func (c *Console) enrollAgent(r *http.Request) (httpx.Result, error) {
 	if err := httpx.DecodeJSON(r, &input, 4096); err != nil {
 		return httpx.Result{}, err
 	}
-	res, err := c.agents.Enroll(r.Context(), c.requestOrigin(r), input)
+	res, err := c.agents.Enroll(r.Context(), c.agentOrigin(r), input)
 	if err != nil {
 		switch {
 		case errors.Is(err, agent.ErrInvalidToken):
@@ -380,7 +403,7 @@ func (c *Console) createAgent(r *http.Request) (httpx.Result, error) {
 	if err := httpx.DecodeJSON(r, &input, 4096); err != nil {
 		return httpx.Result{}, err
 	}
-	created, err := c.agents.CreateNode(r.Context(), c.requestOrigin(r), input)
+	created, err := c.agents.CreateNode(r.Context(), c.agentOrigin(r), input)
 	if err != nil {
 		switch {
 		case errors.Is(err, agent.ErrBadInput):
@@ -449,7 +472,7 @@ func (c *Console) rotateAgentToken(r *http.Request) (httpx.Result, error) {
 	if err != nil || id <= 0 {
 		return httpx.Result{}, httpx.NewError(http.StatusBadRequest, "invalid_request")
 	}
-	created, err := c.agents.RotateToken(r.Context(), c.requestOrigin(r), id)
+	created, err := c.agents.RotateToken(r.Context(), c.agentOrigin(r), id)
 	if err != nil {
 		if errors.Is(err, agent.ErrNotFound) {
 			return httpx.Result{}, httpx.NewError(http.StatusNotFound, "not_found")

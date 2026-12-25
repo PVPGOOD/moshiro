@@ -224,8 +224,16 @@ func TestRenderInstallScriptsDownloadByPlatform(t *testing.T) {
 		`BACKEND="http://127.0.0.1:8090"`,
 		`TOKEN="mst_testtoken"`,
 		DefaultDownloadBase,
+		DefaultGitHubMirror,
 		`moshiro-${OS}-${ARCH}.tar.gz`,
 		`SHA256SUMS`,
+		`tar -tzf`,
+		`SERVICE_MODE="user"`,
+		`.config/moshiro`,
+		`moshiro-agent.service`,
+		`MOSHIRO_SUPERVISED=1`,
+		`enable-linger`,
+		`firewalld`,
 		`-enroll-token "${TOKEN}"`,
 	} {
 		if !strings.Contains(sh, want) {
@@ -233,11 +241,18 @@ func TestRenderInstallScriptsDownloadByPlatform(t *testing.T) {
 		}
 	}
 
+	shOff := RenderShellScriptWithMirror("https://status.example.com/", "mst_t", "off")
+	if strings.Contains(shOff, DefaultGitHubMirror) {
+		t.Fatalf("expected mirror disabled when set to off")
+	}
+
 	ps := RenderPowerShellScript("http://127.0.0.1:8090/", "mst_testtoken")
 	for _, want := range []string{
 		`$Backend = 'http://127.0.0.1:8090'`,
 		`$Token = 'mst_testtoken'`,
 		DefaultDownloadBase,
+		DefaultGitHubMirror,
+		`Download-MoshiroFile`,
 		`moshiro-windows-$Arch.zip`,
 		`SHA256SUMS`,
 		`Get-FileHash`,
