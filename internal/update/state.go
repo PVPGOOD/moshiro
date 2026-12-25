@@ -24,18 +24,18 @@ const (
 )
 
 var allowedTransitions = map[State]map[State]bool{
-	StateIdle:        {StateAvailable: true, StateHealthy: true, StateFailed: true},
-	StateHealthy:     {StateAvailable: true, StateIdle: true, StateRollingBack: true, StateFailed: true},
-	StateAvailable:   {StatePending: true, StateDownloading: true, StateIdle: true, StateHealthy: true, StateFailed: true},
-	StatePending:     {StateDownloading: true, StatePaused: true, StateCancelled: true, StateFailed: true, StateAvailable: true},
-	StateDownloading: {StateApplying: true, StatePaused: true, StateCancelled: true, StateFailed: true},
-	StatePaused:      {StateDownloading: true, StateCancelled: true, StateAvailable: true, StateFailed: true},
-	StateCancelled:   {StateAvailable: true, StateDownloading: true, StateHealthy: true, StateIdle: true},
-	StateApplying:    {StateRunning: true, StateSucceeded: true, StateFailed: true, StateRollingBack: true},
+	StateIdle:        {StateAvailable: true, StateHealthy: true, StateApplying: true, StateRollingBack: true, StateFailed: true},
+	StateHealthy:     {StateAvailable: true, StateIdle: true, StateApplying: true, StateRollingBack: true, StateFailed: true},
+	StateAvailable:   {StatePending: true, StateDownloading: true, StateApplying: true, StateIdle: true, StateHealthy: true, StateFailed: true, StateCancelled: true},
+	StatePending:     {StateDownloading: true, StateApplying: true, StatePaused: true, StateCancelled: true, StateFailed: true, StateAvailable: true},
+	StateDownloading: {StatePending: true, StateApplying: true, StatePaused: true, StateCancelled: true, StateFailed: true},
+	StatePaused:      {StateDownloading: true, StateApplying: true, StateCancelled: true, StateAvailable: true, StateFailed: true},
+	StateCancelled:   {StateAvailable: true, StateDownloading: true, StateApplying: true, StateRollingBack: true, StateHealthy: true, StateIdle: true, StateFailed: true},
+	StateApplying:    {StateDownloading: true, StateRunning: true, StateSucceeded: true, StateFailed: true, StateCancelled: true, StateRollingBack: true, StateHealthy: true},
 	StateRunning:     {StateSucceeded: true, StateHealthy: true, StateFailed: true, StateRollingBack: true},
-	StateSucceeded:   {StateHealthy: true, StateAvailable: true, StateRollingBack: true},
-	StateFailed:      {StateAvailable: true, StatePending: true, StateDownloading: true, StateIdle: true, StateRollingBack: true, StateHealthy: true},
-	StateRollingBack: {StateSucceeded: true, StateHealthy: true, StateFailed: true},
+	StateSucceeded:   {StateHealthy: true, StateAvailable: true, StateRollingBack: true, StateApplying: true},
+	StateFailed:      {StateAvailable: true, StatePending: true, StateDownloading: true, StateApplying: true, StateIdle: true, StateRollingBack: true, StateHealthy: true, StateCancelled: true},
+	StateRollingBack: {StateSucceeded: true, StateHealthy: true, StateFailed: true, StateCancelled: true, StateAvailable: true},
 }
 
 // CanTransition checks whether moving from one update state to another is valid.
@@ -44,6 +44,16 @@ func CanTransition(from, to State) bool {
 		return true
 	}
 	return allowedTransitions[from][to]
+}
+
+// IsActive reports whether an update or rollback operation is currently running.
+func (s State) IsActive() bool {
+	return s == StateDownloading || s == StateApplying || s == StateRollingBack
+}
+
+// IsTerminal reports whether the state represents a settled non-active outcome.
+func (s State) IsTerminal() bool {
+	return s == StateSucceeded || s == StateFailed || s == StateCancelled || s == StateHealthy || s == StateIdle
 }
 
 var stateLabels = map[State]string{
@@ -105,6 +115,9 @@ type Snapshot struct {
 	DownloadedBytes      int64               `json:"downloaded_bytes,omitempty"`
 	TotalBytes           int64               `json:"total_bytes,omitempty"`
 	Message              string              `json:"message,omitempty"`
+	TriggerMode          string              `json:"trigger_mode,omitempty"`
+	DeadlineAt           string              `json:"deadline_at,omitempty"`
+	HasLogs              bool                `json:"has_logs,omitempty"`
 	CheckedAt            string              `json:"checked_at,omitempty"`
 	UpdatedAt            string              `json:"updated_at,omitempty"`
 }
