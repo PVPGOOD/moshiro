@@ -4,6 +4,22 @@
 
 ## [Unreleased]
 
+## [v0.7.4] - 2026-12-26
+
+> 本版本将 Agent 安装、认领与 WSS 配置下发收束至管理端口以收窄访客入口暴露面，并全面升级 Linux / Windows 一键安装脚本与 systemd 自更新兼容性。
+
+### 安全
+
+- **Agent 接入与配置下发收束至管理端口（PR #73）**：双端口模式下 `/api/v1/agent/*` 由访客端口移至管理端口（`-admin-listen`），访客端口同步屏蔽该前缀（返回 404）；管理端与 MCP 签发的安装指令统一使用管理后端域名，并支持通过 `MOSHIRO_AGENT_ORIGIN` 环境变量显式覆盖。
+
+### 优化
+
+- **一键安装脚本体验升级（PR #73）**：自动区分 root 与非 root 安装目录（`/usr/local/bin` + `/etc/moshiro` 或 `~/.local/bin` + `~/.config/moshiro`）；复用后端配置的 GitHub 镜像（默认 `gh.qwq.lu`）做下载兜底；解压前检索压缩包条目消除 `tar` 假报错；自动注册并启动 `systemd` 服务（用户模式尝试开启 linger），并检测 `firewalld` / `ufw` 提示放行探测端口。
+
+### 修复
+
+- **Agent 自更新兼容 systemd 托管模式（PR #73）**：处于 `systemd`（`INVOCATION_ID`）或 `MOSHIRO_SUPERVISED=1` 环境下完成自更新后直接退出交由守护进程拉起，避免产生双进程竞争。
+
 ## [v0.7.3] - 2026-12-25
 
 > 本版本新增容器镜像 `docker.qwq.lu` 与 GitHub 镜像 `gh.qwq.lu` 可配置加速兜底（同时覆盖 Backend 与 Agent），并优化管理端缓存旧前端自动刷新、宽屏「更新说明」弹窗与烟花动效。
