@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
+	"moshiro/backend/internal/asn"
 )
 
 const ProtocolVersion = 1
@@ -107,6 +108,7 @@ func (ac *agentConn) writeEnvelope(ctx context.Context, msgType string, payload 
 // and handles on-demand bulk triggers and diagnostic RPCs.
 type Hub struct {
 	svc            *Service
+	asnDB          *asn.DB
 	isUpdatePaused func() bool
 
 	mu               sync.RWMutex
@@ -458,6 +460,12 @@ func (h *Hub) TriggerUpdateAll(ctx context.Context, force bool, targetVersion st
 
 // StartScheduler drives periodic single-node / external diagnostic tasks;
 // mutual TCP/TLS/QUIC tasks run autonomously on Agents via config.sync.
+func (h *Hub) SetASNDB(db *asn.DB) {
+	h.mu.Lock()
+	h.asnDB = db
+	h.mu.Unlock()
+}
+
 func (h *Hub) StartScheduler(ctx context.Context) {
 	ticker := time.NewTicker(10 * time.Second)
 	defer ticker.Stop()
@@ -666,6 +674,14 @@ func (h *Hub) RunDiagStream(ctx context.Context, nodeID int64, req DiagRunReques
 		case ev := <-evCh:
 			onEvent(ev)
 		case res := <-ch:
+			if res.Kind == DiagTrace && res.Trace != nil {
+				h.mu.RLock()
+				db := h.asnDB
+				h.mu.RUnlock()
+				if db != nil {
+					db.EnrichTrace(res.Trace)
+				}
+			}
 			for evCh != nil {
 				select {
 				case ev := <-evCh:
