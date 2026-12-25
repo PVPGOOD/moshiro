@@ -30,7 +30,7 @@ Backend 前往 [Releases](https://github.com/PVPGOOD/moshiro/releases) 下载对
 docker compose -f deploy/compose/compose.yaml up -d
 
 # Podman Quadlet
-cp deploy/quadlet/moshiro-*.container deploy/quadlet/moshiro-data.volume ~/.config/containers/systemd/
+cp deploy/quadlet/moshiro-*.container deploy/quadlet/moshiro-data.volume deploy/quadlet/moshiro.network ~/.config/containers/systemd/
 systemctl --user daemon-reload && systemctl --user start moshiro-backend.service
 ```
 

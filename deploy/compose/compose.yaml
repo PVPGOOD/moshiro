@@ -5,6 +5,8 @@ services:
     restart: unless-stopped
     ports:
       - "127.0.0.1:8080:8080"
+    networks:
+      - moshiro
     volumes:
       - moshiro-data:/data
     command:
@@ -20,9 +22,15 @@ services:
     container_name: moshiro-agent
     profiles: ["agent"]
     restart: on-failure
+    networks:
+      - moshiro
     command:
       - -backend
       - ${MOSHIRO_BACKEND_URL:-http://backend:8080}
+
+networks:
+  moshiro:
+    enable_ipv6: true
 
 volumes:
   moshiro-data:

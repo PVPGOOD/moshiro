@@ -2,7 +2,7 @@ FROM alpine:3.21
 ARG TARGETARCH
 RUN adduser -D -H -u 10001 mosh && mkdir -p /data && chown mosh:mosh /data
 WORKDIR /app
-COPY dist/bin/linux-${TARGETARCH}/moshiro-backend /app/moshiro-backend
+COPY --chmod=0755 dist/bin/linux-${TARGETARCH}/moshiro-backend /app/moshiro-backend
 COPY web/display/dist /app/web/display
 VOLUME ["/data"]
 EXPOSE 8080
