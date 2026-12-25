@@ -4,6 +4,13 @@
 
 ## [Unreleased]
 
+## [v0.7.9] - 2026-12-26
+
+### 新增
+
+- **Backend 轻量离线 ASN 与归属地服务（`backend/internal/asn`）**：内置精选骨干 CIDR 规则（如 `59.43.0.0/16 → AS4809 中国电信 CN2`、`202.97.0.0/16 / 59.38.0.0/15 → AS4134 中国电信 163`、`AS9929`、`AS4837`、`AS58453`、`AS9808`），并支持运行时自动下载缓存 **`iptoasn.com` `ip2asn-combined.tsv.gz`** 与 **`lionsoul2014/ip2region`**（`ip2region_v4.xdb` / `ip2region_v6.xdb`，`gh.qwq.lu` 镜像优先、VectorIndex 低内存加载、不入库）至 `data/` 目录，后台定期热更新。
+- **`trace` 统一集中富化**：在 `Hub.RunDiagStream` 自动为每跳（含 ECMP `peers`）补齐 `asn`、`carrier`、`org`、`country`、`asn_source`（`override` / `ip2asn`）以及 `province`、`city`、`isp`、`region_label`。
+
 ## [v0.7.8] - 2026-12-26
 
 ### 修复

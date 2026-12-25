@@ -5,14 +5,17 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"os"
+	"path/filepath"
 	"sync/atomic"
 	"time"
 
 	"github.com/alexedwards/scs/v2"
 	"moshiro/backend/internal/agent"
 	"moshiro/backend/internal/apikey"
+	"moshiro/backend/internal/asn"
 	"moshiro/backend/internal/httpx"
 	"moshiro/backend/internal/mcp"
 	"moshiro/backend/internal/metrics"
@@ -105,6 +108,9 @@ func Open(path string, secureCookies bool) (*Console, error) {
 	})
 	schedCtx, schedCancel := context.WithCancel(context.Background())
 	c.schedCancel = schedCancel
+	asnDB := asn.New(filepath.Dir(path), "", slog.Default())
+	asnDB.StartBackgroundRefresh(schedCtx, asn.DefaultRefresh)
+	c.agentHub.SetASNDB(asnDB)
 	go c.agentHub.StartScheduler(schedCtx)
 	c.mcpEnabled.Store(true)
 	_, _ = db.Exec(`CREATE TABLE IF NOT EXISTS feature_flags (key TEXT PRIMARY KEY, value TEXT NOT NULL)`)
