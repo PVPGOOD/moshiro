@@ -50,10 +50,14 @@ func RenderShellScriptWithMirror(origin, token, githubMirror string) string {
 	return fmt.Sprintf(`#!/bin/sh
 set -eu
 
+# Moshiro Agent idempotent 4-stage installer:
+#   1) preflight & repair  2) fetch & atomic replace  3) enroll/config  4) service & health verify
+
 BACKEND="%s"
 TOKEN="%s"
 DOWNLOAD_BASE="${MOSHIRO_DOWNLOAD_BASE:-%s}"
 DOWNLOAD_BASE="${DOWNLOAD_BASE%%/}"
+RELEASE_API_URL="${MOSHIRO_RELEASE_API_URL:-https://api.github.com/repos/PVPGOOD/moshiro/releases/latest}"
 GITHUB_MIRROR="${MOSHIRO_GITHUB_MIRROR:-%s}"
 case "$(printf '%%s' "$GITHUB_MIRROR" | tr '[:upper:]' '[:lower:]')" in
   none|off|false|0) GITHUB_MIRROR="" ;;
@@ -79,17 +83,16 @@ else
   SERVICE_MODE="user"
 fi
 
-echo "Moshiro Agent installer"
-OS="$(uname -s | tr '[:upper:]' '[:lower:]')"
-ARCH="$(uname -m)"
-case "$ARCH" in
-  x86_64|amd64) ARCH="amd64" ;;
-  aarch64|arm64) ARCH="arm64" ;;
-  *) echo "Unsupported architecture: $ARCH" >&2; exit 1 ;;
-esac
-
-echo "Detected platform: ${OS}/${ARCH} (mode: ${SERVICE_MODE})"
-mkdir -p "$INSTALL_DIR" "$CONFIG_DIR"
+BIN_PATH="${INSTALL_DIR}/moshiro-agent"
+BAK_PATH="${INSTALL_DIR}/moshiro-agent.bak"
+CONFIG_PATH="${CONFIG_DIR}/agent.json"
+TMPDIR=""
+cleanup() {
+  if [ -n "$TMPDIR" ] && [ -d "$TMPDIR" ]; then
+    rm -rf "$TMPDIR"
+  fi
+}
+trap cleanup EXIT
 
 download_file() {
   url="$1"
@@ -99,7 +102,7 @@ download_file() {
   fi
   if [ -n "$GITHUB_MIRROR" ]; then
     case "$url" in
-      https://github.com/*)
+      https://github.com/*|https://api.github.com/*)
         echo "Direct download failed, retrying via mirror..."
         curl -fsSL "${GITHUB_MIRROR}${url}" -o "$dest"
         return $?
@@ -109,10 +112,92 @@ download_file() {
   return 1
 }
 
-if [ ! -x "${INSTALL_DIR}/moshiro-agent" ] && [ "$OS" = "linux" ]; then
+detect_local_version() {
+  if [ ! -x "$BIN_PATH" ]; then
+    return 0
+  fi
+  ver="$("$BIN_PATH" -version 2>/dev/null | head -n 1 | tr -d '\r' || true)"
+  case "$ver" in
+    v[0-9]*)
+      printf '%%s' "$ver"
+      return 0
+      ;;
+  esac
+  # Fallback for older binaries without -version flag.
+  hdr="$("$BIN_PATH" -h 2>&1 || true)"
+  printf '%%s\n' "$hdr" | sed -n 's/.*moshiro-agent \(v[0-9][0-9A-Za-z._-]*\).*/\1/p' | head -n 1 || true
+}
+
+detect_latest_version() {
+  tag=""
+  api_json="$(curl -fsSL --max-time 8 "$RELEASE_API_URL" 2>/dev/null || true)"
+  if [ -z "$api_json" ] && [ -n "$GITHUB_MIRROR" ]; then
+    api_json="$(curl -fsSL --max-time 8 "${GITHUB_MIRROR}${RELEASE_API_URL}" 2>/dev/null || true)"
+  fi
+  if [ -n "$api_json" ]; then
+    tag="$(printf '%%s' "$api_json" | sed -n 's/.*"tag_name"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -n 1 || true)"
+  fi
+  printf '%%s' "$tag"
+}
+
+echo "Moshiro Agent installer"
+echo "[1/4] Preflight & environment check"
+
+OS="$(uname -s | tr '[:upper:]' '[:lower:]')"
+ARCH="$(uname -m)"
+case "$ARCH" in
+  x86_64|amd64) ARCH="amd64" ;;
+  aarch64|arm64) ARCH="arm64" ;;
+  *) echo "Unsupported architecture: $ARCH" >&2; exit 1 ;;
+esac
+
+for dep in curl tar awk; do
+  if ! command -v "$dep" >/dev/null 2>&1; then
+    echo "Missing required dependency: ${dep}" >&2
+    exit 1
+  fi
+done
+if ! command -v sha256sum >/dev/null 2>&1 && ! command -v shasum >/dev/null 2>&1; then
+  echo "sha256sum or shasum is required for checksum verification" >&2
+  exit 1
+fi
+
+echo "Detected platform: ${OS}/${ARCH} (mode: ${SERVICE_MODE})"
+mkdir -p "$INSTALL_DIR" "$CONFIG_DIR"
+
+LOCAL_VERSION="$(detect_local_version)"
+TARGET_VERSION=""
+NEED_BINARY=0
+BACKUP_CREATED=0
+
+if [ "${MOSHIRO_FORCE_DOWNLOAD:-0}" = "1" ]; then
+  NEED_BINARY=1
+elif [ "$OS" = "linux" ]; then
+  if [ ! -x "$BIN_PATH" ]; then
+    NEED_BINARY=1
+  else
+    TARGET_VERSION="$(detect_latest_version)"
+    if [ -n "$TARGET_VERSION" ] && [ "$LOCAL_VERSION" != "$TARGET_VERSION" ]; then
+      echo "Existing version '${LOCAL_VERSION:-unknown}' differs from target '${TARGET_VERSION}', upgrading..."
+      NEED_BINARY=1
+    else
+      echo "Existing binary ok (${LOCAL_VERSION:-unknown})"
+    fi
+  fi
+fi
+
+# Warn if another moshiro-agent process is running outside systemd.
+if command -v pgrep >/dev/null 2>&1 && command -v systemctl >/dev/null 2>&1; then
+  STRAY_COUNT="$(pgrep -x moshiro-agent 2>/dev/null | wc -l | tr -d ' ' || echo 0)"
+  if [ "$STRAY_COUNT" -gt 1 ]; then
+    echo "Warning: detected ${STRAY_COUNT} running moshiro-agent processes; systemd restart will consolidate managed service."
+  fi
+fi
+
+echo "[2/4] Binary fetch & atomic install"
+if [ "$NEED_BINARY" -eq 1 ] && [ "$OS" = "linux" ]; then
   ARCHIVE="moshiro-${OS}-${ARCH}.tar.gz"
   TMPDIR="$(mktemp -d)"
-  trap 'rm -rf "$TMPDIR"' EXIT
   echo "Downloading ${ARCHIVE}..."
   download_file "${DOWNLOAD_BASE}/${ARCHIVE}" "${TMPDIR}/${ARCHIVE}"
   download_file "${DOWNLOAD_BASE}/SHA256SUMS" "${TMPDIR}/SHA256SUMS"
@@ -123,11 +208,8 @@ if [ ! -x "${INSTALL_DIR}/moshiro-agent" ] && [ "$OS" = "linux" ]; then
   fi
   if command -v sha256sum >/dev/null 2>&1; then
     ACTUAL="$(sha256sum "${TMPDIR}/${ARCHIVE}" | awk '{print $1}')"
-  elif command -v shasum >/dev/null 2>&1; then
-    ACTUAL="$(shasum -a 256 "${TMPDIR}/${ARCHIVE}" | awk '{print $1}')"
   else
-    echo "sha256sum or shasum is required for checksum verification" >&2
-    exit 1
+    ACTUAL="$(shasum -a 256 "${TMPDIR}/${ARCHIVE}" | awk '{print $1}')"
   fi
   if [ "$EXPECTED" != "$ACTUAL" ]; then
     echo "Checksum mismatch for ${ARCHIVE}" >&2
@@ -139,22 +221,34 @@ if [ ! -x "${INSTALL_DIR}/moshiro-agent" ] && [ "$OS" = "linux" ]; then
     exit 1
   fi
   tar -xzf "${TMPDIR}/${ARCHIVE}" -C "$TMPDIR" "$ENTRY"
-  mv -f "${TMPDIR}/${ENTRY}" "${INSTALL_DIR}/moshiro-agent"
-  chmod 0755 "${INSTALL_DIR}/moshiro-agent"
-  echo "Installed ${INSTALL_DIR}/moshiro-agent"
+  if [ -f "$BIN_PATH" ]; then
+    cp -f "$BIN_PATH" "$BAK_PATH"
+    BACKUP_CREATED=1
+  fi
+  STAGE_BIN="${INSTALL_DIR}/.moshiro-agent.new.$$"
+  cp -f "${TMPDIR}/${ENTRY}" "$STAGE_BIN"
+  chmod 0755 "$STAGE_BIN"
+  mv -f "$STAGE_BIN" "$BIN_PATH"
+  echo "Installed ${BIN_PATH}"
+else
+  echo "Skipping download."
 fi
 
-if [ -x "${INSTALL_DIR}/moshiro-agent" ]; then
-  "${INSTALL_DIR}/moshiro-agent" -backend "${BACKEND}" -enroll-token "${TOKEN}" -config "${CONFIG_DIR}/agent.json"
+echo "[3/4] Node enrollment & config"
+if [ -x "$BIN_PATH" ]; then
+  "$BIN_PATH" -backend "$BACKEND" -enroll-token "$TOKEN" -config "$CONFIG_PATH"
 else
   RESP="$(curl -fsSL -X POST "${BACKEND}/api/v1/agent/enroll" \
     -H 'Content-Type: application/json' \
     -d "{\"token\":\"${TOKEN}\",\"os\":\"${OS}\",\"arch\":\"${ARCH}\"}")"
   umask 077
-  printf '%%s\n' "$RESP" > "${CONFIG_DIR}/agent.json"
-  echo "Node enrolled. Config saved to ${CONFIG_DIR}/agent.json"
+  STAGE_CFG="${CONFIG_PATH}.tmp.$$"
+  printf '%%s\n' "$RESP" > "$STAGE_CFG"
+  mv -f "$STAGE_CFG" "$CONFIG_PATH"
+  echo "Node enrolled. Config saved to ${CONFIG_PATH}"
 fi
 
+echo "[4/4] Service setup & health check"
 install_systemd_service() {
   if [ "${MOSHIRO_SKIP_SERVICE:-0}" = "1" ]; then
     return 1
@@ -175,7 +269,7 @@ Wants=network-online.target
 
 [Service]
 Type=simple
-ExecStart=${INSTALL_DIR}/moshiro-agent -config ${CONFIG_DIR}/agent.json
+ExecStart=${BIN_PATH} -config ${CONFIG_PATH}
 Restart=always
 RestartSec=5
 Environment=MOSHIRO_SUPERVISED=1
@@ -186,7 +280,17 @@ EOF
     systemctl daemon-reload
     systemctl enable moshiro-agent.service >/dev/null
     systemctl restart moshiro-agent.service
-    echo "Service started: moshiro-agent.service (system)"
+    sleep 3
+    if ! systemctl is-active --quiet moshiro-agent.service; then
+      if [ "$BACKUP_CREATED" -eq 1 ] && [ -f "$BAK_PATH" ]; then
+        echo "New binary failed health check, rolling back to previous backup..." >&2
+        mv -f "$BAK_PATH" "$BIN_PATH"
+        systemctl restart moshiro-agent.service || true
+      fi
+      echo "Service failed to start; check: journalctl -u moshiro-agent.service -n 50" >&2
+      exit 1
+    fi
+    echo "Service healthy: moshiro-agent.service (system)"
     return 0
   fi
 
@@ -204,7 +308,7 @@ Wants=network-online.target
 
 [Service]
 Type=simple
-ExecStart=${INSTALL_DIR}/moshiro-agent -config ${CONFIG_DIR}/agent.json
+ExecStart=${BIN_PATH} -config ${CONFIG_PATH}
 Restart=always
 RestartSec=5
 Environment=HOME=${HOME}
@@ -216,7 +320,17 @@ EOF
   systemctl --user daemon-reload
   systemctl --user enable moshiro-agent.service >/dev/null
   systemctl --user restart moshiro-agent.service
-  echo "Service started: moshiro-agent.service (user)"
+  sleep 3
+  if ! systemctl --user is-active --quiet moshiro-agent.service; then
+    if [ "$BACKUP_CREATED" -eq 1 ] && [ -f "$BAK_PATH" ]; then
+      echo "New binary failed health check, rolling back to previous backup..." >&2
+      mv -f "$BAK_PATH" "$BIN_PATH"
+      systemctl --user restart moshiro-agent.service || true
+    fi
+    echo "Service failed to start; check: journalctl --user -u moshiro-agent.service -n 50" >&2
+    exit 1
+  fi
+  echo "Service healthy: moshiro-agent.service (user)"
   if command -v loginctl >/dev/null 2>&1; then
     CURRENT_USER="$(id -un)"
     if loginctl enable-linger "$CURRENT_USER" >/dev/null 2>&1; then
@@ -232,10 +346,10 @@ EOF
 }
 
 if ! install_systemd_service; then
-  echo "Start with: ${INSTALL_DIR}/moshiro-agent -config \"${CONFIG_DIR}/agent.json\""
+  echo "Start with: ${BIN_PATH} -config \"${CONFIG_PATH}\""
 fi
 
-PROBE_PORT="$(sed -n 's/.*"probe_port"[[:space:]]*:[[:space:]]*\([0-9][0-9]*\).*/\1/p' "${CONFIG_DIR}/agent.json" 2>/dev/null | head -n 1 || true)"
+PROBE_PORT="$(sed -n 's/.*"probe_port"[[:space:]]*:[[:space:]]*\([0-9][0-9]*\).*/\1/p' "$CONFIG_PATH" 2>/dev/null | head -n 1 || true)"
 if [ -z "$PROBE_PORT" ]; then
   PROBE_PORT="19400"
 fi

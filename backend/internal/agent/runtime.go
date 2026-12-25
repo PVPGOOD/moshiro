@@ -82,6 +82,8 @@ func (s *Service) RecordHello(ctx context.Context, id int64, p HelloPayload) err
 			})
 		}
 		if b, err := json.Marshal(p.Telemetry); err == nil {
+			ver := strings.TrimSpace(p.Version)
+			rtMode := strings.TrimSpace(p.RuntimeMode)
 			_, err = s.db.ExecContext(ctx, `
 				UPDATE agent_nodes SET
 					version = ?, commit_hash = ?, build_time = ?, go_version = ?, runtime_mode = ?,
@@ -89,17 +91,37 @@ func (s *Service) RecordHello(ctx context.Context, id int64, p HelloPayload) err
 					public_ipv4 = CASE WHEN ? <> '' THEN ? ELSE public_ipv4 END,
 					public_ipv6 = CASE WHEN ? <> '' THEN ? ELSE public_ipv6 END,
 					config_applied_version = CASE WHEN ? > config_applied_version THEN ? ELSE config_applied_version END,
+					update_state = CASE
+						WHEN ? <> '' AND update_target_version = ? AND update_state IN ('checking', 'downloading', 'applying', 'failed') THEN 'up_to_date'
+						WHEN ? = 'container' AND update_state = 'failed' THEN 'up_to_date'
+						ELSE update_state
+					END,
+					update_progress = CASE
+						WHEN ? <> '' AND update_target_version = ? AND update_state IN ('checking', 'downloading', 'applying', 'failed') THEN 100
+						WHEN ? = 'container' AND update_state = 'failed' THEN 100
+						ELSE update_progress
+					END,
+					update_message = CASE
+						WHEN ? <> '' AND update_target_version = ? AND update_state IN ('checking', 'downloading', 'applying', 'failed') THEN '当前已是最新版本'
+						WHEN ? = 'container' AND update_state = 'failed' THEN '容器模式由宿主机自动更新管理'
+						ELSE update_message
+					END,
 					telemetry_json = ?, last_heartbeat_at = ?, updated_at = ?
 				WHERE id = ?
-			`, strings.TrimSpace(p.Version), strings.TrimSpace(p.Commit), strings.TrimSpace(p.BuildTime),
-				strings.TrimSpace(p.GoVersion), strings.TrimSpace(p.RuntimeMode),
+			`, ver, strings.TrimSpace(p.Commit), strings.TrimSpace(p.BuildTime),
+				strings.TrimSpace(p.GoVersion), rtMode,
 				strings.TrimSpace(p.OS), strings.TrimSpace(p.Arch),
 				boolToInt(p.ProbeReady), boolToInt(tcpReady), boolToInt(quicReady), strings.TrimSpace(p.QUICALPN), strings.TrimSpace(p.QUICError),
 				pubV4, pubV4, pubV6, pubV6, p.ConfigAppliedVersion, p.ConfigAppliedVersion,
+				ver, ver, rtMode,
+				ver, ver, rtMode,
+				ver, ver, rtMode,
 				string(b), nowStr, nowStr, id)
 			return err
 		}
 	}
+	ver := strings.TrimSpace(p.Version)
+	rtMode := strings.TrimSpace(p.RuntimeMode)
 	_, err := s.db.ExecContext(ctx, `
 		UPDATE agent_nodes SET
 			version = ?, commit_hash = ?, build_time = ?, go_version = ?, runtime_mode = ?,
@@ -107,13 +129,31 @@ func (s *Service) RecordHello(ctx context.Context, id int64, p HelloPayload) err
 			public_ipv4 = CASE WHEN ? <> '' THEN ? ELSE public_ipv4 END,
 			public_ipv6 = CASE WHEN ? <> '' THEN ? ELSE public_ipv6 END,
 			config_applied_version = CASE WHEN ? > config_applied_version THEN ? ELSE config_applied_version END,
+			update_state = CASE
+				WHEN ? <> '' AND update_target_version = ? AND update_state IN ('checking', 'downloading', 'applying', 'failed') THEN 'up_to_date'
+				WHEN ? = 'container' AND update_state = 'failed' THEN 'up_to_date'
+				ELSE update_state
+			END,
+			update_progress = CASE
+				WHEN ? <> '' AND update_target_version = ? AND update_state IN ('checking', 'downloading', 'applying', 'failed') THEN 100
+				WHEN ? = 'container' AND update_state = 'failed' THEN 100
+				ELSE update_progress
+			END,
+			update_message = CASE
+				WHEN ? <> '' AND update_target_version = ? AND update_state IN ('checking', 'downloading', 'applying', 'failed') THEN '当前已是最新版本'
+				WHEN ? = 'container' AND update_state = 'failed' THEN '容器模式由宿主机自动更新管理'
+				ELSE update_message
+			END,
 			last_heartbeat_at = ?, updated_at = ?
 		WHERE id = ?
-	`, strings.TrimSpace(p.Version), strings.TrimSpace(p.Commit), strings.TrimSpace(p.BuildTime),
-		strings.TrimSpace(p.GoVersion), strings.TrimSpace(p.RuntimeMode),
+	`, ver, strings.TrimSpace(p.Commit), strings.TrimSpace(p.BuildTime),
+		strings.TrimSpace(p.GoVersion), rtMode,
 		strings.TrimSpace(p.OS), strings.TrimSpace(p.Arch),
 		boolToInt(p.ProbeReady), boolToInt(tcpReady), boolToInt(quicReady), strings.TrimSpace(p.QUICALPN), strings.TrimSpace(p.QUICError),
 		pubV4, pubV4, pubV6, pubV6, p.ConfigAppliedVersion, p.ConfigAppliedVersion,
+		ver, ver, rtMode,
+		ver, ver, rtMode,
+		ver, ver, rtMode,
 		nowStr, nowStr, id)
 	return err
 }
