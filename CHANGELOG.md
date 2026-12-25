@@ -4,6 +4,19 @@
 
 ## [Unreleased]
 
+## [v0.6.4] - 2026-12-25
+
+> 本版本增强更新源镜像自动兜底与检查更新广播，补齐 Podman Quadlet 定时静默自动更新、秒级触发与状态回传。
+
+### 新增
+
+- **更新源镜像自动兜底（PR #55）**：Backend 与 Agent 更新器支持直连优先，遇到 `EOF` / 连接重置 / 超时 / `429` / `5xx` 时自动切换 `https://gh.qwq.lu/`（覆盖 Release API、`SHA256SUMS` 与安装包下载，可通过 `MOSHIRO_GITHUB_MIRROR` 覆盖或关闭）。
+- **Quadlet 自动更新与秒级状态回传（PR #55）**：Podman Quadlet 启用 `AutoUpdate=registry`（文档附每 5 分钟定时器配置），新增 `moshiro-auto-update.path` / `moshiro-auto-update.service` 零特权触发与 `.podman-update-status.json` 状态回传。
+
+### 优化
+
+- **检查更新广播与文案精简（PR #55）**：Backend 点击检查更新发现目标版本时自动广播在线 Agent 执行静默更新（遵循暂停开关）；精简管理端容器更新与 Agent 策略提示文案。
+
 ## [v0.6.3] - 2026-12-25
 
 > 本版本修复容器镜像二进制执行权限与双栈 IPv6 网络配置，增强 Tunnel 来源 IP 解析，并补齐流量统计按天分类、分页与清空能力。
