@@ -317,10 +317,12 @@ function SystemTab({ section }: { section: 'version' | 'update' }) {
     update,
     logs,
     logsLoading,
+    policySaving,
     busy,
     error,
     runAction,
     refreshLogs,
+    saveMirrorPolicy,
   } = useUpdateController(section === 'update')
   const isContainer = runtime?.mode === 'container'
 
@@ -343,8 +345,10 @@ function SystemTab({ section }: { section: 'version' | 'update' }) {
           busy={busy}
           logs={logs}
           logsLoading={logsLoading}
+          policySaving={policySaving}
           onAction={kind => void runAction(kind)}
           onRefreshLogs={() => void refreshLogs()}
+          onSaveMirrorPolicy={saveMirrorPolicy}
         />
       )}
     </>

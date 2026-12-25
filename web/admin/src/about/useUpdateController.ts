@@ -23,6 +23,7 @@ export function useUpdateController(autoCheckActive: boolean) {
   const [update, setUpdate] = useState<UpdateSnapshot | null>(null)
   const [logs, setLogs] = useState<UpdateLogsResponse | null>(null)
   const [logsLoading, setLogsLoading] = useState(false)
+  const [policySaving, setPolicySaving] = useState(false)
   const [loaded, setLoaded] = useState(false)
   const [busy, setBusy] = useState<UpdateAction | null>(null)
   const [error, setError] = useState('')
@@ -185,6 +186,21 @@ export function useUpdateController(autoCheckActive: boolean) {
     return () => window.clearInterval(timer)
   }, [isActive, build?.version, refreshLogs, waitForRestartAndReload])
 
+  const saveMirrorPolicy = useCallback(async (input: { policy: string; mirror?: string; github_mirror?: string }) => {
+    setPolicySaving(true)
+    setError('')
+    try {
+      const snap = await api.setContainerPolicy(input)
+      setUpdate(snap)
+      return true
+    } catch (err) {
+      setError(errorMessage(err))
+      return false
+    } finally {
+      setPolicySaving(false)
+    }
+  }, [])
+
   return {
     build,
     runtime,
@@ -193,9 +209,11 @@ export function useUpdateController(autoCheckActive: boolean) {
     update,
     logs,
     logsLoading,
+    policySaving,
     busy,
     error,
     runAction,
     refreshLogs,
+    saveMirrorPolicy,
   }
 }

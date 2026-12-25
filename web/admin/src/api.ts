@@ -57,6 +57,11 @@ export type ChangelogCategory = {
   tone: 'success' | 'info' | 'warning' | 'danger'
 }
 
+export type PolicyOption = {
+  code: string
+  label: string
+}
+
 export type UpdateSnapshot = {
   state: UpdateState
   state_label?: string
@@ -78,6 +83,11 @@ export type UpdateSnapshot = {
   total_bytes?: number
   message?: string
   trigger_mode?: 'native' | 'container'
+  container_pull_policy?: string
+  container_pull_policy_label?: string
+  container_pull_policy_options?: PolicyOption[]
+  container_mirror?: string
+  github_mirror?: string
   deadline_at?: string
   has_logs?: boolean
   checked_at?: string
@@ -762,7 +772,7 @@ export const api = {
   updateProfile: (username: string, email: string) =>
     request<Member>('auth/profile', { method: 'PATCH', body: { username, email } }),
   adminHealth: (signal?: AbortSignal) =>
-    request<{ status: string; state: SystemState; state_label?: string; build?: BuildInfo; runtime?: RuntimeInfo }>('admin/healthz', { signal }),
+    request<{ status: string; state: SystemState; state_label?: string; build?: BuildInfo; web_version?: string; runtime?: RuntimeInfo }>('admin/healthz', { signal }),
   updateStatus: (signal?: AbortSignal) => request<UpdateSnapshot>('admin/update', { signal }),
   updateLogs: (limit = 200, signal?: AbortSignal) =>
     request<UpdateLogsResponse>(`admin/update/logs?limit=${limit}`, { signal }),
@@ -774,6 +784,8 @@ export const api = {
   cancelUpdate: () => request<UpdateSnapshot>('admin/update/cancel', { method: 'POST' }),
   setAgentsPaused: (paused: boolean) =>
     request<UpdateSnapshot>('admin/update/agents-pause', { method: 'POST', body: { paused } }),
+  setContainerPolicy: (body: { policy: string; mirror?: string; github_mirror?: string }) =>
+    request<UpdateSnapshot>('admin/update/container-policy', { method: 'POST', body }),
   rollbackUpdate: () => request<UpdateSnapshot>('admin/update/rollback', { method: 'POST' }),
   trafficSummary: (range: string, kind: string, signal?: AbortSignal) =>
     request<TrafficSummary>(`admin/traffic/summary?range=${encodeURIComponent(range)}&kind=${encodeURIComponent(kind)}`, { signal }),
