@@ -45,9 +45,9 @@ type table struct {
 }
 
 // DB holds upstream IP-to-ASN and router geolocation sources with zero hardcoded CIDR tables:
-// - iptoasn.com (daily offline BGP TSV.gz) + RIPEstat IRR/WHOIS (cached online fallback for unrouted backbones/netnames)
+// - iptoasn.com (daily offline BGP TSV.gz) + GeoLite2-ASN + Merged-IP ASN + RIPEstat IRR/WHOIS
 // - bgp.tools/asns.csv (daily offline operator name & network class directory: T1/Carrier/Content/Eyeball)
-// - RIPE IPmap (daily offline dump + cached online fallback) + disk-backed DB-IP City Lite for non-backbone IPs.
+// - RIPE IPmap (daily offline dump + cached online fallback) + disk-backed GeoLite2-City / Merged-IP / DB-IP City Lite.
 type DB struct {
 	mu            sync.RWMutex
 	tbl           *table
@@ -58,6 +58,9 @@ type DB struct {
 	ripeStatAPI   string
 	ripeStatCache map[netip.Addr]ripeStatCacheEntry
 	dbip          *mmdbReader
+	geoCity       *mmdbReader
+	geoASN        *mmdbReader
+	mergedIP      *mmdbReader
 	cacheDir      string
 	url           string
 	client        *http.Client
@@ -86,6 +89,8 @@ func New(cacheDir, sourceURL string, log *slog.Logger) *DB {
 		}
 		d.loadIPMapFromDisk()
 		d.loadDBIPFromDisk()
+		d.loadGeoLiteFromDisk()
+		d.loadMergedIPFromDisk()
 		d.loadASNCatalogFromDisk()
 	}
 	return d
@@ -104,6 +109,8 @@ func (d *DB) StartBackgroundRefresh(ctx context.Context, interval time.Duration)
 		}
 		d.refreshIPMapIfNeeded(ctx)
 		d.refreshDBIPIfNeeded(ctx)
+		d.refreshGeoLiteIfNeeded(ctx)
+		d.refreshMergedIPIfNeeded(ctx)
 		d.refreshASNCatalogIfNeeded(ctx)
 		ticker := time.NewTicker(interval)
 		defer ticker.Stop()
@@ -117,6 +124,8 @@ func (d *DB) StartBackgroundRefresh(ctx context.Context, interval time.Duration)
 				}
 				d.refreshIPMapIfNeeded(ctx)
 				d.refreshDBIPIfNeeded(ctx)
+				d.refreshGeoLiteIfNeeded(ctx)
+				d.refreshMergedIPIfNeeded(ctx)
 				d.refreshASNCatalogIfNeeded(ctx)
 			}
 		}
@@ -140,7 +149,7 @@ func (d *DB) Refresh(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	req.Header.Set("User-Agent", "moshiro-backend-asn")
+	req.Header.Set("User-Agent", defaultHTTPUserAgent)
 	resp, err := d.client.Do(req)
 	if err != nil {
 		return err
@@ -258,7 +267,7 @@ func parseTSV(r io.Reader) (*table, error) {
 	return tbl, nil
 }
 
-// Lookup resolves an IP using the offline ip2asn database.
+// Lookup resolves an IP using offline ASN databases: ip2asn -> GeoLite2-ASN -> Merged-IP.
 func (d *DB) Lookup(rawIP string) (Info, bool) {
 	addr, err := netip.ParseAddr(strings.TrimSpace(rawIP))
 	if err != nil {
@@ -274,30 +283,31 @@ func (d *DB) Lookup(rawIP string) (Info, bool) {
 	d.mu.RLock()
 	tbl := d.tbl
 	d.mu.RUnlock()
-	if tbl == nil {
-		return Info{}, false
+	if tbl != nil {
+		list := tbl.v4
+		if addr.Is6() {
+			list = tbl.v6
+		}
+		idx := sort.Search(len(list), func(i int) bool {
+			return list[i].start.Compare(addr) > 0
+		}) - 1
+		if idx >= 0 && idx < len(list) {
+			rec := list[idx]
+			if addr.Compare(rec.end) <= 0 {
+				return Info{
+					ASN:     rec.asn,
+					Carrier: rec.org,
+					Org:     rec.org,
+					Country: rec.country,
+					Source:  "ip2asn",
+				}, true
+			}
+		}
 	}
-	list := tbl.v4
-	if addr.Is6() {
-		list = tbl.v6
+	if info, ok := d.lookupGeoASN(addr); ok {
+		return info, true
 	}
-	idx := sort.Search(len(list), func(i int) bool {
-		return list[i].start.Compare(addr) > 0
-	}) - 1
-	if idx < 0 || idx >= len(list) {
-		return Info{}, false
-	}
-	rec := list[idx]
-	if addr.Compare(rec.end) > 0 {
-		return Info{}, false
-	}
-	return Info{
-		ASN:     rec.asn,
-		Carrier: rec.org,
-		Org:     rec.org,
-		Country: rec.country,
-		Source:  "ip2asn",
-	}, true
+	return d.lookupMergedASN(addr)
 }
 
 // EnrichTrace fills missing or unrouted hop ASN/carrier/country/org fields using the local DB.
@@ -354,7 +364,9 @@ func (d *DB) enrichHopMap(m map[string]any) {
 	if ipStr == "" {
 		return
 	}
-	if reg, ok := d.LookupRegionAny(ipStr); ok {
+	info, hasOfflineASN := d.Lookup(ipStr)
+	rs, hasRS := d.getCachedRIPEStat(ipStr)
+	if reg, ok := d.lookupRegionWithHint(ipStr, info.Country); ok {
 		if reg.Province != "" {
 			if cur, _ := m["province"].(string); cur == "" {
 				m["province"] = reg.Province
@@ -376,8 +388,16 @@ func (d *DB) enrichHopMap(m map[string]any) {
 		if reg.Source != "" {
 			m["region_source"] = reg.Source
 		}
+		if reg.AccuracyRadiusKM > 0 {
+			m["accuracy_radius_km"] = reg.AccuracyRadiusKM
+		}
+		if reg.RegionAlt != "" {
+			m["region_alt"] = reg.RegionAlt
+		}
+		if len(reg.NetworkFlags) > 0 {
+			m["network_flags"] = reg.NetworkFlags
+		}
 	}
-	rs, hasRS := d.getCachedRIPEStat(ipStr)
 	if hasRS {
 		if rs.NetName != "" {
 			if cur, _ := m["netname"].(string); cur == "" {
@@ -390,8 +410,7 @@ func (d *DB) enrichHopMap(m map[string]any) {
 			}
 		}
 	}
-	info, hasIP2ASN := d.Lookup(ipStr)
-	if hasIP2ASN {
+	if hasOfflineASN {
 		updated := false
 		if cur, _ := m["asn"].(string); cur == "" && info.ASN != "" {
 			m["asn"] = info.ASN

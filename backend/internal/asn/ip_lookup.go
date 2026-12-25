@@ -16,22 +16,25 @@ const (
 
 // LookupResult holds unified DNS + ASN + geolocation info for a single IP or resolved domain entry.
 type LookupResult struct {
-	Query        string `json:"query"`
-	ResolvedFrom string `json:"resolved_from,omitempty"`
-	IP           string `json:"ip,omitempty"`
-	Private      bool   `json:"private,omitempty"`
-	ASN          string `json:"asn,omitempty"`
-	ASNClass     string `json:"asn_class,omitempty"`
-	Carrier      string `json:"carrier,omitempty"`
-	NetName      string `json:"netname,omitempty"`
-	Org          string `json:"org,omitempty"`
-	Country      string `json:"country,omitempty"`
-	Province     string `json:"province,omitempty"`
-	City         string `json:"city,omitempty"`
-	RegionLabel  string `json:"region_label,omitempty"`
-	ASNSource    string `json:"asn_source,omitempty"`
-	RegionSource string `json:"region_source,omitempty"`
-	Error        string `json:"error,omitempty"`
+	Query            string   `json:"query"`
+	ResolvedFrom     string   `json:"resolved_from,omitempty"`
+	IP               string   `json:"ip,omitempty"`
+	Private          bool     `json:"private,omitempty"`
+	ASN              string   `json:"asn,omitempty"`
+	ASNClass         string   `json:"asn_class,omitempty"`
+	Carrier          string   `json:"carrier,omitempty"`
+	NetName          string   `json:"netname,omitempty"`
+	Org              string   `json:"org,omitempty"`
+	Country          string   `json:"country,omitempty"`
+	Province         string   `json:"province,omitempty"`
+	City             string   `json:"city,omitempty"`
+	RegionLabel      string   `json:"region_label,omitempty"`
+	AccuracyRadiusKM int      `json:"accuracy_radius_km,omitempty"`
+	RegionAlt        string   `json:"region_alt,omitempty"`
+	NetworkFlags     []string `json:"network_flags,omitempty"`
+	ASNSource        string   `json:"asn_source,omitempty"`
+	RegionSource     string   `json:"region_source,omitempty"`
+	Error            string   `json:"error,omitempty"`
 }
 
 // LookupTargets resolves domains via DNS first, then concurrently enriches all IPs using upstream sources.
@@ -149,21 +152,26 @@ func (d *DB) LookupTargets(ctx context.Context, rawTargets []string) []LookupRes
 		m := map[string]any{"ip": item.ip}
 		d.enrichHopMap(m)
 		str := func(k string) string { v, _ := m[k].(string); return v }
+		intVal := func(k string) int { v, _ := m[k].(int); return v }
+		strSlice := func(k string) []string { v, _ := m[k].([]string); return v }
 		out = append(out, LookupResult{
-			Query:        item.query,
-			ResolvedFrom: item.domain,
-			IP:           item.ip,
-			ASN:          str("asn"),
-			ASNClass:     str("asn_class"),
-			Carrier:      str("carrier"),
-			NetName:      str("netname"),
-			Org:          str("org"),
-			Country:      str("country"),
-			Province:     str("province"),
-			City:         str("city"),
-			RegionLabel:  str("region_label"),
-			ASNSource:    str("asn_source"),
-			RegionSource: str("region_source"),
+			Query:            item.query,
+			ResolvedFrom:     item.domain,
+			IP:               item.ip,
+			ASN:              str("asn"),
+			ASNClass:         str("asn_class"),
+			Carrier:          str("carrier"),
+			NetName:          str("netname"),
+			Org:              str("org"),
+			Country:          str("country"),
+			Province:         str("province"),
+			City:             str("city"),
+			RegionLabel:      str("region_label"),
+			AccuracyRadiusKM: intVal("accuracy_radius_km"),
+			RegionAlt:        str("region_alt"),
+			NetworkFlags:     strSlice("network_flags"),
+			ASNSource:        str("asn_source"),
+			RegionSource:     str("region_source"),
 		})
 	}
 	return out
