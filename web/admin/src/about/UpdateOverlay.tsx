@@ -1,6 +1,8 @@
+import { useEffect, useState } from 'react'
 import { AnimatePresence, motion } from 'motion/react'
 import { backdropMotion, bannerMotion } from '@shared/motion'
 import { type UpdateSnapshot } from '../api'
+import { isUpdateActiveState } from './useUpdateController'
 
 function formatBytes(bytes?: number) {
   if (!bytes || bytes <= 0) return '0 B'
@@ -9,12 +11,40 @@ function formatBytes(bytes?: number) {
   return `${(bytes / (1024 * 1024)).toFixed(2)} MB`
 }
 
-export function UpdateOverlay({ update, onPause, onCancel }: {
+function formatRemaining(deadlineAt?: string, nowMs?: number) {
+  if (!deadlineAt) return ''
+  const target = Date.parse(deadlineAt)
+  if (!Number.isFinite(target)) return ''
+  const sec = Math.max(0, Math.ceil((target - (nowMs ?? Date.now())) / 1000))
+  const m = Math.floor(sec / 60)
+  const s = sec % 60
+  return `兜底剩余 ${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`
+}
+
+export function UpdateOverlay({ update, isContainer, onPause, onCancel }: {
   update: UpdateSnapshot | null
+  isContainer?: boolean
   onPause: () => void
   onCancel: () => void
 }) {
-  const active = update?.state === 'downloading' || update?.state === 'applying'
+  const active = isUpdateActiveState(update?.state)
+  const [nowMs, setNowMs] = useState(() => Date.now())
+
+  useEffect(() => {
+    if (!active || !update?.deadline_at) return
+    setNowMs(Date.now())
+    const timer = window.setInterval(() => setNowMs(Date.now()), 1000)
+    return () => window.clearInterval(timer)
+  }, [active, update?.deadline_at])
+
+  const containerMode = isContainer || update?.trigger_mode === 'container'
+  const hasBytes = Boolean((update?.downloaded_bytes && update.downloaded_bytes > 0) || (update?.total_bytes && update.total_bytes > 0))
+  const progress = Math.min(100, Math.max(0, update?.progress ?? 0))
+  const indeterminate = active && containerMode && progress === 0 && !hasBytes
+  const remaining = formatRemaining(update?.deadline_at, nowMs)
+  const canPause = update?.state === 'downloading' && !containerMode
+  const canCancel = update?.state === 'downloading' || (containerMode && (update?.state === 'applying' || update?.state === 'rolling_back'))
+
   return (
     <AnimatePresence>
       {active && update && (
@@ -32,20 +62,37 @@ export function UpdateOverlay({ update, onPause, onCancel }: {
               <strong>
                 {update.message || update.state_label || update.state}
               </strong>
-              <span>{update.progress}%</span>
+              <span>{indeterminate ? '等待接管' : `${progress}%`}</span>
             </div>
-            <div className="progress-track" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={update.progress}>
-              <div className="progress-fill" data-state={update.state} style={{ width: `${Math.min(100, Math.max(0, update.progress))}%` }} />
+            <div className="progress-track" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={indeterminate ? undefined : progress}>
+              <div
+                className={`progress-fill${indeterminate ? ' is-indeterminate' : ''}`}
+                data-state={update.state}
+                style={indeterminate ? undefined : { width: `${progress}%` }}
+              />
             </div>
             <div className="update-banner-foot">
               <span className="update-banner-bytes">
-                {formatBytes(update.downloaded_bytes)}
-                {update.total_bytes ? ` / ${formatBytes(update.total_bytes)}` : ''}
+                {hasBytes ? (
+                  <>
+                    {formatBytes(update.downloaded_bytes)}
+                    {update.total_bytes ? ` / ${formatBytes(update.total_bytes)}` : ''}
+                    {remaining ? ` · ${remaining}` : ''}
+                  </>
+                ) : (
+                  remaining || (containerMode ? '等待宿主机镜像拉取进度' : '准备中')
+                )}
               </span>
-              {update.state === 'downloading' && (
+              {(canPause || canCancel) && (
                 <div className="update-banner-actions">
-                  <button type="button" className="button secondary" onClick={onPause}>暂停</button>
-                  <button type="button" className="button danger-ghost" onClick={onCancel}>取消</button>
+                  {canPause && (
+                    <button type="button" className="button secondary" onClick={onPause}>暂停</button>
+                  )}
+                  {canCancel && (
+                    <button type="button" className="button danger-ghost" onClick={onCancel}>
+                      {containerMode ? '取消触发' : '取消'}
+                    </button>
+                  )}
                 </div>
               )}
             </div>

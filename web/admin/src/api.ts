@@ -74,7 +74,15 @@ export type UpdateSnapshot = {
   downloaded_bytes?: number
   total_bytes?: number
   message?: string
+  trigger_mode?: 'native' | 'container'
+  deadline_at?: string
+  has_logs?: boolean
   checked_at?: string
+  updated_at?: string
+}
+
+export type UpdateLogsResponse = {
+  lines: string[]
   updated_at?: string
 }
 
@@ -753,6 +761,8 @@ export const api = {
   adminHealth: (signal?: AbortSignal) =>
     request<{ status: string; state: SystemState; state_label?: string; build?: BuildInfo; runtime?: RuntimeInfo }>('admin/healthz', { signal }),
   updateStatus: (signal?: AbortSignal) => request<UpdateSnapshot>('admin/update', { signal }),
+  updateLogs: (limit = 200, signal?: AbortSignal) =>
+    request<UpdateLogsResponse>(`admin/update/logs?limit=${limit}`, { signal }),
   checkUpdate: () => request<UpdateSnapshot>('admin/update/check', { method: 'POST' }),
   downloadUpdate: () => request<UpdateSnapshot>('admin/update/download', { method: 'POST' }),
   applyUpdate: () => request<UpdateSnapshot>('admin/update/apply', { method: 'POST' }),
