@@ -18,22 +18,23 @@ import (
 )
 
 const (
-	ProtocolH1   = "h1"
-	ProtocolH2   = "h2"
-	ProtocolH3   = "h3"
 	ProtocolTCP  = "tcp"
+	ProtocolTLS  = "tls"
 	ProtocolQUIC = "quic"
 
-	RawQUICALPN = "h3"
-	RawQUICSNI  = "quic.moshiro.probe"
+	QUICALPN    = "moshiro-quic"
+	QUICSNI     = "quic.moshiro.probe"
+	TLSSNI      = "tls.moshiro.probe"
 	RawTCPMagic = "MSHP"
 )
 
 // PMTUReqMagic and PMTUAckMagic have top 2 bits == 0 so quic.Transport routes
 // them to ReadNonQUICPacket cleanly on the shared UDP probe port.
 var (
-	PMTUReqMagic = [4]byte{0x00, 'M', 'P', 'M'}
-	PMTUAckMagic = [4]byte{0x00, 'M', 'P', 'A'}
+	PMTUReqMagic     = [4]byte{0x00, 'M', 'P', 'M'}
+	PMTUAckMagic     = [4]byte{0x00, 'M', 'P', 'A'}
+	DatagramReqMagic = [4]byte{'M', 'Q', 'D', 'P'}
+	DatagramAckMagic = [4]byte{'M', 'Q', 'D', 'A'}
 )
 
 // StateTransition records a timestamped connection state-machine transition.
@@ -42,7 +43,53 @@ type StateTransition struct {
 	ElapsedMS float64 `json:"elapsed_ms"`
 }
 
-// Report matches backend agent.ProbeReport.
+// PeerGrant authorizes incoming probes for a configured task without per-run handshakes.
+type PeerGrant struct {
+	TaskID     int64  `json:"task_id"`
+	Token      string `json:"token"`
+	MaxBytesMB int    `json:"max_bytes_mb"`
+}
+
+// Schedule is a declarative probe task pushed from Backend via config.sync so Agents run autonomously.
+type Schedule struct {
+	TaskID            int64    `json:"task_id"`
+	Direction         string   `json:"direction"`
+	SourceAgentID     int64    `json:"source_agent_id"`
+	TargetAgentID     int64    `json:"target_agent_id"`
+	TargetHost        string   `json:"target_host"`
+	TargetHostV4      string   `json:"target_host_v4,omitempty"`
+	TargetHostV6      string   `json:"target_host_v6,omitempty"`
+	TargetPort        int      `json:"target_port"`
+	Protocols         []string `json:"protocols"`
+	IPFamily          string   `json:"ip_family,omitempty"`
+	Token             string   `json:"token"`
+	LightEnabled      bool     `json:"light_enabled"`
+	LightIntervalSec  int      `json:"light_interval_sec"`
+	LightPayloadBytes int      `json:"light_payload_bytes"`
+	BulkEnabled       bool     `json:"bulk_enabled"`
+	BulkIntervalSec   int      `json:"bulk_interval_sec"`
+	DurationSec       int      `json:"duration_sec"`
+	MaxBytesMB        int      `json:"max_bytes_mb"`
+	MaxBandwidthMB    int      `json:"max_bandwidth_mb,omitempty"`
+}
+
+// LightSample is a single high-frequency small-packet probe observation batched to Backend.
+type LightSample struct {
+	TaskID       int64   `json:"task_id"`
+	Direction    string  `json:"direction"`
+	Protocol     string  `json:"protocol"`
+	IPFamily     string  `json:"ip_family"`
+	TS           int64   `json:"ts"`
+	Seq          uint32  `json:"seq"`
+	OK           bool    `json:"ok"`
+	RTTMS        float64 `json:"rtt_ms,omitempty"`
+	ConnectMS    float64 `json:"connect_ms,omitempty"`
+	TLSMS        float64 `json:"tls_ms,omitempty"`
+	RetransDelta int64   `json:"retrans_delta,omitempty"`
+	ErrorKind    string  `json:"error_kind,omitempty"`
+}
+
+// Report captures a full bulk probe run (throughput, CWND, handshake, RTT stats, and transport telemetry).
 type Report struct {
 	AttemptID        string            `json:"attempt_id"`
 	TaskID           int64             `json:"task_id"`
@@ -56,7 +103,6 @@ type Report struct {
 	TLSCipher        string            `json:"tls_cipher,omitempty"`
 	Direction        string            `json:"direction"`
 	Success          bool              `json:"success"`
-	HTTPStatus       int               `json:"http_status,omitempty"`
 	ErrorKind        string            `json:"error_kind,omitempty"`
 	Error            string            `json:"error,omitempty"`
 	FinalState       string            `json:"final_state,omitempty"`
@@ -118,16 +164,12 @@ func tlsVersionName(v uint16) string {
 		return "TLS 1.3"
 	case tls.VersionTLS12:
 		return "TLS 1.2"
-	case tls.VersionTLS11:
-		return "TLS 1.1"
-	case tls.VersionTLS10:
-		return "TLS 1.0"
 	default:
 		return ""
 	}
 }
 
-// Target describes a single protocol probe run against a peer Agent.
+// Target describes a single bulk protocol probe run against a peer Agent.
 type Target struct {
 	AttemptID      string
 	TaskID         int64
@@ -136,7 +178,7 @@ type Target struct {
 	Direction      string
 	Host           string
 	Port           int
-	Protocol       string // h1 / h2 / h3 / tcp / quic
+	Protocol       string // tcp / tls / quic
 	IPFamily       string // auto / ipv4 / ipv6
 	TaskToken      string
 	Duration       time.Duration
@@ -163,7 +205,7 @@ func GenerateSelfSignedTLS(nextProtos []string) (*tls.Config, error) {
 		KeyUsage:     x509.KeyUsageKeyEncipherment | x509.KeyUsageDigitalSignature,
 		ExtKeyUsage:  []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
 		IPAddresses:  []net.IP{net.ParseIP("127.0.0.1"), net.ParseIP("::1")},
-		DNSNames:     []string{"localhost", "moshiro-probe"},
+		DNSNames:     []string{"localhost", "moshiro-probe", TLSSNI, QUICSNI},
 	}
 	der, err := x509.CreateCertificate(rand.Reader, &tmpl, &tmpl, &priv.PublicKey, priv)
 	if err != nil {
@@ -212,7 +254,7 @@ func classifyError(err error) string {
 		return "handshake_timeout"
 	case strings.Contains(msg, "tls") || strings.Contains(msg, "x509") || strings.Contains(msg, "certificate"):
 		return "tls"
-	case strings.Contains(msg, "quic") || strings.Contains(msg, "h3") || strings.Contains(msg, "application error"):
+	case strings.Contains(msg, "quic") || strings.Contains(msg, "application error"):
 		return "quic"
 	case strings.Contains(msg, "eof"):
 		return "eof"

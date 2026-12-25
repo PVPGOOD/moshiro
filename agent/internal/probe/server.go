@@ -9,27 +9,22 @@ import (
 	"fmt"
 	"io"
 	"net"
-	"net/http"
-	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/quic-go/quic-go"
-	"github.com/quic-go/quic-go/http3"
 )
-
-const tokenHeader = "X-Moshiro-Token"
 
 type authGrant struct {
 	token    string
-	expires  time.Time
+	expires  time.Time // zero means persistent config grant
 	maxBytes int64
 }
 
-// Server hosts token-gated dual-stack TCP (Raw TCP + TLS H1/H2) and UDP
-// (HTTP/3 + Raw QUIC + PMTU echo) probe endpoints on a single port,
-// supporting live reconfiguration when Backend pushes config.sync.
+// Server hosts token-gated dual-stack TCP (plain TCP + TCP/TLS 1.3) and UDP
+// (QUIC streams + QUIC datagram echo + PMTU echo) probe listeners on a single port.
 type Server struct {
 	mu        sync.RWMutex
 	port      int
@@ -43,17 +38,14 @@ type Server struct {
 	quicErr   string
 	lastErr   string
 
-	rawTCPLn  net.Listener
-	tlsChanLn *chanListener
-	httpS     *http.Server
-
+	tcpLn     net.Listener
 	udpPC     net.PacketConn
 	quicTr    *quic.Transport
 	quicLn    *quic.Listener
-	h3S       *http3.Server
 	udpCancel context.CancelFunc
 
-	grants map[string]authGrant
+	grants     map[string]authGrant
+	peerGrants []authGrant
 }
 
 // ListenerStatus exposes fine-grained TCP and QUIC listener health.
@@ -74,7 +66,26 @@ func NewServer() *Server {
 	}
 }
 
-// Authorize registers a short-lived task token accepted by probe endpoints.
+// SetPeerGrants replaces the persistent peer tokens received via config.sync.
+func (s *Server) SetPeerGrants(grants []PeerGrant) {
+	list := make([]authGrant, 0, len(grants))
+	for _, g := range grants {
+		tok := strings.TrimSpace(g.Token)
+		if tok == "" {
+			continue
+		}
+		maxB := int64(g.MaxBytesMB) * 1024 * 1024
+		if maxB <= 0 {
+			maxB = 64 * 1024 * 1024
+		}
+		list = append(list, authGrant{token: tok, maxBytes: maxB})
+	}
+	s.mu.Lock()
+	s.peerGrants = list
+	s.mu.Unlock()
+}
+
+// Authorize registers a short-lived task token (used for one-off triggers and tests).
 func (s *Server) Authorize(attemptID, token string, ttl time.Duration, maxBytes int64) {
 	if ttl <= 0 {
 		ttl = 90 * time.Second
@@ -86,7 +97,7 @@ func (s *Server) Authorize(attemptID, token string, ttl time.Duration, maxBytes 
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for k, g := range s.grants {
-		if now.After(g.expires) {
+		if !g.expires.IsZero() && now.After(g.expires) {
 			delete(s.grants, k)
 		}
 	}
@@ -105,8 +116,13 @@ func (s *Server) checkToken(raw string) (authGrant, bool) {
 	now := time.Now()
 	s.mu.RLock()
 	defer s.mu.RUnlock()
+	for _, g := range s.peerGrants {
+		if subtle.ConstantTimeCompare([]byte(raw), []byte(g.token)) == 1 {
+			return g, true
+		}
+	}
 	for _, g := range s.grants {
-		if now.After(g.expires) {
+		if !g.expires.IsZero() && now.After(g.expires) {
 			continue
 		}
 		if subtle.ConstantTimeCompare([]byte(raw), []byte(g.token)) == 1 {
@@ -137,9 +153,7 @@ func (s *Server) Status() ListenerStatus {
 	}
 }
 
-// Reconfigure binds or rebinds dual-stack TCP (Raw TCP + H1/H2) and UDP
-// (H3 + Raw QUIC + PMTU echo) listeners on port.
-// Passing port == 0 lets the OS assign an ephemeral port (useful for unit tests).
+// Reconfigure binds or rebinds dual-stack TCP (TCP + TLS 1.3) and UDP (QUIC + PMTU echo) listeners on port.
 func (s *Server) Reconfigure(port int, protocols []string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -148,25 +162,21 @@ func (s *Server) Reconfigure(port int, protocols []string) error {
 		port = 19400
 	}
 	wantTCP := false
-	wantH2 := false
-	wantH1 := false
+	wantTLS := false
 	wantUDP := false
 	for _, p := range protocols {
 		switch strings.ToLower(strings.TrimSpace(p)) {
-		case ProtocolH1:
-			wantTCP = true
-			wantH1 = true
-		case ProtocolH2:
-			wantTCP = true
-			wantH2 = true
 		case ProtocolTCP:
 			wantTCP = true
-		case ProtocolH3, ProtocolQUIC:
+		case ProtocolTLS:
+			wantTCP = true
+			wantTLS = true
+		case ProtocolQUIC:
 			wantUDP = true
 		}
 	}
 	if !wantTCP && !wantUDP {
-		wantTCP, wantH1, wantH2, wantUDP = true, true, true, true
+		wantTCP, wantTLS, wantUDP = true, true, true
 	}
 
 	if s.ready && port != 0 && s.port == port && sameStringSet(s.protocols, protocols) {
@@ -184,24 +194,21 @@ func (s *Server) Reconfigure(port int, protocols []string) error {
 	s.quicErr = ""
 	s.lastErr = ""
 
-	handler := s.buildHandler()
 	addr := fmt.Sprintf(":%d", port)
 	var errs []string
 	boundPort := port
 
 	if wantTCP {
-		var alpn []string
-		if wantH2 {
-			alpn = append(alpn, "h2")
+		var tlsCfg *tls.Config
+		if wantTLS {
+			var err error
+			tlsCfg, err = GenerateSelfSignedTLS([]string{"moshiro-tls"})
+			if err != nil {
+				s.tcpErr = fmt.Sprintf("tls: %v", err)
+				errs = append(errs, s.tcpErr)
+			}
 		}
-		if wantH1 || (!wantH1 && !wantH2) {
-			alpn = append(alpn, "http/1.1")
-		}
-		tlsCfg, err := GenerateSelfSignedTLS(alpn)
-		if err != nil {
-			s.tcpErr = fmt.Sprintf("tls: %v", err)
-			errs = append(errs, s.tcpErr)
-		} else {
+		if s.tcpErr == "" {
 			ln, err := net.Listen("tcp", addr)
 			if err != nil {
 				s.tcpErr = fmt.Sprintf("tcp listen %s: %v", addr, err)
@@ -210,29 +217,16 @@ func (s *Server) Reconfigure(port int, protocols []string) error {
 				if ta, ok := ln.Addr().(*net.TCPAddr); ok {
 					boundPort = ta.Port
 				}
-				chanLn := newChanListener(ln.Addr())
-				srv := &http.Server{
-					Handler:           handler,
-					TLSConfig:         tlsCfg,
-					ReadHeaderTimeout: 5 * time.Second,
-					IdleTimeout:       30 * time.Second,
-				}
-				if !wantH2 {
-					srv.TLSNextProto = make(map[string]func(*http.Server, *tls.Conn, http.Handler))
-				}
-				s.rawTCPLn = ln
-				s.tlsChanLn = chanLn
-				s.httpS = srv
+				s.tcpLn = ln
 				s.tcpReady = true
-				go func() { _ = srv.Serve(chanLn) }()
-				go s.acceptTCPMux(ln, chanLn, tlsCfg)
+				go s.acceptTCPMux(ln, tlsCfg)
 			}
 		}
 	}
 
 	if wantUDP {
 		udpAddr := fmt.Sprintf(":%d", boundPort)
-		qTLS, err := GenerateSelfSignedTLS([]string{http3.NextProtoH3})
+		qTLS, err := GenerateSelfSignedTLS([]string{QUICALPN})
 		if err != nil {
 			s.quicErr = fmt.Sprintf("quic tls: %v", err)
 			errs = append(errs, s.quicErr)
@@ -248,7 +242,8 @@ func (s *Server) Reconfigure(port int, protocols []string) error {
 				tr := &quic.Transport{Conn: pc}
 				qCfg := &quic.Config{
 					HandshakeIdleTimeout: 5 * time.Second,
-					MaxIdleTimeout:       20 * time.Second,
+					MaxIdleTimeout:       45 * time.Second,
+					KeepAlivePeriod:      15 * time.Second,
 					EnableDatagrams:      true,
 				}
 				qLn, err := tr.Listen(qTLS, qCfg)
@@ -258,19 +253,14 @@ func (s *Server) Reconfigure(port int, protocols []string) error {
 					s.quicErr = fmt.Sprintf("quic listen %s: %v", udpAddr, err)
 					errs = append(errs, s.quicErr)
 				} else {
-					h3Srv := &http3.Server{
-						Handler:   handler,
-						TLSConfig: qTLS,
-					}
 					uctx, ucancel := context.WithCancel(context.Background())
 					s.udpPC = pc
 					s.quicTr = tr
 					s.quicLn = qLn
-					s.h3S = h3Srv
 					s.udpCancel = ucancel
 					s.quicReady = true
-					s.quicALPN = http3.NextProtoH3
-					go s.acceptQUICMux(uctx, qLn, h3Srv)
+					s.quicALPN = QUICALPN
+					go s.acceptQUIC(uctx, qLn)
 					go s.servePMTUEcho(uctx, tr)
 				}
 			}
@@ -280,65 +270,93 @@ func (s *Server) Reconfigure(port int, protocols []string) error {
 	s.boundPort = boundPort
 	if len(errs) > 0 {
 		s.lastErr = strings.Join(errs, "; ")
-		s.ready = s.rawTCPLn != nil || s.quicLn != nil
+		s.ready = s.tcpLn != nil || s.quicLn != nil
 		return fmt.Errorf("%s", s.lastErr)
 	}
-	s.ready = s.rawTCPLn != nil || s.quicLn != nil
+	s.ready = s.tcpLn != nil || s.quicLn != nil
 	return nil
 }
 
-func (s *Server) acceptTCPMux(ln net.Listener, tlsOut *chanListener, tlsCfg *tls.Config) {
+func (s *Server) acceptTCPMux(ln net.Listener, tlsCfg *tls.Config) {
 	for {
 		c, err := ln.Accept()
 		if err != nil {
 			return
 		}
 		go func(conn net.Conn) {
+			defer conn.Close()
+			if tc, ok := conn.(*net.TCPConn); ok {
+				_ = tc.SetNoDelay(true)
+			}
 			_ = conn.SetReadDeadline(time.Now().Add(5 * time.Second))
 			var magic [4]byte
 			n, err := io.ReadFull(conn, magic[:])
 			_ = conn.SetReadDeadline(time.Time{})
 			if err != nil {
-				_ = conn.Close()
 				return
 			}
 			if string(magic[:n]) == RawTCPMagic {
-				defer conn.Close()
-				s.handleRawStream(conn, conn.SetDeadline)
+				s.handleRawStream(conn, conn.SetDeadline, nil)
 				return
 			}
-			pc := &peekConn{Conn: conn, prefix: magic[:n]}
-			tc := tls.Server(pc, tlsCfg)
-			if !tlsOut.push(tc) {
-				_ = tc.Close()
+			// TLS record header starts with 0x16 (Handshake)
+			if tlsCfg != nil && magic[0] == 0x16 {
+				pc := &peekConn{Conn: conn, prefix: magic[:n]}
+				tc := tls.Server(pc, tlsCfg)
+				_ = tc.SetDeadline(time.Now().Add(5 * time.Second))
+				if err := tc.Handshake(); err != nil {
+					return
+				}
+				_ = tc.SetDeadline(time.Time{})
+				s.handleRawStream(tc, tc.SetDeadline, nil)
 			}
 		}(c)
 	}
 }
 
-func (s *Server) acceptQUICMux(ctx context.Context, ln *quic.Listener, h3Srv *http3.Server) {
+func (s *Server) acceptQUIC(ctx context.Context, ln *quic.Listener) {
 	for {
 		conn, err := ln.Accept(ctx)
 		if err != nil {
 			return
 		}
 		go func(qc *quic.Conn) {
-			tlsState := qc.ConnectionState().TLS
-			if tlsState.ServerName == RawQUICSNI {
-				defer qc.CloseWithError(0, "done")
-				for {
-					stream, err := qc.AcceptStream(ctx)
-					if err != nil {
-						return
-					}
-					go func(st *quic.Stream) {
-						defer st.Close()
-						s.handleRawStream(st, st.SetDeadline)
-					}(stream)
-				}
+			defer qc.CloseWithError(0, "done")
+			var authed atomic.Bool
+			var dgramOnce sync.Once
+			startDatagrams := func() {
+				authed.Store(true)
+				dgramOnce.Do(func() {
+					go s.serveQUICDatagrams(ctx, qc, &authed)
+				})
 			}
-			_ = h3Srv.ServeQUICConn(qc)
+			for {
+				stream, err := qc.AcceptStream(ctx)
+				if err != nil {
+					return
+				}
+				go func(st *quic.Stream) {
+					defer st.Close()
+					s.handleRawStream(st, st.SetDeadline, startDatagrams)
+				}(stream)
+			}
 		}(conn)
+	}
+}
+
+func (s *Server) serveQUICDatagrams(ctx context.Context, qc *quic.Conn, authed *atomic.Bool) {
+	for {
+		msg, err := qc.ReceiveDatagram(ctx)
+		if err != nil {
+			return
+		}
+		if !authed.Load() || len(msg) < 8 || !bytes.Equal(msg[:4], DatagramReqMagic[:]) {
+			continue
+		}
+		resp := make([]byte, len(msg))
+		copy(resp, msg)
+		copy(resp[:4], DatagramAckMagic[:])
+		_ = qc.SendDatagram(resp)
 	}
 }
 
@@ -349,10 +367,7 @@ func (s *Server) servePMTUEcho(ctx context.Context, tr *quic.Transport) {
 	for {
 		n, addr, err := tr.ReadNonQUICPacket(ctx, buf)
 		if err != nil {
-			if ctx.Err() != nil {
-				return
-			}
-			continue
+			return
 		}
 		if n < 8 || !bytes.Equal(buf[:4], PMTUReqMagic[:]) {
 			continue
@@ -374,23 +389,9 @@ func (s *Server) closeLocked() {
 		s.udpCancel()
 		s.udpCancel = nil
 	}
-	if s.httpS != nil {
-		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-		_ = s.httpS.Shutdown(ctx)
-		cancel()
-		s.httpS = nil
-	}
-	if s.tlsChanLn != nil {
-		_ = s.tlsChanLn.Close()
-		s.tlsChanLn = nil
-	}
-	if s.rawTCPLn != nil {
-		_ = s.rawTCPLn.Close()
-		s.rawTCPLn = nil
-	}
-	if s.h3S != nil {
-		_ = s.h3S.Close()
-		s.h3S = nil
+	if s.tcpLn != nil {
+		_ = s.tcpLn.Close()
+		s.tcpLn = nil
 	}
 	if s.quicLn != nil {
 		_ = s.quicLn.Close()
@@ -407,76 +408,7 @@ func (s *Server) closeLocked() {
 	s.ready = false
 	s.tcpReady = false
 	s.quicReady = false
-}
-
-func (s *Server) buildHandler() http.Handler {
-	mux := http.NewServeMux()
-	chunk := sharedProbePayload()
-
-	mux.HandleFunc("GET /_probe/ping", func(w http.ResponseWriter, r *http.Request) {
-		if _, ok := s.checkToken(r.Header.Get(tokenHeader)); !ok {
-			http.Error(w, "unauthorized", http.StatusUnauthorized)
-			return
-		}
-		w.Header().Set("Cache-Control", "no-store")
-		w.Header().Set("Content-Type", "text/plain")
-		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write([]byte("moshiro-pong\n"))
-	})
-
-	mux.HandleFunc("GET /_probe/stream", func(w http.ResponseWriter, r *http.Request) {
-		grant, ok := s.checkToken(r.Header.Get(tokenHeader))
-		if !ok {
-			http.Error(w, "unauthorized", http.StatusUnauthorized)
-			return
-		}
-		reqBytes, _ := strconv.ParseInt(r.URL.Query().Get("bytes"), 10, 64)
-		if reqBytes <= 0 {
-			reqBytes = 2 * 1024 * 1024
-		}
-		if reqBytes > grant.maxBytes {
-			reqBytes = grant.maxBytes
-		}
-		w.Header().Set("Cache-Control", "no-store")
-		w.Header().Set("Content-Type", "application/octet-stream")
-		w.Header().Set("Content-Length", strconv.FormatInt(reqBytes, 10))
-		w.WriteHeader(http.StatusOK)
-		flusher, _ := w.(http.Flusher)
-		var written int64
-		for written < reqBytes {
-			if r.Context().Err() != nil {
-				return
-			}
-			n := int64(len(chunk))
-			if rem := reqBytes - written; rem < n {
-				n = rem
-			}
-			nw, err := w.Write(chunk[:n])
-			written += int64(nw)
-			if err != nil {
-				return
-			}
-			if flusher != nil && written%(256*1024) == 0 {
-				flusher.Flush()
-			}
-		}
-	})
-
-	mux.HandleFunc("POST /_probe/upload", func(w http.ResponseWriter, r *http.Request) {
-		grant, ok := s.checkToken(r.Header.Get(tokenHeader))
-		if !ok {
-			http.Error(w, "unauthorized", http.StatusUnauthorized)
-			return
-		}
-		limited := io.LimitReader(r.Body, grant.maxBytes)
-		n, _ := io.Copy(io.Discard, limited)
-		w.Header().Set("Cache-Control", "no-store")
-		w.Header().Set("Content-Type", "text/plain")
-		w.WriteHeader(http.StatusOK)
-		_, _ = fmt.Fprintf(w, "%d\n", n)
-	})
-
-	return mux
+	s.quicALPN = ""
 }
 
 func sameStringSet(a, b []string) bool {

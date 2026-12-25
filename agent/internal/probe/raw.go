@@ -27,62 +27,16 @@ func (c *peekConn) Read(p []byte) (int, error) {
 	return c.Conn.Read(p)
 }
 
-// chanListener feeds multiplexed TLS connections into http.Server.
-type chanListener struct {
-	addr   net.Addr
-	ch     chan net.Conn
-	closed chan struct{}
-}
-
-func newChanListener(addr net.Addr) *chanListener {
-	return &chanListener{
-		addr:   addr,
-		ch:     make(chan net.Conn, 64),
-		closed: make(chan struct{}),
-	}
-}
-
-func (l *chanListener) Accept() (net.Conn, error) {
-	select {
-	case c, ok := <-l.ch:
-		if !ok {
-			return nil, net.ErrClosed
-		}
-		return c, nil
-	case <-l.closed:
-		return nil, net.ErrClosed
-	}
-}
-
-func (l *chanListener) Close() error {
-	select {
-	case <-l.closed:
-	default:
-		close(l.closed)
-	}
-	return nil
-}
-
-func (l *chanListener) Addr() net.Addr { return l.addr }
-
-func (l *chanListener) push(c net.Conn) bool {
-	select {
-	case l.ch <- c:
-		return true
-	case <-l.closed:
-		return false
-	}
-}
-
-// handleRawStream implements the lightweight token-authenticated binary protocol shared
-// by Raw TCP (after "MSHP" magic) and Raw QUIC (ALPN "moshiro-quic"):
+// handleRawStream implements the lightweight token-authenticated transport protocol shared
+// by TCP (after "MSHP" magic), TLS (TCP+TLS 1.3), and QUIC (ALPN "moshiro-quic"):
 //
-//	AUTH <token>\n   -> OK\n | ERR\n
-//	PING\n           -> PONG\n
-//	DOWN <bytes>\n   -> OK <bytes>\n + <bytes> payload
-//	UP <bytes>\n     -> reads <bytes> payload -> OK <bytes>\n
-//	QUIT\n           -> closes stream
-func (s *Server) handleRawStream(rw io.ReadWriter, setDeadline func(time.Time) error) {
+//	AUTH <token>\n         -> OK\n | ERR\n
+//	PING\n                 -> PONG\n
+//	PING <n>\n + <n>B      -> PONG <n>\n + <n>B   (0 <= n <= 1200)
+//	DOWN <bytes>\n         -> OK <bytes>\n + <bytes> payload
+//	UP <bytes>\n + payload -> OK <bytes>\n
+//	QUIT\n                 -> closes stream
+func (s *Server) handleRawStream(rw io.ReadWriter, setDeadline func(time.Time) error, onAuthed func()) {
 	if setDeadline != nil {
 		_ = setDeadline(time.Now().Add(30 * time.Second))
 	}
@@ -101,15 +55,19 @@ func (s *Server) handleRawStream(rw io.ReadWriter, setDeadline func(time.Time) e
 		_, _ = io.WriteString(rw, "ERR\n")
 		return
 	}
+	if onAuthed != nil {
+		onAuthed()
+	}
 	if _, err := io.WriteString(rw, "OK\n"); err != nil {
 		return
 	}
 
 	chunk := sharedProbePayload()
+	var echoBuf [1200]byte
 
 	for {
 		if setDeadline != nil {
-			_ = setDeadline(time.Now().Add(20 * time.Second))
+			_ = setDeadline(time.Now().Add(90 * time.Second))
 		}
 		line, err := br.ReadString('\n')
 		if err != nil {
@@ -121,8 +79,29 @@ func (s *Server) handleRawStream(rw io.ReadWriter, setDeadline func(time.Time) e
 		}
 		switch parts[0] {
 		case "PING":
-			if _, err := io.WriteString(rw, "PONG\n"); err != nil {
-				return
+			if len(parts) >= 2 {
+				n, perr := strconv.Atoi(parts[1])
+				if perr != nil || n < 0 || n > len(echoBuf) {
+					_, _ = io.WriteString(rw, "ERR\n")
+					return
+				}
+				if n > 0 {
+					if _, err := io.ReadFull(br, echoBuf[:n]); err != nil {
+						return
+					}
+				}
+				if _, err := fmt.Fprintf(rw, "PONG %d\n", n); err != nil {
+					return
+				}
+				if n > 0 {
+					if _, err := rw.Write(echoBuf[:n]); err != nil {
+						return
+					}
+				}
+			} else {
+				if _, err := io.WriteString(rw, "PONG\n"); err != nil {
+					return
+				}
 			}
 		case "DOWN":
 			var reqBytes int64 = 2 * 1024 * 1024
@@ -191,4 +170,26 @@ func ParsePMTUAck(buf []byte) (seq uint32, echoedLen int, ok bool) {
 		return 0, 0, false
 	}
 	return binary.BigEndian.Uint32(buf[4:8]), int(binary.BigEndian.Uint16(buf[8:10])), true
+}
+
+// BuildDatagramPing creates a QUIC unreliable datagram probe packet (magic + seq + padding).
+func BuildDatagramPing(seq uint32, payloadLen int) []byte {
+	if payloadLen < 16 {
+		payloadLen = 16
+	}
+	if payloadLen > 1200 {
+		payloadLen = 1200
+	}
+	buf := make([]byte, payloadLen)
+	copy(buf[:4], DatagramReqMagic[:])
+	binary.BigEndian.PutUint32(buf[4:8], seq)
+	return buf
+}
+
+// ParseDatagramAck parses a QUIC datagram echo returned by the peer server.
+func ParseDatagramAck(buf []byte) (seq uint32, ok bool) {
+	if len(buf) < 8 || !bytes.Equal(buf[:4], DatagramAckMagic[:]) {
+		return 0, false
+	}
+	return binary.BigEndian.Uint32(buf[4:8]), true
 }

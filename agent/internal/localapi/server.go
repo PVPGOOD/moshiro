@@ -42,6 +42,9 @@ type ConfigView struct {
 	ProbePort              int      `json:"probe_port"`
 	Protocols              []string `json:"protocols"`
 	HeartbeatSec           int      `json:"heartbeat_sec"`
+	TelemetrySampleSec     int      `json:"telemetry_sample_sec,omitempty"`
+	TelemetryReportSec     int      `json:"telemetry_report_sec,omitempty"`
+	LightReportSec         int      `json:"light_report_sec,omitempty"`
 	MaxBandwidthMB         int      `json:"max_bandwidth_mb"`
 	MaxConcurrency         int      `json:"max_concurrency"`
 	AutoUpdate             bool     `json:"auto_update"`
