@@ -260,6 +260,7 @@ func (c *Console) Mount(api *http.ServeMux) {
 		httpx.Endpoint{Method: "POST", Path: "/api/v1/admin/update/resume", Policy: httpx.Policy{Role: adminRole, RateLimit: httpx.RateWrite}, Handler: c.downloadUpdate},
 		httpx.Endpoint{Method: "POST", Path: "/api/v1/admin/update/cancel", Policy: httpx.Policy{Role: adminRole, RateLimit: httpx.RateWrite}, Handler: c.cancelUpdate},
 		httpx.Endpoint{Method: "POST", Path: "/api/v1/admin/update/agents-pause", Policy: httpx.Policy{Role: adminRole, RateLimit: httpx.RateWrite}, Handler: c.setAgentsPaused},
+		httpx.Endpoint{Method: "POST", Path: "/api/v1/admin/update/container-policy", Policy: httpx.Policy{Role: adminRole, RateLimit: httpx.RateWrite}, Handler: c.setContainerPolicy},
 		httpx.Endpoint{Method: "POST", Path: "/api/v1/admin/update/rollback", Policy: httpx.Policy{Role: adminRole, RateLimit: httpx.RateWrite, StepUp: true, Sensitive: &httpx.Sensitive{Label: "版本回滚", Tone: "danger"}}, Handler: c.rollbackUpdate},
 		httpx.Endpoint{Method: "GET", Path: "/api/v1/admin/traffic/summary", Policy: httpx.Policy{Role: adminRole}, Handler: c.trafficSummary},
 		httpx.Endpoint{Method: "GET", Path: "/api/v1/admin/traffic/paths", Policy: httpx.Policy{Role: adminRole}, Handler: c.trafficPaths},

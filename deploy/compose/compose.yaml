@@ -1,6 +1,6 @@
 services:
   backend:
-    image: ghcr.io/pvpgood/moshiro-backend:${MOSHIRO_VERSION:-latest}
+    image: ${MOSHIRO_IMAGE_PREFIX:-}ghcr.io/pvpgood/moshiro-backend:${MOSHIRO_VERSION:-latest}
     container_name: moshiro-backend
     restart: unless-stopped
     ports:
@@ -27,7 +27,7 @@ services:
       - /app/web/admin
 
   agent:
-    image: ghcr.io/pvpgood/moshiro-agent:${MOSHIRO_VERSION:-latest}
+    image: ${MOSHIRO_IMAGE_PREFIX:-}ghcr.io/pvpgood/moshiro-agent:${MOSHIRO_VERSION:-latest}
     container_name: moshiro-agent
     profiles: ["agent"]
     restart: on-failure

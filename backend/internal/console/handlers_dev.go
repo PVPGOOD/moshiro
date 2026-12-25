@@ -396,6 +396,21 @@ func (c *Console) buildMCPServer() *mcp.Server {
 				return snap, nil
 			},
 		},
+		mcp.Tool{
+			Name:        "update_container_policy",
+			Description: "配置更新加速镜像（GitHub 镜像 gh.qwq.lu 与容器镜像 docker.qwq.lu）及容器拉取策略（auto / mirror / direct）",
+			Scope:       apikey.ScopeUpdateWrite,
+			Group:       "update",
+			GroupLabel:  "更新与回滚",
+			InputSchema: objSchema(map[string]any{
+				"policy":        map[string]any{"type": "string", "description": "auto / mirror / direct"},
+				"mirror":        map[string]any{"type": "string", "description": "可选，容器加速镜像域名，默认 docker.qwq.lu"},
+				"github_mirror": map[string]any{"type": "string", "description": "可选，GitHub 更新镜像前缀，默认 https://gh.qwq.lu/，填 off 关闭"},
+			}),
+			Call: func(_ context.Context, _ apikey.Key, args map[string]any) (any, error) {
+				return c.updater.SetContainerPolicy(strArg(args, "policy", "auto"), strArg(args, "mirror", ""), strArg(args, "github_mirror", ""))
+			},
+		},
 
 		// 通知联动
 		mcp.Tool{

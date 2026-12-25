@@ -24,7 +24,7 @@ docker compose -f deploy/compose/compose.yaml up -d
 docker compose -f deploy/compose/compose.yaml --profile agent up -d
 ```
 
-可通过环境变量 `MOSHIRO_VERSION` 指定镜像版本，通过 `MOSHIRO_BACKEND_URL` 指定 Agent 连接的 Backend 地址。
+可通过环境变量 `MOSHIRO_VERSION` 指定镜像版本、`MOSHIRO_BACKEND_URL` 指定 Agent 连接的 Backend 地址，弱网环境可设置 `MOSHIRO_IMAGE_PREFIX=docker.qwq.lu/` 通过镜像加速源拉取 Backend 与 Agent 镜像。
 
 Compose 默认创建启用 IPv4 和 IPv6 的 `moshiro` 网络；Agent 上报公网 IPv6 仍需要宿主机支持 IPv6 出站连接。
 
@@ -48,6 +48,7 @@ Quadlet 使用启用 IPv4 和 IPv6 的 Podman 网络。Agent 上报公网 IPv6 �
 - **静默自动更新**：每 5 分钟自动检查镜像更新、拉取并重启（失败由 Podman 自动回滚）。
 - **后台秒级触发与实时进度**：在管理端点击 **立即更新**（或通过 MCP 调用 `update_apply`）时，Backend 会写入 `/data/.podman-update-trigger`（零特权、无需挂载 Podman socket）；宿主机 `moshiro-auto-update.path` 立即启动 `moshiro-auto-update.sh`：
   - 优先探测 `python3` 并调用 `moshiro-auto-update.py`（在 PTY 下执行 `podman pull`，实时解析层下载字节进度回传管理端）；若宿主机未安装 `python3`，自动回落到内置纯 POSIX `sh` 兜底实现（支持阶段进度、超时与回滚）；
+  - **支持 `docker.qwq.lu` 容器镜像兜底与切换**：同时覆盖 `moshiro-backend` 与 `moshiro-agent`，支持在管理端或 MCP（`update_container_policy`）切换 `直连优先 + 镜像兜底`（默认）、`镜像优先 + 直连兜底` 或 `仅直连官方源`（拉取加速源镜像后自动 tag 回官方镜像名）；
   - 通过 `podman unshare` 原子写回状态与日志（彻底规避 rootless Podman subuid 权限问题）；
   - 更新前自动备份上一版本镜像标签，遇到拉取失败、启动异常或超过 **10 分钟**未完成时自动取消触发并强制回退至上一版本；
   - 完整执行日志写入 `/data/.podman-update.log`，可在管理端与 MCP（`update_logs`）直接排查，卡住时亦可通过管理端或 MCP（`update_cancel`）随时取消触发。

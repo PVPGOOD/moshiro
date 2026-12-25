@@ -30,11 +30,13 @@ TRIGGER_FILE = ".podman-update-trigger"
 CANCEL_FILE = ".podman-update-cancel"
 STATUS_FILE = ".podman-update-status.json"
 ROLLBACK_FILE = ".podman-rollback.json"
+POLICY_FILE = ".podman-update-policy.json"
 LOG_FILE = ".podman-update.log"
 
 DEFAULT_TIMEOUT_SEC = 600
+DEFAULT_IMAGE_MIRROR = "docker.qwq.lu"
 MAX_LOG_BYTES = 128 * 1024
-PULL_RETRIES = 3
+PULL_RETRIES = 2
 HEALTH_VERIFY_SEC = 10
 
 ANSI_RE = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]|\x1b\][^\x07]*\x07")
@@ -390,6 +392,74 @@ def is_transient_registry_error(output: str) -> bool:
     )
 
 
+def normalize_mirror(raw: str | None) -> str:
+    val = (raw or "").strip()
+    if not val:
+        return DEFAULT_IMAGE_MIRROR
+    if val.lower() in ("off", "none", "disabled"):
+        return ""
+    for prefix in ("https://", "http://"):
+        if val.startswith(prefix):
+            val = val[len(prefix) :]
+    return val.strip("/")
+
+
+def normalize_policy(raw: str | None) -> str:
+    val = (raw or "").strip().lower()
+    if val in ("auto", "mirror", "direct"):
+        return val
+    return "auto"
+
+
+def build_pull_candidates(image: str, policy: str, mirror: str) -> list[tuple[str, str]]:
+    """Return ordered list of (source_kind, image_ref) candidates for pulling."""
+    mirror_host = normalize_mirror(mirror)
+    mirror_ref = ""
+    if mirror_host and not image.startswith(mirror_host + "/"):
+        mirror_ref = f"{mirror_host}/{image}"
+    if policy == "direct" or not mirror_ref:
+        return [("direct", image)]
+    if policy == "mirror":
+        return [("mirror", mirror_ref), ("direct", image)]
+    return [("direct", image), ("mirror", mirror_ref)]
+
+
+def pull_image_with_fallback(
+    image: str,
+    policy: str,
+    mirror: str,
+    deadline_mono: float,
+    vol: VolumeIO,
+    triggered_at: dt.datetime | None,
+    logger: UpdateLogger,
+    on_progress: Any,
+) -> tuple[bool, str]:
+    candidates = build_pull_candidates(image, policy, mirror)
+    last_err = ""
+    for idx, (source_kind, pull_ref) in enumerate(candidates):
+        if idx > 0:
+            logger.log("WARN", f"主源拉取失败，自动切换{'加速镜像' if source_kind == 'mirror' else '官方直连'}兜底: {pull_ref}")
+        ok, err = pull_image_with_pty(pull_ref, deadline_mono, vol, triggered_at, logger, on_progress)
+        if ok:
+            if source_kind == "mirror" and pull_ref != image:
+                tag_res = subprocess.run(
+                    ["podman", "tag", pull_ref, image],
+                    capture_output=True,
+                    text=True,
+                    timeout=20,
+                    check=False,
+                )
+                if tag_res.returncode != 0:
+                    tag_err = (tag_res.stderr or tag_res.stdout).strip()
+                    last_err = f"镜像打标失败 ({pull_ref} -> {image}): {tag_err}"
+                    logger.log("ERROR", last_err)
+                    continue
+                logger.log("INFO", f"已通过镜像源拉取并映射 {pull_ref} -> {image}")
+            return True, ""
+        last_err = err
+    return False, last_err
+
+
 def pull_image_with_pty(
     image: str,
     deadline_mono: float,
@@ -642,9 +712,16 @@ def run() -> int:
 
     start_utc = utc_now()
     trig = vol.read_json(TRIGGER_FILE) or {}
+    pol_cfg = vol.read_json(POLICY_FILE) or {}
     action = str(trig.get("action") or "apply").strip().lower()
     from_version = str(trig.get("from_version") or "").strip()
     target_version = str(trig.get("target_version") or "").strip()
+    pull_policy = normalize_policy(
+        trig.get("pull_policy") or pol_cfg.get("policy") or os.environ.get("MOSHIRO_CONTAINER_PULL_POLICY")
+    )
+    image_mirror = normalize_mirror(
+        trig.get("image_mirror") or pol_cfg.get("mirror") or os.environ.get("MOSHIRO_CONTAINER_MIRROR")
+    )
     triggered_at = parse_iso(trig.get("triggered_at")) or start_utc
     deadline_utc = parse_iso(trig.get("deadline_at")) or (start_utc + dt.timedelta(seconds=DEFAULT_TIMEOUT_SEC))
     max_deadline = start_utc + dt.timedelta(seconds=DEFAULT_TIMEOUT_SEC)
@@ -754,7 +831,9 @@ def run() -> int:
                     has_backup=True,
                 )
 
-            ok, err = pull_image_with_pty(img_name, deadline_mono, vol, triggered_at, logger, report_pull)
+            ok, err = pull_image_with_fallback(
+                img_name, pull_policy, image_mirror, deadline_mono, vol, triggered_at, logger, report_pull
+            )
             if not ok:
                 raise RuntimeError(f"拉取镜像 {img_name} 失败: {err}")
 

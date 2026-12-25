@@ -287,7 +287,7 @@ func newStaticHandler(resolveDir func() string, spaFallback bool) http.Handler {
 		}
 		clean := path.Clean("/" + r.URL.Path)
 		if clean == "/" {
-			w.Header().Set("Cache-Control", "no-cache")
+			w.Header().Set("Cache-Control", "no-store, no-cache, must-revalidate")
 			http.ServeFile(w, r, filepath.Join(dir, "index.html"))
 			return
 		}
@@ -304,7 +304,7 @@ func newStaticHandler(resolveDir func() string, spaFallback bool) http.Handler {
 			if strings.HasPrefix(clean, "/assets/") {
 				w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
 			} else if strings.HasSuffix(clean, ".html") {
-				w.Header().Set("Cache-Control", "no-cache")
+				w.Header().Set("Cache-Control", "no-store, no-cache, must-revalidate")
 			}
 			http.ServeFile(w, r, absTarget)
 			return
@@ -312,7 +312,7 @@ func newStaticHandler(resolveDir func() string, spaFallback bool) http.Handler {
 		if spaFallback && !strings.HasPrefix(clean, "/assets/") {
 			indexPath := filepath.Join(dir, "index.html")
 			if _, idxErr := os.Stat(indexPath); idxErr == nil {
-				w.Header().Set("Cache-Control", "no-cache")
+				w.Header().Set("Cache-Control", "no-store, no-cache, must-revalidate")
 				http.ServeFile(w, r, indexPath)
 				return
 			}

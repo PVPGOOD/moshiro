@@ -111,6 +111,27 @@ func (c *Console) setAgentsPaused(r *http.Request) (httpx.Result, error) {
 	return httpx.OK(snap), nil
 }
 
+func (c *Console) setContainerPolicy(r *http.Request) (httpx.Result, error) {
+	actor, err := c.requireAdminActor(r.Context())
+	if err != nil {
+		return httpx.Result{}, err
+	}
+	var input struct {
+		Policy       string `json:"policy"`
+		Mirror       string `json:"mirror"`
+		GithubMirror string `json:"github_mirror"`
+	}
+	if err := httpx.DecodeJSON(r, &input, 1024); err != nil {
+		return httpx.Result{}, err
+	}
+	snap, err := c.updater.SetContainerPolicy(input.Policy, input.Mirror, input.GithubMirror)
+	if err != nil {
+		return httpx.Result{}, httpx.NewError(http.StatusBadRequest, "invalid_container_policy")
+	}
+	_ = c.audit.Record(r.Context(), nil, auditEvent{Action: "container_policy_updated", Actor: actor.Username, Detail: snap.ContainerPullPolicy})
+	return httpx.OK(snap), nil
+}
+
 func (c *Console) rollbackUpdate(r *http.Request) (httpx.Result, error) {
 	actor, err := c.requireAdminActor(r.Context())
 	if err != nil {
