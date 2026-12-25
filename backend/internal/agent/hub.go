@@ -112,6 +112,7 @@ type Hub struct {
 	mu               sync.RWMutex
 	conns            map[int64]*agentConn
 	diagWaiters      map[string]chan DiagResult
+	diagEventSubs    map[string]chan DiagEvent
 	runningTasks     map[int64]bool
 	runningDiagTasks map[int64]bool
 
@@ -129,6 +130,7 @@ func NewHub(svc *Service, isUpdatePaused func() bool) *Hub {
 		isUpdatePaused:   isUpdatePaused,
 		conns:            make(map[int64]*agentConn),
 		diagWaiters:      make(map[string]chan DiagResult),
+		diagEventSubs:    make(map[string]chan DiagEvent),
 		runningTasks:     make(map[int64]bool),
 		runningDiagTasks: make(map[int64]bool),
 		displaySubs:      make(map[chan struct{}]struct{}),
@@ -464,6 +466,9 @@ func (h *Hub) StartScheduler(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case now := <-ticker.C:
+			if h.svc.SweepExpiredUninstalls(ctx) > 0 {
+				h.notifyDisplay()
+			}
 			diagTasks, err := h.svc.ListDueDiagTasks(ctx, now.UTC())
 			if err != nil {
 				continue
@@ -576,6 +581,10 @@ func (h *Hub) RunTask(ctx context.Context, taskID int64) (RunTaskResult, error) 
 // RunDiag dispatches an on-demand or scheduled diagnostic (http/dns/dot/doh/pmtu/ping/trace)
 // to an online Agent over WSS and synchronously awaits the structured result.
 func (h *Hub) RunDiag(ctx context.Context, nodeID int64, req DiagRunRequest) (DiagResult, error) {
+	return h.RunDiagStream(ctx, nodeID, req, nil)
+}
+
+func (h *Hub) RunDiagStream(ctx context.Context, nodeID int64, req DiagRunRequest, onEvent func(DiagEvent)) (DiagResult, error) {
 	kind, ok := normalizeDiagKind(req.Kind)
 	if !ok {
 		return DiagResult{}, ErrBadInput
@@ -628,12 +637,20 @@ func (h *Hub) RunDiag(ctx context.Context, nodeID int64, req DiagRunRequest) (Di
 	}
 
 	ch := make(chan DiagResult, 1)
+	var evCh chan DiagEvent
+	if onEvent != nil {
+		evCh = make(chan DiagEvent, 64)
+	}
 	h.mu.Lock()
 	h.diagWaiters[req.RequestID] = ch
+	if evCh != nil {
+		h.diagEventSubs[req.RequestID] = evCh
+	}
 	h.mu.Unlock()
 	defer func() {
 		h.mu.Lock()
 		delete(h.diagWaiters, req.RequestID)
+		delete(h.diagEventSubs, req.RequestID)
 		h.mu.Unlock()
 	}()
 
@@ -642,13 +659,27 @@ func (h *Hub) RunDiag(ctx context.Context, nodeID int64, req DiagRunRequest) (Di
 	}
 
 	waitDur := time.Duration(req.TimeoutSec+10) * time.Second
-	select {
-	case res := <-ch:
-		return res, nil
-	case <-time.After(waitDur):
-		return DiagResult{}, errors.New("agent diagnostic timeout")
-	case <-ctx.Done():
-		return DiagResult{}, ctx.Err()
+	timer := time.NewTimer(waitDur)
+	defer timer.Stop()
+	for {
+		select {
+		case ev := <-evCh:
+			onEvent(ev)
+		case res := <-ch:
+			for evCh != nil {
+				select {
+				case ev := <-evCh:
+					onEvent(ev)
+				default:
+					return res, nil
+				}
+			}
+			return res, nil
+		case <-timer.C:
+			return DiagResult{}, errors.New("agent diagnostic timeout")
+		case <-ctx.Done():
+			return DiagResult{}, ctx.Err()
+		}
 	}
 }
 
@@ -773,10 +804,36 @@ func (h *Hub) RunDiagTask(ctx context.Context, taskID int64) (DiagResult, error)
 	return h.RunDiag(ctx, t.AgentID, req)
 }
 
+func (h *Hub) TriggerUninstall(ctx context.Context, nodeID int64) (Node, bool, error) {
+	node, err := h.svc.BeginUninstall(ctx, nodeID)
+	if err != nil {
+		return Node{}, false, err
+	}
+	h.mu.RLock()
+	ac := h.conns[nodeID]
+	h.mu.RUnlock()
+	dispatched := false
+	if ac != nil {
+		if err := ac.writeEnvelope(ctx, "agent.uninstall", map[string]any{"node_id": nodeID}); err == nil {
+			dispatched = true
+		}
+	}
+	h.notifyDisplay()
+	if !dispatched {
+		// Node is offline; credential is already revoked and timeout sweeper will finalize removal.
+		return node, false, nil
+	}
+	return node, true, nil
+}
+
 func (h *Hub) HandleConnect(w http.ResponseWriter, r *http.Request) {
 	cred := extractBearer(r)
 	node, err := h.svc.VerifyCredential(r.Context(), cred)
 	if err != nil {
+		if errors.Is(err, ErrRevoked) {
+			http.Error(w, "agent revoked", http.StatusGone)
+			return
+		}
 		if errors.Is(err, ErrDisabled) {
 			http.Error(w, "agent disabled", http.StatusForbidden)
 			return
@@ -849,6 +906,10 @@ func (h *Hub) HandleConnect(w http.ResponseWriter, r *http.Request) {
 				_ = h.svc.RecordUpdateStatus(r.Context(), node.ID, p)
 				h.notifyDisplay()
 			}
+		case "agent.uninstalled":
+			_ = h.svc.FinalizeUninstall(context.Background(), node.ID)
+			h.notifyDisplay()
+			return
 		case "probe.light_batch":
 			var batch LightBatchPayload
 			if json.Unmarshal(env.Payload, &batch) == nil && len(batch.Samples) > 0 {
@@ -882,6 +943,19 @@ func (h *Hub) HandleConnect(w http.ResponseWriter, r *http.Request) {
 						"protocol":   rep.Protocol,
 						"direction":  rep.Direction,
 					})
+				}
+			}
+		case "diag.event":
+			var ev DiagEvent
+			if json.Unmarshal(env.Payload, &ev) == nil && ev.RequestID != "" {
+				h.mu.RLock()
+				evCh := h.diagEventSubs[ev.RequestID]
+				h.mu.RUnlock()
+				if evCh != nil {
+					select {
+					case evCh <- ev:
+					default:
+					}
 				}
 			}
 		case "diag.result":

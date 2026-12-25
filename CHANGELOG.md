@@ -4,6 +4,25 @@
 
 ## [Unreleased]
 
+## [v0.7.7] - 2026-12-26
+
+> 本版本全面打磨 MCP 工具（默认紧凑 JSONL 与完整 CRUD）、补齐 Agent 安装进度与无残留卸载状态机，并为即时诊断引入实时 SSE 流式回传与长超时保护。
+
+### 新增
+
+- **即时诊断实时 SSE 流**：Agent 在 Trace / Ping 执行期间经 WSS 实时上报 `diag.event`（逐跳 / 逐包），Backend 新增管理员鉴权的 `POST /api/v1/admin/agent-diag/stream`，管理端「单测与诊断」实时展示探测过程与「停止」按钮。
+- **Agent 安装进度上报状态机**：`agent_nodes`（migration `v13`）新增 `install_step`、`install_progress`、`install_message`、`install_error`、`install_deadline_at` 与独立的 `install_report_hash`；新增 `POST /api/v1/agent/install/{token}/status`（仅管理端口暴露，与一次性认领令牌隔离），支持 `preflight` / `downloading` / `installing` / `enrolling` / `starting` / `healthy` / `env_error` / `rolled_back` / `failed` / `timeout`（15 分钟超时兜底）并在 MCP 中直接可见。
+- **Agent 主动与被动无残留卸载**：新增 `agent/internal/uninstall` 统一清理包与 `moshiro-agent uninstall` 子命令；Backend 新增 `POST /api/v1/admin/agents/{id}/uninstall` 与 MCP `agents_uninstall`（进入 `uninstalling`、立即吊销凭据返回 `HTTP 410`、下发远程卸载并在 2 分钟超时后自动清理）；Agent 收到 `410` 或连续 2 次 `401` 时自动执行无残留自清理退出，避免僵尸节点与二次部署残留冲突。
+- **MCP 工具补齐与 JSONL 输出**：MCP 工具默认返回紧凑 JSONL（列表逐行 JSON、单对象单行，支持 `format: "json"` 美化）；剥离前端专用字典与 `recent_ticks` 冗余；新增 `agents_delete`、`agents_uninstall`、`agents_task_update`、`agents_task_delete`；`agents_task_create` 透传 `ip_family` / `light_enabled` / `bulk_enabled`；`agents_results_list` 支持 `attempt_id` 过滤，`agents_list` / `agents_overview` 支持 `name` 过滤，`update_logs` 支持 `level` 过滤。
+
+### 优化
+
+- **Quadlet 更新日志实时刷盘**：`moshiro-auto-update.py` 在 `WARN` / `ERROR` 时立刻刷盘、`INFO` 每 2 秒节流刷盘至 `.podman-update.log`，排查拉取重试与镜像切换无需再单独查 `journalctl`。
+
+### 修复
+
+- **修复管理端即时诊断 8 秒超时误报「连接失败」**：`web/admin/src/api.ts` 支持按接口配置 `timeoutMs`（即时诊断与单测运行提升至 `65s`，`checkUpdate` 提升至 `35s`），并区分 `TimeoutError` / `AbortError` 明确提示「请求超时，请稍后重试。」。
+
 ## [v0.7.6] - 2026-12-26
 
 > 本版本将容器拉取默认策略调整为加速镜像优先（`docker.qwq.lu`），并修复更新检查取消误报失败、更新说明空白、前端版本硬编码与镜像配置表单样式问题。

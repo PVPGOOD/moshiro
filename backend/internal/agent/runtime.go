@@ -106,6 +106,9 @@ func (s *Service) RecordHello(ctx context.Context, id int64, p HelloPayload) err
 						WHEN ? = 'container' AND update_state = 'failed' THEN '容器模式由宿主机自动更新管理'
 						ELSE update_message
 					END,
+					install_step = 'healthy', install_progress = 100, install_message = '节点已上线就绪', install_error = '',
+					install_updated_at = ?, install_deadline_at = '',
+					install_report_hash = '', install_report_expires_at = '',
 					telemetry_json = ?, last_heartbeat_at = ?, updated_at = ?
 				WHERE id = ?
 			`, ver, strings.TrimSpace(p.Commit), strings.TrimSpace(p.BuildTime),
@@ -116,6 +119,7 @@ func (s *Service) RecordHello(ctx context.Context, id int64, p HelloPayload) err
 				ver, ver, rtMode,
 				ver, ver, rtMode,
 				ver, ver, rtMode,
+				nowStr,
 				string(b), nowStr, nowStr, id)
 			return err
 		}
@@ -144,6 +148,9 @@ func (s *Service) RecordHello(ctx context.Context, id int64, p HelloPayload) err
 				WHEN ? = 'container' AND update_state = 'failed' THEN '容器模式由宿主机自动更新管理'
 				ELSE update_message
 			END,
+			install_step = 'healthy', install_progress = 100, install_message = '节点已上线就绪', install_error = '',
+			install_updated_at = ?, install_deadline_at = '',
+			install_report_hash = '', install_report_expires_at = '',
 			last_heartbeat_at = ?, updated_at = ?
 		WHERE id = ?
 	`, ver, strings.TrimSpace(p.Commit), strings.TrimSpace(p.BuildTime),
@@ -154,6 +161,7 @@ func (s *Service) RecordHello(ctx context.Context, id int64, p HelloPayload) err
 		ver, ver, rtMode,
 		ver, ver, rtMode,
 		ver, ver, rtMode,
+		nowStr,
 		nowStr, nowStr, id)
 	return err
 }
@@ -481,6 +489,12 @@ func (s *Service) GetAdminOverview(ctx context.Context, latestReleaseTag string)
 			UpdateState:          n.UpdateState,
 			UpdateStateLabel:     n.UpdateStateLabel,
 			UpdateStateTone:      n.UpdateStateTone,
+			InstallStep:          n.InstallStep,
+			InstallStepLabel:     n.InstallStepLabel,
+			InstallStepTone:      n.InstallStepTone,
+			InstallProgress:      n.InstallProgress,
+			InstallMessage:       n.InstallMessage,
+			InstallError:         n.InstallError,
 			PublicIPv4:           n.PublicIPv4,
 			PublicIPv6:           n.PublicIPv6,
 			ProbePort:            n.ProbePort,

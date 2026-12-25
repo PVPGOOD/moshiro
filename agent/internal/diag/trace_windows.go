@@ -11,7 +11,11 @@ import (
 
 // executeTrace probes TTL 1..maxHops concurrently in waves using Windows iphlpapi.dll
 // (no Administrator privileges required) while recording ECMP multi-path replies.
-func executeTrace(ctx context.Context, targetIP net.IP, _ string, _ int, maxHops, queries int) (*TraceResult, error) {
+func executeTrace(ctx context.Context, targetIP net.IP, protocol string, port, maxHops, queries int) (*TraceResult, error) {
+	return executeTraceStream(ctx, targetIP, protocol, port, maxHops, queries, nil)
+}
+
+func executeTraceStream(ctx context.Context, targetIP net.IP, _ string, _ int, maxHops, queries int, onHop func(TraceHop)) (*TraceResult, error) {
 	hops := make([]TraceHop, maxHops)
 	reachedHop := 0
 	var mu sync.Mutex
@@ -43,12 +47,16 @@ func executeTrace(ctx context.Context, targetIP net.IP, _ string, _ int, maxHops
 						}
 					}
 				}
+				hop := finalizeHopMulti(curTTL, queries, samples)
 				mu.Lock()
-				hops[curTTL-1] = finalizeHopMulti(curTTL, queries, samples)
+				hops[curTTL-1] = hop
 				if reached && (reachedHop == 0 || curTTL < reachedHop) {
 					reachedHop = curTTL
 				}
 				mu.Unlock()
+				if onHop != nil {
+					onHop(hop)
+				}
 			}()
 		}
 		wg.Wait()

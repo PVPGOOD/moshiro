@@ -122,6 +122,7 @@ type ProbeReport struct {
 
 type ProbeQuery struct {
 	TaskID         int64
+	AttemptID      string
 	Protocol       string
 	Direction      string
 	SinceHours     int
@@ -405,6 +406,10 @@ func (s *Service) ListProbeResults(ctx context.Context, q ProbeQuery) ([]ProbeRe
 	if q.TaskID > 0 {
 		query += ` AND task_id = ?`
 		args = append(args, q.TaskID)
+	}
+	if aid := strings.TrimSpace(q.AttemptID); aid != "" {
+		query += ` AND attempt_id = ?`
+		args = append(args, aid)
 	}
 	if p := strings.ToLower(strings.TrimSpace(q.Protocol)); p != "" && p != ProtocolAll && p != ProtocolTCPQUIC {
 		query += ` AND protocol = ?`

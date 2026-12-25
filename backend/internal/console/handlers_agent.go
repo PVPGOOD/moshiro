@@ -88,6 +88,29 @@ func (c *Console) agentInstallScript(w http.ResponseWriter, r *http.Request) {
 	_, _ = w.Write([]byte(agent.RenderShellScriptWithMirror(origin, token, ghMirror)))
 }
 
+func (c *Console) agentInstallStatus(w http.ResponseWriter, r *http.Request) {
+	token := strings.TrimSpace(r.PathValue("token"))
+	var input agent.InstallStatusInput
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1024)).Decode(&input); err != nil {
+		w.WriteHeader(http.StatusBadRequest)
+		return
+	}
+	if err := c.agents.RecordInstallStatus(r.Context(), token, input); err != nil {
+		switch {
+		case errors.Is(err, agent.ErrInvalidToken):
+			w.WriteHeader(http.StatusNotFound)
+		case errors.Is(err, agent.ErrBadInput):
+			w.WriteHeader(http.StatusBadRequest)
+		case errors.Is(err, agent.ErrDisabled):
+			w.WriteHeader(http.StatusForbidden)
+		default:
+			w.WriteHeader(http.StatusInternalServerError)
+		}
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
 func (c *Console) enrollAgent(r *http.Request) (httpx.Result, error) {
 	var input agent.EnrollInput
 	if err := httpx.DecodeJSON(r, &input, 4096); err != nil {
@@ -487,6 +510,26 @@ func (c *Console) rotateAgentToken(r *http.Request) (httpx.Result, error) {
 	return httpx.OK(created), nil
 }
 
+func (c *Console) uninstallAgent(r *http.Request) (httpx.Result, error) {
+	actor, err := c.requireAdminActor(r.Context())
+	if err != nil {
+		return httpx.Result{}, err
+	}
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil || id <= 0 {
+		return httpx.Result{}, httpx.NewError(http.StatusBadRequest, "invalid_request")
+	}
+	node, dispatched, err := c.agentHub.TriggerUninstall(r.Context(), id)
+	if err != nil {
+		if errors.Is(err, agent.ErrNotFound) {
+			return httpx.Result{}, httpx.NewError(http.StatusNotFound, "not_found")
+		}
+		return httpx.Result{}, err
+	}
+	_ = c.audit.Record(r.Context(), nil, auditEvent{Action: "agent_uninstall_requested", Actor: actor.Username, Target: node.Name})
+	return httpx.OK(map[string]any{"status": "uninstalling", "dispatched": dispatched, "node": node}), nil
+}
+
 func (c *Console) deleteAgent(r *http.Request) (httpx.Result, error) {
 	actor, err := c.requireAdminActor(r.Context())
 	if err != nil {
@@ -702,6 +745,91 @@ func (c *Console) getDisplayDiagTaskHistory(r *http.Request) (httpx.Result, erro
 		return httpx.Result{}, err
 	}
 	return httpx.OK(hist), nil
+}
+
+func (c *Console) streamAgentDiag(w http.ResponseWriter, r *http.Request) {
+	p, ok, err := c.Authenticate(r)
+	if err != nil {
+		w.Header().Set("Content-Type", "application/json; charset=utf-8")
+		w.WriteHeader(http.StatusInternalServerError)
+		_, _ = w.Write([]byte(`{"status":"internal_error","message":"服务异常，请稍后重试。"}`))
+		return
+	}
+	if !ok {
+		w.Header().Set("Content-Type", "application/json; charset=utf-8")
+		w.WriteHeader(http.StatusUnauthorized)
+		_, _ = w.Write([]byte(`{"status":"authentication_required","message":"会话已结束，请重新登录。"}`))
+		return
+	}
+	if p.Role != adminRole {
+		w.Header().Set("Content-Type", "application/json; charset=utf-8")
+		w.WriteHeader(http.StatusForbidden)
+		_, _ = w.Write([]byte(`{"status":"administrator_required","message":"需要管理员权限。"}`))
+		return
+	}
+	actor, err := c.members.Get(r.Context(), p.ID)
+	if err != nil {
+		w.Header().Set("Content-Type", "application/json; charset=utf-8")
+		w.WriteHeader(http.StatusUnauthorized)
+		_, _ = w.Write([]byte(`{"status":"authentication_required","message":"会话已结束，请重新登录。"}`))
+		return
+	}
+	var req agent.DiagRunRequest
+	if err := httpx.DecodeJSON(r, &req, 4096); err != nil {
+		w.Header().Set("Content-Type", "application/json; charset=utf-8")
+		w.WriteHeader(http.StatusBadRequest)
+		_, _ = w.Write([]byte(`{"status":"invalid_request","message":"请求参数无效。"}`))
+		return
+	}
+	if req.AgentID <= 0 {
+		w.Header().Set("Content-Type", "application/json; charset=utf-8")
+		w.WriteHeader(http.StatusBadRequest)
+		_, _ = w.Write([]byte(`{"status":"invalid_request","message":"请选择执行节点。"}`))
+		return
+	}
+
+	w.Header().Set("Content-Type", "text/event-stream; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-cache, no-store")
+	w.Header().Set("Connection", "keep-alive")
+	w.Header().Set("X-Accel-Buffering", "no")
+	rc := http.NewResponseController(w)
+	send := func(event string, payload any) {
+		raw, merr := json.Marshal(payload)
+		if merr != nil {
+			return
+		}
+		_, _ = fmt.Fprintf(w, "event: %s\ndata: %s\n\n", event, raw)
+		_ = rc.Flush()
+	}
+
+	send("start", map[string]any{"kind": req.Kind, "message": "正在下发诊断指令…"})
+	res, runErr := c.agentHub.RunDiagStream(r.Context(), req.AgentID, req, func(ev agent.DiagEvent) {
+		switch ev.Stage {
+		case "hop", "ping", "start":
+			send(ev.Stage, ev)
+		}
+	})
+	if runErr != nil {
+		if r.Context().Err() != nil {
+			return
+		}
+		msg := "诊断执行失败，请稍后重试。"
+		switch {
+		case errors.Is(runErr, agent.ErrOffline):
+			msg = "目标节点当前离线。"
+		case errors.Is(runErr, agent.ErrBadInput):
+			msg = "诊断参数无效。"
+		}
+		send("error", map[string]string{"message": msg})
+		return
+	}
+	_ = c.audit.Record(r.Context(), nil, auditEvent{
+		Action: "agent_diag_run",
+		Actor:  actor.Username,
+		Target: res.Kind + ":" + res.Target,
+		Detail: res.AgentName,
+	})
+	send("result", res)
 }
 
 func (c *Console) runAgentDiag(r *http.Request) (httpx.Result, error) {

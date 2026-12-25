@@ -274,6 +274,7 @@ class UpdateLogger:
     def __init__(self, vol: VolumeIO) -> None:
         self.vol = vol
         self.lines: list[str] = []
+        self._last_flush = 0.0
         existing = vol.read_bytes(LOG_FILE)
         if existing:
             text = existing.decode("utf-8", errors="replace")
@@ -283,9 +284,16 @@ class UpdateLogger:
         clean = strip_ansi(message).replace("\r", " ").replace("\n", " ").strip()
         if not clean:
             return
-        entry = f"[{iso_utc()}] [host] [{level.upper()}] {clean}"
+        lvl = level.upper()
+        entry = f"[{iso_utc()}] [host] [{lvl}] {clean}"
         self.lines.append(entry)
         print(entry, flush=True)
+        now = time.monotonic()
+        if lvl in ("WARN", "ERROR") or (now - self._last_flush >= 2.0):
+            try:
+                self.flush()
+            except Exception:
+                pass
 
     def flush(self) -> None:
         payload = ("\n".join(self.lines[-400:]) + "\n").encode("utf-8")
@@ -295,6 +303,7 @@ class UpdateLogger:
             if nl >= 0:
                 payload = payload[nl + 1 :]
         self.vol.write_bytes(LOG_FILE, payload)
+        self._last_flush = time.monotonic()
 
 
 class CancelledError(Exception):

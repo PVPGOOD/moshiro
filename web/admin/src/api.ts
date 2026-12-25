@@ -722,11 +722,15 @@ class ApiError extends Error {
 }
 
 export function errorMessage(error: unknown) {
-  return error instanceof ApiError ? error.message : '连接失败，请重试。'
+  if (error instanceof ApiError) return error.message
+  if (error instanceof DOMException && (error.name === 'TimeoutError' || error.name === 'AbortError')) {
+    return '请求超时，请稍后重试。'
+  }
+  return '连接失败，请重试。'
 }
 
-async function request<T>(path: string, options: { method?: string; body?: unknown; signal?: AbortSignal } = {}) {
-  const timeout = AbortSignal.timeout(8000)
+async function request<T>(path: string, options: { method?: string; body?: unknown; signal?: AbortSignal; timeoutMs?: number } = {}) {
+  const timeout = AbortSignal.timeout(options.timeoutMs ?? 8000)
   const response = await fetch(`/api/v1/${path}`, {
     method: options.method,
     headers: options.body === undefined ? undefined : { 'Content-Type': 'application/json' },
@@ -761,6 +765,74 @@ export type CreateMemberPayload = Credentials & {
   role: Role
 }
 
+export type DiagStreamPingSample = {
+  seq: number
+  ok: boolean
+  rtt_ms?: number
+  ttl?: number
+  mode?: string
+}
+
+export type DiagStreamEvent =
+  | { event: 'start'; data: { kind?: string; target_ip?: string; ip_family?: string; message?: string } }
+  | { event: 'hop'; data: { target_ip?: string; ip_family?: string; hop: Record<string, unknown> } }
+  | { event: 'ping'; data: { target_ip?: string; ip_family?: string; ping: DiagStreamPingSample } }
+  | { event: 'result'; data: DiagResult }
+  | { event: 'error'; data: { message: string } }
+
+async function streamAgentDiag(body: DiagRunRequest, options: { signal?: AbortSignal; onEvent: (ev: DiagStreamEvent) => void }): Promise<DiagResult | null> {
+  const timeout = AbortSignal.timeout(65000)
+  const signal = options.signal ? AbortSignal.any([timeout, options.signal]) : timeout
+  const response = await fetch('/api/v1/admin/agent-diag/stream', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream' },
+    credentials: 'same-origin',
+    body: JSON.stringify(body),
+    signal,
+  })
+  if (!response.ok || !response.body) {
+    const data = await response.json().catch(() => null)
+    throw new ApiError(response.status, data?.message)
+  }
+  const reader = response.body.getReader()
+  const decoder = new TextDecoder()
+  let buf = ''
+  let finalResult: DiagResult | null = null
+  const dispatch = (block: string) => {
+    let eventName = 'message'
+    const dataLines: string[] = []
+    for (const line of block.split(/\r?\n/)) {
+      if (line.startsWith('event:')) eventName = line.slice(6).trim()
+      else if (line.startsWith('data:')) dataLines.push(line.slice(5).trim())
+    }
+    if (dataLines.length === 0) return
+    let parsed: unknown
+    try {
+      parsed = JSON.parse(dataLines.join('\n'))
+    } catch {
+      return
+    }
+    if (eventName === 'start' || eventName === 'hop' || eventName === 'ping' || eventName === 'result' || eventName === 'error') {
+      options.onEvent({ event: eventName, data: parsed } as DiagStreamEvent)
+      if (eventName === 'result') finalResult = parsed as DiagResult
+    }
+  }
+  while (true) {
+    const { value, done } = await reader.read()
+    if (done) break
+    buf += decoder.decode(value, { stream: true })
+    let idx = buf.indexOf('\n\n')
+    while (idx >= 0) {
+      const block = buf.slice(0, idx)
+      buf = buf.slice(idx + 2)
+      dispatch(block)
+      idx = buf.indexOf('\n\n')
+    }
+  }
+  if (buf.trim()) dispatch(buf)
+  return finalResult
+}
+
 export const api = {
   systemStatus: (signal?: AbortSignal) => request<{ state: SystemState }>('auth/status', { signal }),
   initialize: (body: InitializePayload) => request<Member>('auth/initialize', { method: 'POST', body }),
@@ -776,7 +848,7 @@ export const api = {
   updateStatus: (signal?: AbortSignal) => request<UpdateSnapshot>('admin/update', { signal }),
   updateLogs: (limit = 200, signal?: AbortSignal) =>
     request<UpdateLogsResponse>(`admin/update/logs?limit=${limit}`, { signal }),
-  checkUpdate: () => request<UpdateSnapshot>('admin/update/check', { method: 'POST' }),
+  checkUpdate: () => request<UpdateSnapshot>('admin/update/check', { method: 'POST', timeoutMs: 35000 }),
   downloadUpdate: () => request<UpdateSnapshot>('admin/update/download', { method: 'POST' }),
   applyUpdate: () => request<UpdateSnapshot>('admin/update/apply', { method: 'POST' }),
   pauseUpdate: () => request<UpdateSnapshot>('admin/update/pause', { method: 'POST' }),
@@ -838,6 +910,7 @@ export const api = {
     request<{ status: string; node_id: number }>(`admin/agents/${id}/update`, { method: 'POST', body }),
   triggerAllAgentUpdates: (body: { force?: boolean; target_version?: string } = {}) =>
     request<{ dispatched: string[]; skipped?: string[] }>('admin/agents/update-all', { method: 'POST', body }),
+  uninstallAgent: (id: number) => request<{ status: string; dispatched: boolean }>(`admin/agents/${id}/uninstall`, { method: 'POST' }),
   deleteAgent: (id: number) => request<{ status: string }>(`admin/agents/${id}`, { method: 'DELETE' }),
   agentTasks: (signal?: AbortSignal) => request<AgentTaskListView>('admin/agent-tasks', { signal }),
   createAgentTask: (body: { name: string; source_agent_id: number; target_agent_id: number; protocol: string; ip_family?: string; bidirectional: boolean; light_enabled: boolean; light_interval_sec: number; light_payload_bytes: number; bulk_enabled: boolean; interval_sec: number; duration_sec: number; max_bytes_mb: number }) =>
@@ -847,14 +920,15 @@ export const api = {
   runAgentTask: (id: number) =>
     request<{ task_id: number; dispatched: number; protocols: string[]; directions: string[]; skipped?: string[] }>(`admin/agent-tasks/${id}/run`, { method: 'POST' }),
   deleteAgentTask: (id: number) => request<{ status: string }>(`admin/agent-tasks/${id}`, { method: 'DELETE' }),
-  runAgentDiag: (body: DiagRunRequest) => request<DiagResult>('admin/agent-diag/run', { method: 'POST', body }),
-  runAgentDiagBidirectional: (body: DiagRunRequest) => request<BidirectionalDiagResult>('admin/agent-diag/run', { method: 'POST', body: { ...body, bidirectional: true } }),
+  runAgentDiag: (body: DiagRunRequest) => request<DiagResult>('admin/agent-diag/run', { method: 'POST', body, timeoutMs: 65000 }),
+  streamAgentDiag,
+  runAgentDiagBidirectional: (body: DiagRunRequest) => request<BidirectionalDiagResult>('admin/agent-diag/run', { method: 'POST', body: { ...body, bidirectional: true }, timeoutMs: 65000 }),
   agentDiagTasks: (signal?: AbortSignal) => request<DiagTaskListView>('admin/agent-diag-tasks', { signal }),
   createAgentDiagTask: (body: { name: string; agent_id: number; target_agent_id?: number; kind: string; target: string; params?: DiagParams; interval_sec: number }) =>
     request<DiagTask>('admin/agent-diag-tasks', { method: 'POST', body }),
   updateAgentDiagTask: (id: number, body: Partial<{ name: string; target: string; params: DiagParams; interval_sec: number; enabled: boolean }>) =>
     request<DiagTask>(`admin/agent-diag-tasks/${id}`, { method: 'PATCH', body }),
-  runAgentDiagTask: (id: number) => request<DiagResult>(`admin/agent-diag-tasks/${id}/run`, { method: 'POST' }),
+  runAgentDiagTask: (id: number) => request<DiagResult>(`admin/agent-diag-tasks/${id}/run`, { method: 'POST', timeoutMs: 65000 }),
   deleteAgentDiagTask: (id: number) => request<{ status: string }>(`admin/agent-diag-tasks/${id}`, { method: 'DELETE' }),
   agentDiagResults: (params: { task_id?: number; agent_id?: number; kind?: string; limit?: number } = {}, signal?: AbortSignal) => {
     const q = new URLSearchParams()

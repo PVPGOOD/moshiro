@@ -1,5 +1,5 @@
-import { useEffect, useState, type FormEvent } from 'react'
-import { api, errorMessage, type AgentNode, type BidirectionalDiagResult, type DiagResult, type DiagTask, type DiagTaskListView } from '../api'
+import { useEffect, useRef, useState, type FormEvent } from 'react'
+import { api, errorMessage, type AgentNode, type BidirectionalDiagResult, type DiagResult, type DiagStreamPingSample, type DiagTask, type DiagTaskListView } from '../api'
 import { Badge, EmptyState, Icon, Modal, PaginationBar } from '../components'
 import { formatLocalTime } from '../time'
 
@@ -249,6 +249,15 @@ export function DiagSection() {
   const [runRecordType, setRunRecordType] = useState('A')
   const [liveResult, setLiveResult] = useState<DiagResult | null>(null)
   const [liveBiResult, setLiveBiResult] = useState<BidirectionalDiagResult | null>(null)
+  const [streamStatus, setStreamStatus] = useState('')
+  const [streamTargetIP, setStreamTargetIP] = useState('')
+  const [streamHops, setStreamHops] = useState<TraceHop[]>([])
+  const [streamPings, setStreamPings] = useState<DiagStreamPingSample[]>([])
+  const streamAbortRef = useRef<AbortController | null>(null)
+
+  useEffect(() => () => {
+    streamAbortRef.current?.abort()
+  }, [])
 
   // Scheduled task creation modal state
   const [createOpen, setCreateOpen] = useState(false)
@@ -303,6 +312,11 @@ export function DiagSection() {
     setNotice('')
     setLiveResult(null)
     setLiveBiResult(null)
+    setStreamStatus('')
+    setStreamTargetIP('')
+    setStreamHops([])
+    setStreamPings([])
+    streamAbortRef.current?.abort()
     try {
       const payload = {
         agent_id: runNodeID,
@@ -318,12 +332,50 @@ export function DiagSection() {
         const bi = await api.runAgentDiagBidirectional(payload)
         setLiveBiResult(bi)
       } else {
-        const res = await api.runAgentDiag(payload)
-        setLiveResult(res)
+        const controller = new AbortController()
+        streamAbortRef.current = controller
+        setStreamStatus('正在连接诊断流…')
+        const finalRes = await api.streamAgentDiag(payload, {
+          signal: controller.signal,
+          onEvent: ev => {
+            if (ev.event === 'start') {
+              if (ev.data.target_ip) setStreamTargetIP(`${ev.data.target_ip}${ev.data.ip_family ? ` · ${ev.data.ip_family.toUpperCase()}` : ''}`)
+              setStreamStatus(ev.data.message || '执行中…')
+            } else if (ev.event === 'hop') {
+              if (ev.data.target_ip) setStreamTargetIP(`${ev.data.target_ip}${ev.data.ip_family ? ` · ${ev.data.ip_family.toUpperCase()}` : ''}`)
+              const hop = ev.data.hop as unknown as TraceHop
+              setStreamHops(prev => {
+                const next = prev.filter(h => h.hop !== hop.hop)
+                next.push(hop)
+                next.sort((a, b) => a.hop - b.hop)
+                return next
+              })
+              setStreamStatus(`已追踪第 ${hop.hop} 跳…`)
+            } else if (ev.event === 'ping') {
+              if (ev.data.target_ip) setStreamTargetIP(`${ev.data.target_ip}${ev.data.ip_family ? ` · ${ev.data.ip_family.toUpperCase()}` : ''}`)
+              const s = ev.data.ping
+              setStreamPings(prev => [...prev, s].sort((a, b) => a.seq - b.seq))
+              setStreamStatus(`已探测第 ${s.seq} 包…`)
+            } else if (ev.event === 'result') {
+              setLiveResult(ev.data)
+              setStreamStatus('')
+            } else if (ev.event === 'error') {
+              setError(ev.data.message || '诊断执行失败。')
+              setStreamStatus('')
+            }
+          },
+        })
+        if (finalRes) {
+          setLiveResult(finalRes)
+        }
       }
     } catch (err) {
-      setError(errorMessage(err))
+      if (!(err instanceof DOMException && err.name === 'AbortError' && streamAbortRef.current?.signal.aborted)) {
+        setError(errorMessage(err))
+      }
+      setStreamStatus('')
     } finally {
+      streamAbortRef.current = null
       setBusy(false)
     }
   }
@@ -525,9 +577,24 @@ export function DiagSection() {
                 </select>
               </label>
             )}
-            <button type="submit" className="button primary" disabled={busy || runNodeID <= 0} style={{ minBlockSize: '42px' }}>
-              {busy ? '探测中…' : '立即诊断'}
-            </button>
+            <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center' }}>
+              <button type="submit" className="button primary" disabled={busy || runNodeID <= 0} style={{ minBlockSize: '42px' }}>
+                {busy ? '探测中…' : '立即诊断'}
+              </button>
+              {busy && streamAbortRef.current && (
+                <button
+                  type="button"
+                  className="button secondary"
+                  style={{ minBlockSize: '42px' }}
+                  onClick={() => {
+                    streamAbortRef.current?.abort()
+                    setStreamStatus('已停止诊断')
+                  }}
+                >
+                  停止
+                </button>
+              )}
+            </div>
           </div>
           {runTargetMode === 'peer' && ['trace', 'ping'].includes(runKind) && (
             <label className="notify-switch">
@@ -536,6 +603,55 @@ export function DiagSection() {
             </label>
           )}
         </form>
+
+        {!liveResult && (streamStatus || streamHops.length > 0 || streamPings.length > 0) && (
+          <div className="ui-stack" style={{ marginTop: '1rem', paddingTop: '1rem', borderTop: '1px solid var(--md-sys-color-outline-variant)' }}>
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.6rem', alignItems: 'center', fontSize: '0.85rem' }}>
+              <Badge tone="info">实时流</Badge>
+              <span>{streamStatus || '执行中…'}</span>
+              {streamTargetIP && <span className="traffic-muted">({streamTargetIP})</span>}
+            </div>
+            {streamHops.length > 0 && (
+              <div className="traffic-table-wrap">
+                <table className="traffic-table">
+                  <thead>
+                    <tr><th>跳</th><th>地址</th><th>Min / Avg / Max</th><th>丢包</th></tr>
+                  </thead>
+                  <tbody>
+                    {streamHops.map(h => (
+                      <tr key={`live-hop-${h.hop}`}>
+                        <td>{h.hop}</td>
+                        <td>{h.timeout ? <span className="traffic-muted">*</span> : <code>{h.ip}</code>}</td>
+                        <td className="traffic-nowrap">{h.timeout ? '—' : `${h.min_ms ?? 0} / ${h.avg_ms ?? 0} / ${h.max_ms ?? 0} ms`}</td>
+                        <td>{((h.loss_rate ?? 0) * 100).toFixed(0)}%</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+            {streamPings.length > 0 && (
+              <div className="traffic-table-wrap">
+                <table className="traffic-table">
+                  <thead>
+                    <tr><th>序号</th><th>模式</th><th>状态</th><th>RTT</th><th>TTL</th></tr>
+                  </thead>
+                  <tbody>
+                    {streamPings.map(s => (
+                      <tr key={`live-ping-${s.seq}`}>
+                        <td>#{s.seq}</td>
+                        <td><code>{(s.mode || 'icmp').toUpperCase()}</code></td>
+                        <td><Badge tone={s.ok ? 'success' : 'danger'}>{s.ok ? '响应' : '超时'}</Badge></td>
+                        <td>{s.ok ? `${s.rtt_ms ?? 0} ms` : '—'}</td>
+                        <td>{s.ttl ? s.ttl : '—'}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+        )}
 
         {liveResult && (
           <div style={{ marginTop: '1rem', paddingTop: '1rem', borderTop: '1px solid var(--border)' }}>

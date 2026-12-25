@@ -7,6 +7,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	_ "modernc.org/sqlite"
 )
@@ -304,6 +305,118 @@ func TestRecordHelloReconcilesUpdateState(t *testing.T) {
 	}
 	if node.UpdateState != "up_to_date" || node.UpdateProgress != 100 {
 		t.Fatalf("expected reconciled up_to_date/100, got state=%q progress=%d", node.UpdateState, node.UpdateProgress)
+	}
+}
+
+func TestInstallStatusStateMachineAndTimeout(t *testing.T) {
+	db := openTestDB(t)
+	svc := New(db)
+	ctx := context.Background()
+
+	created, err := svc.CreateNode(ctx, "https://admin.example.com", CreateNodeInput{Name: "edge-install"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tok := created.Install.Token
+	if created.Node.InstallStep != InstallStepPending || created.Node.InstallStepLabel != "待执行" {
+		t.Fatalf("expected pending initial install step, got %+v", created.Node)
+	}
+
+	// Report env_error with reason.
+	if err := svc.RecordInstallStatus(ctx, tok, InstallStatusInput{
+		Step:     InstallStepEnvError,
+		Progress: 0,
+		Message:  "环境检查未通过",
+		Error:    "缺少必要依赖: curl",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	node, _ := svc.GetNode(ctx, created.Node.ID)
+	if node.InstallStep != InstallStepEnvError || node.InstallStepLabel != "环境异常" || !strings.Contains(node.InstallError, "curl") {
+		t.Fatalf("expected env_error with reason, got %+v", node)
+	}
+
+	// Enroll consumes enroll_token_hash, but install_report_hash keeps working for starting/rolled_back/healthy.
+	if _, err := svc.Enroll(ctx, "https://admin.example.com", EnrollInput{Token: tok, OS: "linux", Arch: "amd64"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.RecordInstallStatus(ctx, tok, InstallStatusInput{
+		Step:     InstallStepRolledBack,
+		Progress: 0,
+		Message:  "启动自检失败，已回滚旧版本",
+		Error:    "systemd service inactive",
+	}); err != nil {
+		t.Fatalf("expected post-enroll status report to work, got %v", err)
+	}
+	node, _ = svc.GetNode(ctx, created.Node.ID)
+	if node.InstallStep != InstallStepRolledBack || node.InstallStepLabel != "已回滚" || node.InstallError == "" {
+		t.Fatalf("expected rolled_back with error, got %+v", node)
+	}
+
+	// Active step past deadline surfaces timeout automatically.
+	if err := svc.RecordInstallStatus(ctx, tok, InstallStatusInput{
+		Step:     InstallStepDownloading,
+		Progress: 30,
+		Message:  "下载中",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`UPDATE agent_nodes SET install_deadline_at = ? WHERE id = ?`, time.Now().UTC().Add(-time.Minute).Format(time.RFC3339), created.Node.ID); err != nil {
+		t.Fatal(err)
+	}
+	node, _ = svc.GetNode(ctx, created.Node.ID)
+	if node.InstallStep != InstallStepTimeout || node.InstallStepLabel != "安装超时" || node.InstallError == "" {
+		t.Fatalf("expected timeout fallback, got %+v", node)
+	}
+
+	// Reporting healthy clears token report hash and marks 100%.
+	if err := svc.RecordInstallStatus(ctx, tok, InstallStatusInput{
+		Step:     InstallStepHealthy,
+		Progress: 100,
+		Message:  "已就绪",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.RecordInstallStatus(ctx, tok, InstallStatusInput{Step: InstallStepFailed}); !errors.Is(err, ErrInvalidToken) {
+		t.Fatalf("expected ErrInvalidToken after healthy cleared report hash, got %v", err)
+	}
+}
+
+func TestUninstallStateMachineAndRevocation(t *testing.T) {
+	db := openTestDB(t)
+	svc := New(db)
+	ctx := context.Background()
+
+	created, err := svc.CreateNode(ctx, "https://admin.example.com", CreateNodeInput{Name: "edge-bye"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	enrolled, err := svc.Enroll(ctx, "https://admin.example.com", EnrollInput{Token: created.Install.Token, OS: "linux", Arch: "amd64"})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Begin uninstall revokes credential immediately (VerifyCredential -> ErrRevoked).
+	uNode, err := svc.BeginUninstall(ctx, created.Node.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if uNode.InstallStep != InstallStepUninstalling || uNode.InstallStepLabel != "卸载中" || uNode.InstallDeadlineAt == "" {
+		t.Fatalf("unexpected uninstalling node: %+v", uNode)
+	}
+	if _, err := svc.VerifyCredential(ctx, enrolled.Credential); !errors.Is(err, ErrRevoked) {
+		t.Fatalf("expected ErrRevoked for uninstalling credential, got %v", err)
+	}
+
+	// Timeout sweeper removes stuck uninstalling node.
+	if _, err := db.Exec(`UPDATE agent_nodes SET install_deadline_at = ? WHERE id = ?`, time.Now().UTC().Add(-time.Second).Format(time.RFC3339), created.Node.ID); err != nil {
+		t.Fatal(err)
+	}
+	if removed := svc.SweepExpiredUninstalls(ctx); removed != 1 {
+		t.Fatalf("expected 1 expired uninstall swept, got %d", removed)
+	}
+	if _, err := svc.GetNode(ctx, created.Node.ID); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("expected node removed after sweep, got %v", err)
 	}
 }
 

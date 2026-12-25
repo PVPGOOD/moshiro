@@ -45,6 +45,20 @@ const (
 	QUICStatusDisabled = "disabled"
 	QUICStatusOffline  = "offline"
 
+	InstallStepPending      = "pending"
+	InstallStepPreflight    = "preflight"
+	InstallStepDownloading  = "downloading"
+	InstallStepInstalling   = "installing"
+	InstallStepEnrolling    = "enrolling"
+	InstallStepStarting     = "starting"
+	InstallStepHealthy      = "healthy"
+	InstallStepTimeout      = "timeout"
+	InstallStepEnvError     = "env_error"
+	InstallStepFailed       = "failed"
+	InstallStepRolledBack   = "rolled_back"
+	InstallStepUninstalling = "uninstalling"
+	InstallStepUninstalled  = "uninstalled"
+
 	UpdateChannelStable = "stable"
 	UpdateChannelPinned = "pinned"
 )
@@ -154,6 +168,48 @@ func diagKindLabel(code string) string {
 		}
 	}
 	return code
+}
+
+func InstallStepMeta(code string) (label, tone string) {
+	switch code {
+	case "", InstallStepPending:
+		return "待执行", "warning"
+	case InstallStepPreflight:
+		return "检查环境", "info"
+	case InstallStepDownloading:
+		return "下载校验", "info"
+	case InstallStepInstalling:
+		return "安装替换", "info"
+	case InstallStepEnrolling:
+		return "认领配置", "info"
+	case InstallStepStarting:
+		return "启动自检", "info"
+	case InstallStepHealthy:
+		return "已就绪", "success"
+	case InstallStepTimeout:
+		return "安装超时", "warning"
+	case InstallStepEnvError:
+		return "环境异常", "danger"
+	case InstallStepRolledBack:
+		return "已回滚", "warning"
+	case InstallStepFailed:
+		return "安装失败", "danger"
+	case InstallStepUninstalling:
+		return "卸载中", "warning"
+	case InstallStepUninstalled:
+		return "已卸载", "neutral"
+	default:
+		return code, "neutral"
+	}
+}
+
+func IsActiveInstallStep(code string) bool {
+	switch code {
+	case InstallStepPending, InstallStepPreflight, InstallStepDownloading, InstallStepInstalling, InstallStepEnrolling, InstallStepStarting:
+		return true
+	default:
+		return false
+	}
 }
 
 func UpdateStateMeta(code string) (label, tone string) {
@@ -482,6 +538,14 @@ type Node struct {
 	UpdateProgress         int                     `json:"update_progress"`
 	UpdateTargetVersion    string                  `json:"update_target_version,omitempty"`
 	UpdateMessage          string                  `json:"update_message,omitempty"`
+	InstallStep            string                  `json:"install_step,omitempty"`
+	InstallStepLabel       string                  `json:"install_step_label,omitempty"`
+	InstallStepTone        string                  `json:"install_step_tone,omitempty"`
+	InstallProgress        int                     `json:"install_progress,omitempty"`
+	InstallMessage         string                  `json:"install_message,omitempty"`
+	InstallError           string                  `json:"install_error,omitempty"`
+	InstallUpdatedAt       string                  `json:"install_updated_at,omitempty"`
+	InstallDeadlineAt      string                  `json:"install_deadline_at,omitempty"`
 	TokenPrefix            string                  `json:"token_prefix,omitempty"`
 	TokenExpiresAt         string                  `json:"token_expires_at,omitempty"`
 	Version                string                  `json:"version,omitempty"`
@@ -529,6 +593,12 @@ type AdminAgentOverviewItem struct {
 	UpdateState          string             `json:"update_state"`
 	UpdateStateLabel     string             `json:"update_state_label"`
 	UpdateStateTone      string             `json:"update_state_tone"`
+	InstallStep          string             `json:"install_step,omitempty"`
+	InstallStepLabel     string             `json:"install_step_label,omitempty"`
+	InstallStepTone      string             `json:"install_step_tone,omitempty"`
+	InstallProgress      int                `json:"install_progress,omitempty"`
+	InstallMessage       string             `json:"install_message,omitempty"`
+	InstallError         string             `json:"install_error,omitempty"`
 	PublicIPv4           string             `json:"public_ipv4,omitempty"`
 	PublicIPv6           string             `json:"public_ipv6,omitempty"`
 	ProbePort            int                `json:"probe_port"`

@@ -66,6 +66,25 @@ type DiagParams struct {
 }
 
 // DiagRunRequest is sent over WSS ("diag.run") to an Agent and accepted by Admin/MCP APIs.
+type DiagPingSample struct {
+	Seq   int     `json:"seq"`
+	OK    bool    `json:"ok"`
+	RTTMS float64 `json:"rtt_ms,omitempty"`
+	TTL   int     `json:"ttl,omitempty"`
+	Mode  string  `json:"mode,omitempty"`
+}
+
+type DiagEvent struct {
+	RequestID string          `json:"request_id,omitempty"`
+	Kind      string          `json:"kind"`
+	Stage     string          `json:"stage"`
+	TargetIP  string          `json:"target_ip,omitempty"`
+	IPFamily  string          `json:"ip_family,omitempty"`
+	Message   string          `json:"message,omitempty"`
+	Hop       json.RawMessage `json:"hop,omitempty"`
+	Ping      *DiagPingSample `json:"ping,omitempty"`
+}
+
 type DiagRunRequest struct {
 	RequestID     string `json:"request_id,omitempty"`
 	TaskID        int64  `json:"task_id,omitempty"`

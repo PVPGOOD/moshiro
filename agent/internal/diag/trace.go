@@ -15,6 +15,10 @@ type hopSample struct {
 }
 
 func runTrace(ctx context.Context, req Request, res Result) Result {
+	return runTraceStream(ctx, req, res, nil)
+}
+
+func runTraceStream(ctx context.Context, req Request, res Result, emit func(Event)) Result {
 	totalStart := time.Now()
 	target := strings.TrimSpace(req.Target)
 	if target == "" {
@@ -63,8 +67,18 @@ func runTrace(ctx context.Context, req Request, res Result) Result {
 	}
 	res.TargetIP = ip.String()
 	res.IPFamily = fam
+	if emit != nil {
+		emit(Event{Stage: "start", TargetIP: res.TargetIP, IPFamily: res.IPFamily, Message: "已解析目标，开始逐跳追踪"})
+	}
 
-	trRes, err := executeTrace(ctx, ip, proto, port, maxHops, queries)
+	var onHop func(TraceHop)
+	if emit != nil {
+		onHop = func(h TraceHop) {
+			hc := h
+			emit(Event{Stage: "hop", TargetIP: res.TargetIP, IPFamily: res.IPFamily, Hop: &hc})
+		}
+	}
+	trRes, err := executeTraceStream(ctx, ip, proto, port, maxHops, queries, onHop)
 	if err != nil {
 		res.ErrorKind = classifyErr(err)
 		res.Error = err.Error()

@@ -19,9 +19,22 @@ import (
 	"moshiro-agent/internal/control"
 	"moshiro-agent/internal/enroll"
 	"moshiro-agent/internal/localapi"
+	"moshiro-agent/internal/uninstall"
 )
 
 func main() {
+	if len(os.Args) >= 2 && os.Args[1] == "uninstall" {
+		fs := flag.NewFlagSet("uninstall", flag.ExitOnError)
+		cfgPath := fs.String("config", defaultConfigPath(), "path to enrolled agent.json")
+		_ = fs.Parse(os.Args[2:])
+		if err := uninstall.Run(uninstall.Options{
+			ConfigPath: *cfgPath,
+			Reason:     "manual uninstall requested",
+		}); err != nil {
+			log.Fatal(err)
+		}
+		return
+	}
 	showVersion := flag.Bool("version", false, "print version and exit")
 	backend := flag.String("backend", "http://127.0.0.1:8080", "backend base URL")
 	configPath := flag.String("config", "", "path to enrolled agent.json")
@@ -116,6 +129,16 @@ func main() {
 		log.Fatal(err)
 	}
 	fmt.Println("Backend OK")
+}
+
+func defaultConfigPath() string {
+	if os.Geteuid() == 0 {
+		return "/etc/moshiro/agent.json"
+	}
+	if home, err := os.UserHomeDir(); err == nil && home != "" {
+		return home + "/.config/moshiro/agent.json"
+	}
+	return "agent.json"
 }
 
 func loadConfig(path string) (enroll.Config, error) {

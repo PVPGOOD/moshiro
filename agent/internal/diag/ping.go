@@ -20,6 +20,10 @@ type icmpProbeReply struct {
 }
 
 func runPing(ctx context.Context, req Request, res Result) Result {
+	return runPingStream(ctx, req, res, nil)
+}
+
+func runPingStream(ctx context.Context, req Request, res Result, emit func(Event)) Result {
 	totalStart := time.Now()
 	target := strings.TrimSpace(req.Target)
 	if target == "" {
@@ -76,6 +80,11 @@ func runPing(ctx context.Context, req Request, res Result) Result {
 				if reply.TTL > 0 {
 					lastTTL = reply.TTL
 				}
+				if emit != nil {
+					emit(Event{Stage: "ping", TargetIP: res.TargetIP, IPFamily: res.IPFamily, Ping: &PingSample{Seq: i + 1, OK: true, RTTMS: reply.RTTMS, TTL: reply.TTL, Mode: "icmp"}})
+				}
+			} else if emit != nil {
+				emit(Event{Stage: "ping", TargetIP: res.TargetIP, IPFamily: res.IPFamily, Ping: &PingSample{Seq: i + 1, OK: false, Mode: "icmp"}})
 			}
 			if i+1 < count {
 				select {
@@ -104,8 +113,14 @@ func runPing(ctx context.Context, req Request, res Result) Result {
 			start := time.Now()
 			c, derr := dialer.DialContext(ctx, tcpNet, addr)
 			if derr == nil {
-				samples = append(samples, durMS(time.Since(start)))
+				rtt := durMS(time.Since(start))
+				samples = append(samples, rtt)
 				_ = c.Close()
+				if emit != nil {
+					emit(Event{Stage: "ping", TargetIP: res.TargetIP, IPFamily: res.IPFamily, Ping: &PingSample{Seq: i + 1, OK: true, RTTMS: rtt, Mode: "tcp"}})
+				}
+			} else if emit != nil {
+				emit(Event{Stage: "ping", TargetIP: res.TargetIP, IPFamily: res.IPFamily, Ping: &PingSample{Seq: i + 1, OK: false, Mode: "tcp"}})
 			}
 			if i+1 < count {
 				select {
