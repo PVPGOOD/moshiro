@@ -57,6 +57,11 @@ func New(cfg Config) *Updater {
 	}
 	if cfg.OnRestart == nil {
 		cfg.OnRestart = func(exePath string) {
+			// When supervised by systemd (or MOSHIRO_SUPERVISED=1), exit cleanly so the
+			// supervisor restarts the updated binary in-place instead of spawning a duplicate.
+			if os.Getenv("INVOCATION_ID") != "" || os.Getenv("MOSHIRO_SUPERVISED") == "1" {
+				os.Exit(0)
+			}
 			_ = restartDetached(exePath)
 			os.Exit(0)
 		}

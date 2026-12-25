@@ -11,8 +11,9 @@ CI/CD 在推送 `v*` 标签后统一构建交付产物：
 
 `moshiro-backend` 原生支持双端口隔离监听，无需额外搭建反向代理分流管理端：
 
-- **`-listen`（默认 `8080`）**：访客端静态页（`web/display`）与公开 / Agent 接口；启用 `-admin-listen` 时自动拦截 `/api/v1/admin/*` 与 `/api/v1/mcp`（返回 404）。
-- **`-admin-listen`（容器默认 `8081`）**：管理端 SPA（`web/admin`）与管理 / 鉴权 / MCP 接口；可直接通过 Cloudflare Tunnel 分别将 `8080` 与 `8081` 映射到不同的访客域名与管理域名。
+- **`-listen`（默认 `8080`）**：访客端静态页（`web/display`）与公开接口；启用 `-admin-listen` 时自动拦截 `/api/v1/admin/*`、`/api/v1/agent/*` 与 `/api/v1/mcp`（返回 404）。
+- **`-admin-listen`（容器默认 `8081`）**：管理端 SPA（`web/admin`）与管理 / 鉴权 / MCP / **Agent 接入与配置下发接口（`/api/v1/agent/*`）**；可直接通过 Cloudflare Tunnel 分别将 `8080` 与 `8081` 映射到不同的访客域名与管理域名，访客入口不再暴露任何 Agent 控制面。
+- 如需覆盖管理端与 MCP 签发的 Agent 安装/接入域名，可通过环境变量 `MOSHIRO_AGENT_ORIGIN` 指定。一键安装脚本会自动区分 root / 非 root 安装目录（`/usr/local/bin` + `/etc/moshiro` 或 `~/.local/bin` + `~/.config/moshiro`）、支持 `gh.qwq.lu` 镜像兜底、静默解压、自动注册并启动 systemd 服务（用户模式尝试开启 linger），并检测 `firewalld` / `ufw` 提示放行探测端口。
 
 ## Docker Compose
 
