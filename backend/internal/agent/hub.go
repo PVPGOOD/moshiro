@@ -731,6 +731,14 @@ func (h *Hub) RunBidirectionalDiag(ctx context.Context, req DiagRunRequest) (Bid
 	if req.AgentID <= 0 || req.TargetAgentID <= 0 || req.AgentID == req.TargetAgentID {
 		return BidirectionalDiagResult{}, ErrBadInput
 	}
+	// Keep both directions of a bidirectional trace on the same protocol when auto is requested,
+	// avoiding asymmetric icmp/udp hops between privileged and unprivileged nodes.
+	if req.Kind == DiagTrace {
+		p := strings.ToLower(strings.TrimSpace(req.Protocol))
+		if p == "" || p == "auto" {
+			req.Protocol = "udp"
+		}
+	}
 	out := BidirectionalDiagResult{
 		Kind:     req.Kind,
 		IPFamily: req.IPFamily,

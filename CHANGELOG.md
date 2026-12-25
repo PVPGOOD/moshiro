@@ -4,6 +4,18 @@
 
 ## [Unreleased]
 
+## [v0.7.8] - 2026-12-26
+
+### 修复
+
+- **移除 `agents_trace` MCP 预生成摘要**：单向与双向追踪返回前删除 `summary` 与 `as_path`，保留完整原始逐跳数据（含缺 ASN 的 `59.43.x.x` CN2 跳点），避免漏报线路归属。
+- **统一双向 `trace` 默认协议**：`RunBidirectionalDiag` 在 `kind == "trace"` 且协议未指定或为 `auto` 时统一使用 `udp`，避免两端分别采用 `icmp` / `udp` 造成对比失真。
+- **补齐 `agents_update` 改名参数**：新增可选 `name` 参数并复用 `UpdateNode` 校验与更新逻辑。
+
+### 优化
+
+- **`agents_list` 默认返回精简摘要**：默认仅返回节点关键状态、IP、版本与同步字段，减小 MCP 返回体积；需要完整对象时传 `full=true` 或 `include_ticks=true`。
+
 ## [v0.7.7] - 2026-12-26
 
 > 本版本全面打磨 MCP 工具（默认紧凑 JSONL 与完整 CRUD）、补齐 Agent 安装进度与无残留卸载状态机，并为即时诊断引入实时 SSE 流式回传与长超时保护。

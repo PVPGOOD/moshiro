@@ -581,12 +581,13 @@ func (c *Console) buildMCPServer() *mcp.Server {
 		},
 		mcp.Tool{
 			Name:        "agents_list",
-			Description: "列出 Agent 节点的状态、工作态、版本、运行环境与配置（默认精简去掉选项字典与 recent_ticks）",
+			Description: "列出 Agent 节点状态摘要（默认精简字段，传 full=true 或 include_ticks=true 返回完整配置与遥测明细）",
 			Scope:       apikey.ScopeAgentsRead,
 			Group:       "agents",
 			GroupLabel:  "节点与测量",
 			InputSchema: objSchema(map[string]any{
 				"name":          map[string]any{"type": "string", "description": "可选：按节点名称子串过滤"},
+				"full":          map[string]any{"type": "boolean", "description": "可选：是否返回完整节点对象（默认 false 返回精简摘要）"},
 				"include_ticks": map[string]any{"type": "boolean", "description": "可选：是否包含 recent_ticks 明细（默认 false）"},
 			}),
 			Call: func(ctx context.Context, _ apikey.Key, args map[string]any) (any, error) {
@@ -596,6 +597,52 @@ func (c *Console) buildMCPServer() *mcp.Server {
 				}
 				filter := strings.ToLower(strings.TrimSpace(strArg(args, "name", "")))
 				includeTicks := boolArg(args, "include_ticks")
+				full := boolArg(args, "full") || includeTicks
+				if !full {
+					type compactAgent struct {
+						ID               int64  `json:"id"`
+						Name             string `json:"name"`
+						Region           string `json:"region,omitempty"`
+						State            string `json:"state"`
+						StateLabel       string `json:"state_label,omitempty"`
+						WorkState        string `json:"work_state,omitempty"`
+						Version          string `json:"version,omitempty"`
+						PublicIPv4       string `json:"public_ipv4,omitempty"`
+						PublicIPv6       string `json:"public_ipv6,omitempty"`
+						ProbeHost        string `json:"probe_host,omitempty"`
+						ProbePort        int    `json:"probe_port,omitempty"`
+						QUICReady        bool   `json:"quic_ready"`
+						Paused           bool   `json:"paused,omitempty"`
+						Disabled         bool   `json:"disabled,omitempty"`
+						LastHeartbeatAt string `json:"last_heartbeat_at,omitempty"`
+						ConfigSyncState string `json:"config_sync_state,omitempty"`
+					}
+					items := make([]compactAgent, 0, len(view.Items))
+					for _, n := range view.Items {
+						if filter != "" && !strings.Contains(strings.ToLower(n.Name), filter) {
+							continue
+						}
+						items = append(items, compactAgent{
+							ID:              n.ID,
+							Name:            n.Name,
+							Region:          n.Region,
+							State:           n.State,
+							StateLabel:      n.StateLabel,
+							WorkState:       n.WorkState,
+							Version:         n.Version,
+							PublicIPv4:      n.PublicIPv4,
+							PublicIPv6:      n.PublicIPv6,
+							ProbeHost:       n.ProbeHost,
+							ProbePort:       n.ProbePort,
+							QUICReady:       n.QUICReady,
+							Paused:          n.Paused,
+							Disabled:        n.Disabled,
+							LastHeartbeatAt: n.LastHeartbeatAt,
+							ConfigSyncState: n.ConfigSyncState,
+						})
+					}
+					return items, nil
+				}
 				items := make([]agent.Node, 0, len(view.Items))
 				for _, n := range view.Items {
 					if filter != "" && !strings.Contains(strings.ToLower(n.Name), filter) {
@@ -651,6 +698,7 @@ func (c *Console) buildMCPServer() *mcp.Server {
 			GroupLabel:  "节点与测量",
 			InputSchema: objSchema(map[string]any{
 				"id":                        map[string]any{"type": "number", "description": "节点 ID"},
+				"name":                      map[string]any{"type": "string", "description": "可选：节点名称"},
 				"region":                    map[string]any{"type": "string", "description": "区域标签"},
 				"probe_host":                map[string]any{"type": "string", "description": "默认探测地址"},
 				"probe_host_v4":             map[string]any{"type": "string", "description": "可选：IPv4 探测地址"},
@@ -673,6 +721,9 @@ func (c *Console) buildMCPServer() *mcp.Server {
 					return nil, errors.New("valid node id is required")
 				}
 				var in agent.UpdateNodeInput
+				if v, ok := args["name"].(string); ok {
+					in.Name = &v
+				}
 				if v, ok := args["region"].(string); ok {
 					in.Region = &v
 				}
@@ -1154,6 +1205,8 @@ func (c *Console) buildMCPServer() *mcp.Server {
 					if err != nil {
 						return nil, err
 					}
+					stripTraceSummary(bi.Forward)
+					stripTraceSummary(bi.Reverse)
 					_ = c.audit.Record(ctx, nil, auditEvent{Action: "agent_diag_run", Actor: "mcp:" + k.Name, Target: "trace:bidirectional", Detail: strconv.FormatInt(agentID, 10) + "<->" + strconv.FormatInt(targetAgentID, 10)})
 					return bi, nil
 				}
@@ -1161,6 +1214,7 @@ func (c *Console) buildMCPServer() *mcp.Server {
 				if err != nil {
 					return nil, err
 				}
+				stripTraceSummary(&res)
 				_ = c.audit.Record(ctx, nil, auditEvent{Action: "agent_diag_run", Actor: "mcp:" + k.Name, Target: "trace:" + res.Target, Detail: res.AgentName})
 				return res, nil
 			},
@@ -1395,6 +1449,14 @@ func (c *Console) revokeAPIKey(r *http.Request) (httpx.Result, error) {
 		Detail: revoked.Prefix,
 	})
 	return httpx.OK(revoked), nil
+}
+
+func stripTraceSummary(res *agent.DiagResult) {
+	if res == nil || res.Trace == nil {
+		return
+	}
+	delete(res.Trace, "summary")
+	delete(res.Trace, "as_path")
 }
 
 func (c *Console) mcpInfo(_ *http.Request) (httpx.Result, error) {
