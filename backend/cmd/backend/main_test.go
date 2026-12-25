@@ -194,3 +194,73 @@ func TestRoutesWithWeb(t *testing.T) {
 		})
 	}
 }
+
+func TestDualPortIsolation(t *testing.T) {
+	displayDir := t.TempDir()
+	adminDir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(displayDir, "index.html"), []byte("<title>Display</title>"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(adminDir, "index.html"), []byte("<title>Admin</title>"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(adminDir, "assets"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(adminDir, "assets", "app.js"), []byte("console.log(1)"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	management, err := console.Open(filepath.Join(t.TempDir(), "moshiro.db"), false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { management.Close() })
+
+	guest := guestRoutes(func() string { return displayDir }, management, nil)
+	admin := adminRoutes(func() string { return adminDir }, management, nil)
+
+	guestCases := []struct {
+		method, path string
+		status       int
+		body         string
+	}{
+		{http.MethodGet, "/", http.StatusOK, "<title>Display</title>"},
+		{http.MethodGet, "/admin/", http.StatusNotFound, ""},
+		{http.MethodGet, "/api/healthz", http.StatusOK, `"status":"ok"`},
+		{http.MethodGet, "/api/v1/display/agents", http.StatusOK, `"summary":`},
+		{http.MethodGet, "/api/v1/auth/status", http.StatusOK, `"state":"initializing"`},
+		{http.MethodGet, "/api/v1/admin/healthz", http.StatusNotFound, `"not_found"`},
+		{http.MethodPost, "/api/v1/mcp", http.StatusNotFound, `"not_found"`},
+	}
+	for _, tc := range guestCases {
+		res := httptest.NewRecorder()
+		guest.ServeHTTP(res, httptest.NewRequest(tc.method, tc.path, nil))
+		if res.Code != tc.status || !strings.Contains(res.Body.String(), tc.body) {
+			t.Errorf("guest %s %s: got HTTP %d %q, want %d with %q", tc.method, tc.path, res.Code, res.Body.String(), tc.status, tc.body)
+		}
+	}
+
+	adminCases := []struct {
+		method, path string
+		status       int
+		body         string
+	}{
+		{http.MethodGet, "/", http.StatusOK, "<title>Admin</title>"},
+		{http.MethodGet, "/settings", http.StatusOK, "<title>Admin</title>"},
+		{http.MethodGet, "/assets/app.js", http.StatusOK, "console.log(1)"},
+		{http.MethodGet, "/assets/missing.js", http.StatusNotFound, ""},
+		{http.MethodGet, "/api/healthz", http.StatusOK, `"status":"ok"`},
+		{http.MethodGet, "/api/v1/auth/status", http.StatusOK, `"state":"initializing"`},
+		{http.MethodGet, "/api/v1/admin/healthz", http.StatusUnauthorized, `"authentication_required"`},
+		{http.MethodPost, "/api/v1/mcp", http.StatusUnauthorized, ""},
+		{http.MethodGet, "/api/v1/display/agents", http.StatusNotFound, `"not_found"`},
+	}
+	for _, tc := range adminCases {
+		res := httptest.NewRecorder()
+		admin.ServeHTTP(res, httptest.NewRequest(tc.method, tc.path, nil))
+		if res.Code != tc.status || !strings.Contains(res.Body.String(), tc.body) {
+			t.Errorf("admin %s %s: got HTTP %d %q, want %d with %q", tc.method, tc.path, res.Code, res.Body.String(), tc.status, tc.body)
+		}
+	}
+}

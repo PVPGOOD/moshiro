@@ -9,8 +9,9 @@ ContainerName=moshiro-backend
 AutoUpdate=registry
 Network=moshiro.network
 PublishPort=127.0.0.1:8080:8080
+PublishPort=127.0.0.1:8081:8081
 Volume=moshiro-data.volume:/data
-Exec=-listen 0.0.0.0:8080 -db /data/moshiro.db -web-dir /app/web/display
+Exec=-listen 0.0.0.0:8080 -admin-listen 0.0.0.0:8081 -db /data/moshiro.db -traffic-db /data/traffic.db -metrics-db /data/metrics.db -web-dir /app/web/display -admin-web-dir /app/web/admin
 
 [Service]
 Restart=always

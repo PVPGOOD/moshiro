@@ -9,7 +9,10 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"path"
 	"path/filepath"
+	"strings"
+	"sync"
 	"time"
 
 	"github.com/kardianos/service"
@@ -30,9 +33,10 @@ func main() {
 		}
 		return
 	}
-	listen := flag.String("listen", "127.0.0.1:8080", "HTTP listen address")
+	listen := flag.String("listen", "127.0.0.1:8080", "HTTP listen address (guest/public entrypoint when -admin-listen is set)")
+	adminListen := flag.String("admin-listen", "", "optional dedicated HTTP listen address for admin frontend and admin/MCP APIs")
 	webDir := flag.String("web-dir", "", "directory containing the built display frontend")
-	adminWebDir := flag.String("admin-web-dir", "", "optional directory containing the built admin frontend for updater replacement")
+	adminWebDir := flag.String("admin-web-dir", "", "directory containing the built admin frontend")
 	dbPath := flag.String("db", "data/moshiro.db", "SQLite database file")
 	trafficDBPath := flag.String("traffic-db", "data/traffic.db", "SQLite database file for request traffic analytics")
 	metricsDBPath := flag.String("metrics-db", "data/metrics.db", "SQLite database file for 90-day hourly telemetry and probe history")
@@ -42,7 +46,7 @@ func main() {
 
 	var shutdownFn func()
 	run := func() error {
-		return runServer(*listen, *webDir, *adminWebDir, *dbPath, *trafficDBPath, *metricsDBPath, *trustedProxies, *secureCookies, &shutdownFn)
+		return runServer(*listen, *adminListen, *webDir, *adminWebDir, *dbPath, *trafficDBPath, *metricsDBPath, *trustedProxies, *secureCookies, &shutdownFn)
 	}
 	if !service.Interactive() {
 		svc, err := newOSService(os.Args[1:], run, func() {
@@ -63,9 +67,21 @@ func main() {
 	}
 }
 
-func runServer(listen, webDir, adminWebDir, dbPath, trafficDBPath, metricsDBPath, trustedProxies string, secureCookies bool, shutdownOut *func()) error {
+func runServer(listen, adminListen, webDir, adminWebDir, dbPath, trafficDBPath, metricsDBPath, trustedProxies string, secureCookies bool, shutdownOut *func()) error {
 	if webDir != "" {
 		if _, err := os.Stat(filepath.Join(webDir, "index.html")); err != nil {
+			return err
+		}
+	}
+	resolvedAdminWeb := adminWebDir
+	if resolvedAdminWeb == "" && webDir != "" {
+		sibling := filepath.Join(filepath.Dir(webDir), "admin")
+		if _, err := os.Stat(filepath.Join(sibling, "index.html")); err == nil {
+			resolvedAdminWeb = sibling
+		}
+	}
+	if adminListen != "" && resolvedAdminWeb != "" {
+		if _, err := os.Stat(filepath.Join(resolvedAdminWeb, "index.html")); err != nil {
 			return err
 		}
 	}
@@ -75,7 +91,7 @@ func runServer(listen, webDir, adminWebDir, dbPath, trafficDBPath, metricsDBPath
 	if rolled, target, err := updater.CheckBootGuard(exePath, webDir, 3); err != nil {
 		slog.Error("boot guard check failed", "error", err)
 	} else if rolled {
-		_ = updater.RollbackDir(adminWebDir)
+		_ = updater.RollbackDir(resolvedAdminWeb)
 		_ = updater.RollbackSQLite(dbPath)
 		updater.AppendBootLog(dbPath, exePath, "WARN", "启动保护检测到连续异常，已自动回退版本 "+target)
 		slog.Warn("rolled back broken update", "target_version", target)
@@ -106,40 +122,86 @@ func runServer(listen, webDir, adminWebDir, dbPath, trafficDBPath, metricsDBPath
 	if code := management.ClaimCode(); code != "" {
 		slog.Info("system awaiting initialization", "state", system.StateInitializing, "claim_code", code)
 	}
+
 	trusted := traffic.ParseTrustedProxies(trustedProxies)
+	var mainHandler http.Handler
+	var adminServer *http.Server
+	if strings.TrimSpace(adminListen) != "" {
+		mainHandler = traffic.Middleware(trafficStore, trusted, guestRoutes(func() string { return webDir }, management, trusted))
+		adminServer = &http.Server{
+			Addr:              strings.TrimSpace(adminListen),
+			Handler:           traffic.Middleware(trafficStore, trusted, adminRoutes(func() string { return resolvedAdminWeb }, management, trusted)),
+			ReadHeaderTimeout: 5 * time.Second,
+			ReadTimeout:       10 * time.Second,
+			IdleTimeout:       time.Minute,
+		}
+	} else {
+		mainHandler = traffic.Middleware(trafficStore, trusted, routes(webDir, management, trusted))
+	}
+
 	server := &http.Server{
 		Addr:              listen,
-		Handler:           traffic.Middleware(trafficStore, trusted, routes(webDir, management, trusted)),
+		Handler:           mainHandler,
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       10 * time.Second,
 		IdleTimeout:       time.Minute,
 	}
+
+	var shutdownOnce sync.Once
 	shutdown := func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-		_ = server.Shutdown(ctx)
-		if trafficStore != nil {
-			_ = trafficStore.Close()
-		}
-		if metricsStore != nil {
-			_ = metricsStore.Close()
-		}
-		_ = management.Close()
+		shutdownOnce.Do(func() {
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			_ = server.Shutdown(ctx)
+			if adminServer != nil {
+				_ = adminServer.Shutdown(ctx)
+			}
+			if trafficStore != nil {
+				_ = trafficStore.Close()
+			}
+			if metricsStore != nil {
+				_ = metricsStore.Close()
+			}
+			_ = management.Close()
+		})
 	}
 	if shutdownOut != nil {
 		*shutdownOut = shutdown
 	}
-	resolvedAdminWeb := adminWebDir
-	if resolvedAdminWeb == "" && webDir != "" {
-		sibling := filepath.Join(filepath.Dir(webDir), "admin")
-		if _, err := os.Stat(filepath.Join(sibling, "index.html")); err == nil {
-			resolvedAdminWeb = sibling
-		}
-	}
 	management.ConfigureUpdater(webDir, resolvedAdminWeb, func() {
 		updater.ScheduleRestart(exePath, rtMode, shutdown)
 	})
+
 	info := buildinfo.Get()
+	if adminServer != nil {
+		errCh := make(chan error, 2)
+		go func() {
+			slog.Info("admin backend listening", "address", adminServer.Addr, "admin_web_dir", resolvedAdminWeb, "version", info.Version)
+			if err := adminServer.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+				errCh <- err
+				shutdown()
+				return
+			}
+			errCh <- nil
+		}()
+		go func() {
+			slog.Info("backend listening", "address", listen, "admin_address", adminServer.Addr, "state", management.SystemState(),
+				"version", info.Version, "commit", info.Commit, "build_time", info.BuildTime)
+			if err := server.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+				errCh <- err
+				shutdown()
+				return
+			}
+			errCh <- nil
+		}()
+		err1 := <-errCh
+		err2 := <-errCh
+		if err1 != nil {
+			return err1
+		}
+		return err2
+	}
+
 	slog.Info("backend listening", "address", listen, "state", management.SystemState(),
 		"version", info.Version, "commit", info.Commit, "build_time", info.BuildTime)
 	if err := server.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
@@ -153,8 +215,7 @@ func fatal(err error) {
 	os.Exit(1)
 }
 
-func routes(webDir string, management *console.Console, trusted []*net.IPNet) http.Handler {
-	mux := http.NewServeMux()
+func buildAPIMux(management *console.Console) *http.ServeMux {
 	api := http.NewServeMux()
 	health := func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json; charset=utf-8")
@@ -170,9 +231,116 @@ func routes(webDir string, management *console.Console, trusted []*net.IPNet) ht
 	api.HandleFunc("GET /api/healthz", health)
 	api.HandleFunc("GET /api/v1/display/healthz", health)
 	management.Mount(api)
+	return api
+}
+
+func writeNotFoundJSON(w http.ResponseWriter) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(http.StatusNotFound)
+	_, _ = w.Write([]byte(`{"status":"not_found"}`))
+}
+
+func allowAPIOnly(next http.Handler, allow func(p string) bool) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !allow(r.URL.Path) {
+			writeNotFoundJSON(w)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+func isGuestAPIPath(p string) bool {
+	return p == "/api/healthz" ||
+		strings.HasPrefix(p, "/api/v1/display/") ||
+		strings.HasPrefix(p, "/api/v1/auth/") ||
+		strings.HasPrefix(p, "/api/v1/agent/")
+}
+
+func isAdminAPIPath(p string) bool {
+	return p == "/api/healthz" ||
+		strings.HasPrefix(p, "/api/v1/admin/") ||
+		strings.HasPrefix(p, "/api/v1/auth/") ||
+		p == "/api/v1/mcp"
+}
+
+func newStaticHandler(resolveDir func() string, spaFallback bool) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(r.URL.Path, "/api/") || r.URL.Path == "/api" {
+			writeNotFoundJSON(w)
+			return
+		}
+		dir := strings.TrimSpace(resolveDir())
+		if dir == "" {
+			http.NotFound(w, r)
+			return
+		}
+		clean := path.Clean("/" + r.URL.Path)
+		if clean == "/" {
+			w.Header().Set("Cache-Control", "no-cache")
+			http.ServeFile(w, r, filepath.Join(dir, "index.html"))
+			return
+		}
+		rel := strings.TrimPrefix(clean, "/")
+		target := filepath.Join(dir, filepath.FromSlash(rel))
+		absRoot, err1 := filepath.Abs(dir)
+		absTarget, err2 := filepath.Abs(target)
+		if err1 != nil || err2 != nil || (!strings.HasPrefix(absTarget, absRoot+string(filepath.Separator)) && absTarget != absRoot) {
+			http.NotFound(w, r)
+			return
+		}
+		info, err := os.Stat(absTarget)
+		if err == nil && !info.IsDir() {
+			if strings.HasPrefix(clean, "/assets/") {
+				w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+			} else if strings.HasSuffix(clean, ".html") {
+				w.Header().Set("Cache-Control", "no-cache")
+			}
+			http.ServeFile(w, r, absTarget)
+			return
+		}
+		if spaFallback && !strings.HasPrefix(clean, "/assets/") {
+			indexPath := filepath.Join(dir, "index.html")
+			if _, idxErr := os.Stat(indexPath); idxErr == nil {
+				w.Header().Set("Cache-Control", "no-cache")
+				http.ServeFile(w, r, indexPath)
+				return
+			}
+		}
+		http.NotFound(w, r)
+	})
+}
+
+// routes constructs the unified single-port handler (used when -admin-listen is unset).
+func routes(webDir string, management *console.Console, trusted []*net.IPNet) http.Handler {
+	mux := http.NewServeMux()
+	api := buildAPIMux(management)
 	mux.Handle("/api/", logging.LogRequests(traffic.AttachClient(trusted, management.OriginGuard(api))))
 	if webDir != "" {
-		mux.Handle("/", http.FileServer(http.Dir(webDir)))
+		mux.Handle("/", newStaticHandler(func() string { return webDir }, false))
 	}
+	return mux
+}
+
+// guestRoutes serves the public display frontend and guest/agent/auth APIs only,
+// blocking /api/v1/admin/* and /api/v1/mcp so the guest port can be exposed directly via Tunnel.
+func guestRoutes(resolveWebDir func() string, management *console.Console, trusted []*net.IPNet) http.Handler {
+	mux := http.NewServeMux()
+	api := buildAPIMux(management)
+	guarded := allowAPIOnly(management.OriginGuard(api), isGuestAPIPath)
+	mux.Handle("/api/", logging.LogRequests(traffic.AttachClient(trusted, guarded)))
+	mux.Handle("/", newStaticHandler(resolveWebDir, false))
+	return mux
+}
+
+// adminRoutes serves the admin SPA frontend and admin/auth/MCP APIs on a dedicated port
+// suitable for binding to a separate domain or private Cloudflare Tunnel.
+func adminRoutes(resolveAdminDir func() string, management *console.Console, trusted []*net.IPNet) http.Handler {
+	mux := http.NewServeMux()
+	api := buildAPIMux(management)
+	guarded := allowAPIOnly(management.OriginGuard(api), isAdminAPIPath)
+	mux.Handle("/api/", logging.LogRequests(traffic.AttachClient(trusted, guarded)))
+	mux.Handle("/", newStaticHandler(resolveAdminDir, true))
 	return mux
 }
