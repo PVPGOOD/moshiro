@@ -31,65 +31,6 @@ type Info struct {
 	Source  string `json:"source,omitempty"`
 }
 
-type overrideRule struct {
-	prefix  netip.Prefix
-	asn     string
-	carrier string
-	country string
-}
-
-// curatedOverrides covers major backbone ranges that public BGP dumps omit or mark unrouted (e.g. CN2 59.43.0.0/16).
-var curatedOverrides = []overrideRule{
-	{netip.MustParsePrefix("59.43.0.0/16"), "AS4809", "中国电信 CN2", "CN"},
-	{netip.MustParsePrefix("202.97.0.0/16"), "AS4134", "中国电信 163", "CN"},
-	{netip.MustParsePrefix("218.30.0.0/15"), "AS4134", "中国电信 163", "CN"},
-	{netip.MustParsePrefix("59.38.0.0/15"), "AS4134", "中国电信 163", "CN"},
-	{netip.MustParsePrefix("218.105.0.0/16"), "AS9929", "中国联通 9929", "CN"},
-	{netip.MustParsePrefix("210.51.0.0/16"), "AS9929", "中国联通 9929", "CN"},
-	{netip.MustParsePrefix("219.158.0.0/16"), "AS4837", "中国联通 4837", "CN"},
-	{netip.MustParsePrefix("223.120.0.0/15"), "AS58453", "中国移动 CMI", "CN"},
-	{netip.MustParsePrefix("221.176.0.0/13"), "AS9808", "中国移动", "CN"},
-}
-
-var knownCarriers = map[string]string{
-	"AS4134":   "中国电信 163",
-	"AS4809":   "中国电信 CN2",
-	"AS4812":   "上海电信",
-	"AS4837":   "中国联通 4837",
-	"AS9929":   "中国联通 9929",
-	"AS10099":  "中国联通国际 CUG",
-	"AS9808":   "中国移动",
-	"AS58453":  "中国移动 CMI",
-	"AS58807":  "中国移动 CMIN2",
-	"AS4538":   "教育网 CERNET",
-	"AS7497":   "科技网 CSTNET",
-	"AS2914":   "NTT",
-	"AS2497":   "IIJ",
-	"AS2516":   "KDDI",
-	"AS17676":  "SoftBank",
-	"AS4766":   "KT",
-	"AS9318":   "SK Broadband",
-	"AS3462":   "HiNet",
-	"AS4637":   "Telstra",
-	"AS7473":   "Singtel",
-	"AS3491":   "PCCW",
-	"AS1299":   "Arelion",
-	"AS174":    "Cogent",
-	"AS3356":   "Lumen",
-	"AS3257":   "GTT",
-	"AS6939":   "Hurricane Electric",
-	"AS6453":   "TATA",
-	"AS13335":  "Cloudflare",
-	"AS15169":  "Google",
-	"AS16509":  "Amazon AWS",
-	"AS8075":   "Microsoft",
-	"AS20940":  "Akamai",
-	"AS54113":  "Fastly",
-	"AS31898":  "Oracle Cloud",
-	"AS45102":  "Alibaba Cloud",
-	"AS132203": "Tencent Cloud",
-}
-
 type ipRange struct {
 	start   netip.Addr
 	end     netip.Addr
@@ -103,21 +44,27 @@ type table struct {
 	v6 []ipRange
 }
 
-// DB holds a thread-safe offline IP-to-ASN database (curated overrides + iptoasn.com TSV.gz)
-// and verified router geolocation from RIPE IPmap (daily dump + cached online fallback).
+// DB holds upstream IP-to-ASN and router geolocation sources with zero hardcoded CIDR tables:
+// - iptoasn.com (daily offline BGP TSV.gz) + RIPEstat IRR/WHOIS (cached online fallback for unrouted backbones/netnames)
+// - bgp.tools/asns.csv (daily offline operator name & network class directory: T1/Carrier/Content/Eyeball)
+// - RIPE IPmap (daily offline dump + cached online fallback) + disk-backed DB-IP City Lite for non-backbone IPs.
 type DB struct {
-	mu         sync.RWMutex
-	tbl        *table
-	ipmap      *ipmapTable
-	ipmapAPI   string
-	ipmapCache map[netip.Addr]ipmapCacheEntry
-	cacheDir   string
-	url        string
-	client     *http.Client
-	log        *slog.Logger
+	mu            sync.RWMutex
+	tbl           *table
+	asns          map[string]ASNMeta
+	ipmap         *ipmapTable
+	ipmapAPI      string
+	ipmapCache    map[netip.Addr]ipmapCacheEntry
+	ripeStatAPI   string
+	ripeStatCache map[netip.Addr]ripeStatCacheEntry
+	dbip          *mmdbReader
+	cacheDir      string
+	url           string
+	client        *http.Client
+	log           *slog.Logger
 }
 
-// New creates a new DB that caches ip2asn-combined.tsv.gz and RIPE IPmap inside cacheDir (if non-empty).
+// New creates a new DB that caches upstream databases inside cacheDir (if non-empty).
 func New(cacheDir, sourceURL string, log *slog.Logger) *DB {
 	if strings.TrimSpace(sourceURL) == "" {
 		sourceURL = DefaultSourceURL
@@ -133,10 +80,13 @@ func New(cacheDir, sourceURL string, log *slog.Logger) *DB {
 	}
 	if cacheDir != "" {
 		d.ipmapAPI = ipmapAPIURLPrefix
+		d.ripeStatAPI = ripeStatWhoisPrefix
 		if err := d.LoadFile(filepath.Join(cacheDir, "ip2asn-combined.tsv.gz")); err == nil {
 			d.log.Info("loaded cached ip2asn database", "entries_v4", len(d.tbl.v4), "entries_v6", len(d.tbl.v6))
 		}
 		d.loadIPMapFromDisk()
+		d.loadDBIPFromDisk()
+		d.loadASNCatalogFromDisk()
 	}
 	return d
 }
@@ -153,6 +103,8 @@ func (d *DB) StartBackgroundRefresh(ctx context.Context, interval time.Duration)
 			}
 		}
 		d.refreshIPMapIfNeeded(ctx)
+		d.refreshDBIPIfNeeded(ctx)
+		d.refreshASNCatalogIfNeeded(ctx)
 		ticker := time.NewTicker(interval)
 		defer ticker.Stop()
 		for {
@@ -164,6 +116,8 @@ func (d *DB) StartBackgroundRefresh(ctx context.Context, interval time.Duration)
 					d.log.Warn("ip2asn refresh failed", "error", err)
 				}
 				d.refreshIPMapIfNeeded(ctx)
+				d.refreshDBIPIfNeeded(ctx)
+				d.refreshASNCatalogIfNeeded(ctx)
 			}
 		}
 	}()
@@ -304,7 +258,7 @@ func parseTSV(r io.Reader) (*table, error) {
 	return tbl, nil
 }
 
-// Lookup resolves an IP using Tier 1 curated backbone rules first, then Tier 2 ip2asn binary search.
+// Lookup resolves an IP using the offline ip2asn database.
 func (d *DB) Lookup(rawIP string) (Info, bool) {
 	addr, err := netip.ParseAddr(strings.TrimSpace(rawIP))
 	if err != nil {
@@ -313,17 +267,6 @@ func (d *DB) Lookup(rawIP string) (Info, bool) {
 	addr = addr.Unmap()
 	if addr.IsPrivate() || addr.IsLoopback() || addr.IsLinkLocalUnicast() || addr.IsMulticast() {
 		return Info{}, false
-	}
-	// Tier 1: curated backbone overrides (e.g. 59.43.0.0/16 -> AS4809 CN2).
-	for _, rule := range curatedOverrides {
-		if rule.prefix.Contains(addr) {
-			return Info{
-				ASN:     rule.asn,
-				Carrier: rule.carrier,
-				Country: rule.country,
-				Source:  "override",
-			}, true
-		}
 	}
 	if d == nil {
 		return Info{}, false
@@ -348,25 +291,9 @@ func (d *DB) Lookup(rawIP string) (Info, bool) {
 	if addr.Compare(rec.end) > 0 {
 		return Info{}, false
 	}
-	carrier := knownCarriers[rec.asn]
-	if carrier == "" {
-		lo := strings.ToLower(rec.org)
-		switch {
-		case strings.Contains(lo, "cn2"):
-			carrier = "中国电信 CN2"
-		case strings.Contains(lo, "chinanet"):
-			carrier = "中国电信 163"
-		case strings.Contains(lo, "china169"):
-			carrier = "中国联通 4837"
-		case strings.Contains(lo, "cmi") || strings.Contains(lo, "china mobile international"):
-			carrier = "中国移动 CMI"
-		case strings.Contains(lo, "cloudflare"):
-			carrier = "Cloudflare"
-		}
-	}
 	return Info{
 		ASN:     rec.asn,
-		Carrier: carrier,
+		Carrier: rec.org,
 		Org:     rec.org,
 		Country: rec.country,
 		Source:  "ip2asn",
@@ -401,7 +328,11 @@ func (d *DB) EnrichTrace(trace map[string]any) {
 			}
 		}
 	}
-	d.prefetchOnlineRegions(allIPs)
+	var wg sync.WaitGroup
+	wg.Add(2)
+	go func() { defer wg.Done(); d.prefetchOnlineRegions(allIPs) }()
+	go func() { defer wg.Done(); d.prefetchRIPEStat(allIPs) }()
+	wg.Wait()
 	for _, rawHop := range hops {
 		hop, ok := rawHop.(map[string]any)
 		if !ok {
@@ -446,38 +377,61 @@ func (d *DB) enrichHopMap(m map[string]any) {
 			m["region_source"] = reg.Source
 		}
 	}
-	info, ok := d.Lookup(ipStr)
-	if !ok {
-		return
-	}
-	// Overrides always win (e.g. 59.43.x.x -> AS4809 CN2); ip2asn fills empty fields without overwriting richer agent values.
-	if info.Source == "override" {
-		m["asn"] = info.ASN
-		m["carrier"] = info.Carrier
-		if cur, _ := m["country"].(string); cur == "" && info.Country != "" {
-			m["country"] = info.Country
+	rs, hasRS := d.getCachedRIPEStat(ipStr)
+	if hasRS {
+		if rs.NetName != "" {
+			if cur, _ := m["netname"].(string); cur == "" {
+				m["netname"] = rs.NetName
+			}
 		}
-		m["asn_source"] = info.Source
-		return
+		if rs.Org != "" {
+			if cur, _ := m["org"].(string); cur == "" {
+				m["org"] = rs.Org
+			}
+		}
 	}
-	updated := false
-	if cur, _ := m["asn"].(string); cur == "" && info.ASN != "" {
-		m["asn"] = info.ASN
-		updated = true
+	info, hasIP2ASN := d.Lookup(ipStr)
+	if hasIP2ASN {
+		updated := false
+		if cur, _ := m["asn"].(string); cur == "" && info.ASN != "" {
+			m["asn"] = info.ASN
+			updated = true
+		}
+		if cur, _ := m["org"].(string); cur == "" && info.Org != "" {
+			m["org"] = info.Org
+			updated = true
+		}
+		if cur, _ := m["country"].(string); cur == "" && info.Country != "" && !(hasRS && rs.IsBackbone) {
+			m["country"] = info.Country
+			updated = true
+		}
+		if updated {
+			m["asn_source"] = info.Source
+		}
+	} else if hasRS && rs.ASN != "" {
+		if cur, _ := m["asn"].(string); cur == "" {
+			m["asn"] = rs.ASN
+			m["asn_source"] = "ripestat-irr"
+		}
 	}
-	if cur, _ := m["carrier"].(string); cur == "" && info.Carrier != "" {
-		m["carrier"] = info.Carrier
-		updated = true
+	// Enrich operator name and network class (T1/Carrier/Content/Eyeball) from upstream bgp.tools/asns.csv.
+	asnStr, _ := m["asn"].(string)
+	if meta, ok := d.LookupASNMeta(asnStr); ok {
+		if meta.Name != "" {
+			if cur, _ := m["carrier"].(string); cur == "" {
+				m["carrier"] = meta.Name
+			}
+		}
+		if meta.Class != "" {
+			if cur, _ := m["asn_class"].(string); cur == "" {
+				m["asn_class"] = meta.Class
+			}
+		}
 	}
-	if cur, _ := m["org"].(string); cur == "" && info.Org != "" {
-		m["org"] = info.Org
-		updated = true
-	}
-	if cur, _ := m["country"].(string); cur == "" && info.Country != "" {
-		m["country"] = info.Country
-		updated = true
-	}
-	if updated {
-		m["asn_source"] = info.Source
+	// Fallback carrier from upstream org text when bgp.tools catalog is not yet loaded.
+	if cur, _ := m["carrier"].(string); cur == "" {
+		if orgStr, _ := m["org"].(string); orgStr != "" {
+			m["carrier"] = orgStr
+		}
 	}
 }

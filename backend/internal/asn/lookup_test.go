@@ -1,6 +1,7 @@
 package asn
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -8,7 +9,7 @@ import (
 	"testing"
 )
 
-func TestLookupOverridesAndIP2ASN(t *testing.T) {
+func TestLookupIP2ASN(t *testing.T) {
 	db := New("", "", nil)
 	sample := strings.Join([]string{
 		"59.38.104.0\t59.38.111.255\t4134\tCN\tCHINANET-BACKBONE - No.31,Jin-rong Street",
@@ -20,46 +21,97 @@ func TestLookupOverridesAndIP2ASN(t *testing.T) {
 		t.Fatalf("LoadTSV failed: %v", err)
 	}
 
-	// CN2 override must supply AS4809 even though ip2asn marks 59.43.0.0/16 as unrouted.
-	cn2, ok := db.Lookup("59.43.189.217")
-	if !ok || cn2.ASN != "AS4809" || cn2.Carrier != "中国电信 CN2" || cn2.Source != "override" {
-		t.Fatalf("unexpected CN2 lookup: ok=%v info=%+v", ok, cn2)
+	// Unrouted prefixes must NOT be hardcoded; they fall through to upstream RIPEstat IRR/WHOIS.
+	if _, ok := db.Lookup("59.43.189.217"); ok {
+		t.Fatalf("expected unrouted 59.43.189.217 to miss ip2asn without hardcoded override")
 	}
 
-	// 59.38.104.106 must be ordinary China Telecom 163 (AS4134), NOT CN2.
 	ct163, ok := db.Lookup("59.38.104.106")
-	if !ok || ct163.ASN != "AS4134" || ct163.Carrier != "中国电信 163" {
+	if !ok || ct163.ASN != "AS4134" || ct163.Country != "CN" || ct163.Source != "ip2asn" {
 		t.Fatalf("unexpected 163 lookup: ok=%v info=%+v", ok, ct163)
 	}
 
-	// Standard IPv4 lookup from ip2asn.
 	peg, ok := db.Lookup("107.149.65.62")
 	if !ok || peg.ASN != "AS54600" || peg.Country != "US" || peg.Source != "ip2asn" {
 		t.Fatalf("unexpected IPv4 ip2asn lookup: ok=%v info=%+v", ok, peg)
 	}
 
-	// Standard IPv6 lookup from ip2asn.
 	cf, ok := db.Lookup("2606:4700:4700::1111")
-	if !ok || cf.ASN != "AS13335" || cf.Carrier != "Cloudflare" || cf.Source != "ip2asn" {
+	if !ok || cf.ASN != "AS13335" || cf.Source != "ip2asn" {
 		t.Fatalf("unexpected IPv6 ip2asn lookup: ok=%v info=%+v", ok, cf)
 	}
+}
 
-	// EnrichTrace fills missing fields and applies CN2 override cleanly.
+func TestRIPEStatIRRFallbackAndBackboneDetection(t *testing.T) {
+	var hits atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		switch r.URL.Query().Get("resource") {
+		case "59.43.189.217":
+			_, _ = w.Write([]byte(`{"data":{"records":[[{"key":"netname","value":"CN2-BB"},{"key":"descr","value":"Chinatelecom Next Carrying Network backbone"}]],"irr_records":[[{"key":"route","value":"59.43.0.0/16"},{"key":"descr","value":"Chinatelecom Next Carrying Network backbone"},{"key":"origin","value":"4809"}]]}}`))
+		case "218.30.49.65":
+			_, _ = w.Write([]byte(`{"data":{"records":[[{"key":"netname","value":"CHINANET-US-POP"},{"key":"descr","value":"Chinanet POP in American"}]],"irr_records":[[{"key":"route","value":"218.30.0.0/15"},{"key":"origin","value":"4134"}]]}}`))
+		case "240e:3b7:3cc0:f30:c4de:7b59:de37:7":
+			_, _ = w.Write([]byte(`{"data":{"records":[[{"key":"netname","value":"CT-IPV6-BROADBAND-ADDRESS"},{"key":"descr","value":"Chinatelecom IPv6 address for fixed broadband"}]],"irr_records":[[{"key":"route6","value":"240e::/20"},{"key":"origin","value":"4134"}],[{"key":"route6","value":"240e:3b7::/32"},{"key":"origin","value":"134774"}]]}}`))
+		default:
+			_, _ = w.Write([]byte(`{"data":{"records":[],"irr_records":[]}}`))
+		}
+	}))
+	defer srv.Close()
+
+	db := New("", "", nil)
+	db.ripeStatAPI = srv.URL + "/?resource="
+	if err := db.LoadASNCatalogCSV(strings.NewReader(strings.Join([]string{
+		"asn,name,class,cc",
+		"AS4809,China Telecom Next Generation Carrier Network,Carrier,CN",
+		"AS4134,China Telecom Backbone,Carrier,CN",
+		"AS2914,\"NTT America, Inc.\",T1,US",
+		"AS3356,Lumen (Level 3),T1,US",
+		"AS134774,CHINANET Guangdong province Shenzhen MAN network,Unknown,CN",
+	}, "\n"))); err != nil {
+		t.Fatalf("LoadASNCatalogCSV failed: %v", err)
+	}
+	if ntt, ok := db.LookupASNMeta("AS2914"); !ok || ntt.Name != "NTT America, Inc." || ntt.Class != "T1" {
+		t.Fatalf("unexpected NTT ASN meta: ok=%v meta=%+v", ok, ntt)
+	}
+	if lumen, ok := db.LookupASNMeta("3356"); !ok || lumen.Name != "Lumen (Level 3)" || lumen.Class != "T1" {
+		t.Fatalf("unexpected Lumen ASN meta: ok=%v meta=%+v", ok, lumen)
+	}
+
 	trace := map[string]any{
 		"hops": []any{
-			map[string]any{"hop": 1, "ip": "59.43.189.217", "asn": ""},
-			map[string]any{"hop": 2, "ip": "107.149.65.62", "asn": ""},
+			map[string]any{"hop": 1, "ip": "59.43.189.217"},
+			map[string]any{"hop": 2, "ip": "218.30.49.65"},
+			map[string]any{"hop": 3, "ip": "240e:3b7:3cc0:f30:c4de:7b59:de37:7"},
 		},
 	}
 	db.EnrichTrace(trace)
 	hops := trace["hops"].([]any)
 	h0 := hops[0].(map[string]any)
 	h1 := hops[1].(map[string]any)
-	if h0["asn"] != "AS4809" || h0["asn_source"] != "override" {
-		t.Fatalf("expected hop 1 enriched with AS4809 override, got %+v", h0)
+	h2 := hops[2].(map[string]any)
+	if h0["asn"] != "AS4809" || h0["asn_source"] != "ripestat-irr" || h0["carrier"] != "China Telecom Next Generation Carrier Network" || h0["asn_class"] != "Carrier" {
+		t.Fatalf("unexpected CN2 RIPEstat enrichment: %+v", h0)
 	}
-	if h1["asn"] != "AS54600" || h1["asn_source"] != "ip2asn" {
-		t.Fatalf("expected hop 2 enriched with AS54600 ip2asn, got %+v", h1)
+	if _, hasCountry := h0["country"]; hasCountry {
+		t.Fatalf("expected no hardcoded country from RIPEstat WHOIS, got %+v", h0)
+	}
+	if h1["asn"] != "AS4134" || h1["netname"] != "CHINANET-US-POP" || h1["carrier"] != "China Telecom Backbone" || h1["asn_class"] != "Carrier" {
+		t.Fatalf("unexpected US-POP RIPEstat enrichment: %+v", h1)
+	}
+	if _, hasCountry := h1["country"]; hasCountry {
+		t.Fatalf("expected US-POP hop to not be stamped CN, got %+v", h1)
+	}
+	if h2["asn"] != "AS134774" || h2["netname"] != "CT-IPV6-BROADBAND-ADDRESS" || h2["carrier"] != "CHINANET Guangdong province Shenzhen MAN network" {
+		t.Fatalf("expected most-specific route6 AS134774, got %+v", h2)
+	}
+	if hits.Load() != 3 {
+		t.Fatalf("expected 3 RIPEstat hits, got %d", hits.Load())
+	}
+	// Repeat must serve from cache.
+	db.EnrichTrace(trace)
+	if hits.Load() != 3 {
+		t.Fatalf("expected cached RIPEstat lookup (still 3 hits), got %d", hits.Load())
 	}
 }
 
@@ -76,23 +128,20 @@ func TestIPMapLookupAndEnrichTrace(t *testing.T) {
 		t.Fatalf("LoadIPMapCSV failed: %v", err)
 	}
 
-	// Private IPs in RIPE dump must be skipped.
 	if _, ok := db.LookupRegion("192.168.199.5"); ok {
 		t.Fatalf("expected private IP 192.168.199.5 to be skipped")
 	}
 
-	// Higher-score Los Angeles entry must win over stale lower-score Beijing entry.
 	cn2, ok := db.LookupRegion("59.43.186.213")
 	if !ok || cn2.City != "Los Angeles" || cn2.Province != "California" || cn2.CountryCode != "US" {
 		t.Fatalf("unexpected CN2 IPmap lookup: ok=%v reg=%+v", ok, cn2)
 	}
 
-	// Overseas CN2/163 PoPs must preserve RIPE IPmap's country ("US") even when ASN override says CN.
 	trace := map[string]any{
 		"hops": []any{
-			map[string]any{"hop": 1, "ip": "59.43.186.213", "asn": ""},
-			map[string]any{"hop": 2, "ip": "202.97.93.89", "asn": ""},
-			map[string]any{"hop": 3, "ip": "218.30.49.66", "asn": ""},
+			map[string]any{"hop": 1, "ip": "59.43.186.213"},
+			map[string]any{"hop": 2, "ip": "202.97.93.89"},
+			map[string]any{"hop": 3, "ip": "218.30.49.66"},
 		},
 	}
 	db.EnrichTrace(trace)
@@ -100,14 +149,14 @@ func TestIPMapLookupAndEnrichTrace(t *testing.T) {
 	h0 := hops[0].(map[string]any)
 	h1 := hops[1].(map[string]any)
 	h2 := hops[2].(map[string]any)
-	if h0["asn"] != "AS4809" || h0["country"] != "US" || h0["city"] != "Los Angeles" || h0["region_source"] != "ripe-ipmap" {
-		t.Fatalf("expected CN2 LAX hop, got %+v", h0)
+	if h0["country"] != "US" || h0["city"] != "Los Angeles" || h0["region_source"] != "ripe-ipmap" {
+		t.Fatalf("expected LAX hop, got %+v", h0)
 	}
-	if h1["asn"] != "AS4134" || h1["country"] != "CN" || h1["city"] != "Guangzhou" || h1["region_source"] != "ripe-ipmap" {
-		t.Fatalf("expected 163 CAN hop, got %+v", h1)
+	if h1["country"] != "CN" || h1["city"] != "Guangzhou" || h1["region_source"] != "ripe-ipmap" {
+		t.Fatalf("expected CAN hop, got %+v", h1)
 	}
-	if h2["asn"] != "AS4134" || h2["country"] != "US" || h2["city"] != "Los Angeles" || h2["region_source"] != "ripe-ipmap" {
-		t.Fatalf("expected 163 LAX hop, got %+v", h2)
+	if h2["country"] != "US" || h2["city"] != "Los Angeles" || h2["region_source"] != "ripe-ipmap" {
+		t.Fatalf("expected LAX hop, got %+v", h2)
 	}
 }
 
@@ -144,9 +193,58 @@ func TestIPMapOnlineFallbackNoClientParamAndCache(t *testing.T) {
 	if hits.Load() != 1 {
 		t.Fatalf("expected deduplicated online call (1 hit), got %d", hits.Load())
 	}
-	// Second trace must hit in-memory cache without another HTTP request.
 	db.EnrichTrace(trace)
 	if hits.Load() != 1 {
 		t.Fatalf("expected cached lookup (still 1 hit), got %d", hits.Load())
+	}
+}
+
+func TestLookupTargetsDNSAndBatch(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("resource") == "59.43.189.217" {
+			_, _ = w.Write([]byte(`{"data":{"records":[[{"key":"netname","value":"CN2-BB"},{"key":"descr","value":"Chinatelecom Next Carrying Network backbone"}]],"irr_records":[[{"key":"route","value":"59.43.0.0/16"},{"key":"origin","value":"4809"}]]}}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"data":{"records":[],"irr_records":[]}}`))
+	}))
+	defer srv.Close()
+
+	db := New("", "", nil)
+	db.ripeStatAPI = srv.URL + "/?resource="
+	if err := db.LoadASNCatalogCSV(strings.NewReader(strings.Join([]string{
+		"asn,name,class,cc",
+		"AS4809,China Telecom Next Generation Carrier Network,Carrier,CN",
+		"AS4134,China Telecom Backbone,Carrier,CN",
+		"AS2914,\"NTT America, Inc.\",T1,US",
+		"AS3356,Lumen (Level 3),T1,US",
+		"AS134774,CHINANET Guangdong province Shenzhen MAN network,Unknown,CN",
+	}, "\n"))); err != nil {
+		t.Fatalf("LoadASNCatalogCSV failed: %v", err)
+	}
+	if ntt, ok := db.LookupASNMeta("AS2914"); !ok || ntt.Name != "NTT America, Inc." || ntt.Class != "T1" {
+		t.Fatalf("unexpected NTT ASN meta: ok=%v meta=%+v", ok, ntt)
+	}
+	if lumen, ok := db.LookupASNMeta("3356"); !ok || lumen.Name != "Lumen (Level 3)" || lumen.Class != "T1" {
+		t.Fatalf("unexpected Lumen ASN meta: ok=%v meta=%+v", ok, lumen)
+	}
+
+	results := db.LookupTargets(context.Background(), []string{"59.43.189.217", "10.0.0.1", "localhost"})
+	if len(results) < 3 {
+		t.Fatalf("expected at least 3 results, got %+v", results)
+	}
+	var gotCN2, gotPriv, gotLocalhost bool
+	for _, r := range results {
+		if r.IP == "59.43.189.217" && r.ASN == "AS4809" && r.NetName == "CN2-BB" && r.Country == "" {
+			gotCN2 = true
+		}
+		if r.IP == "10.0.0.1" && r.Private {
+			gotPriv = true
+		}
+		if r.ResolvedFrom == "localhost" && r.Private {
+			gotLocalhost = true
+		}
+	}
+	if !gotCN2 || !gotPriv || !gotLocalhost {
+		t.Fatalf("unexpected LookupTargets results: %+v", results)
 	}
 }
