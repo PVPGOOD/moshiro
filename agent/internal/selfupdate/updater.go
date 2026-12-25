@@ -199,7 +199,7 @@ func (u *Updater) fetchRelease(ctx context.Context, targetVersion string) (relea
 	}
 	resp, err := doGETWithMirror(ctx, u.cfg.HTTPClient, endpoint, func(req *http.Request) {
 		req.Header.Set("Accept", "application/vnd.github+json")
-		req.Header.Set("User-Agent", "moshiro-agent/"+u.cfg.CurrentVersion)
+		req.Header.Set("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36")
 	})
 	if err != nil {
 		return releaseInfo{}, err
@@ -255,7 +255,7 @@ func selectAssets(rel releaseInfo, goos, goarch string) (name, url, sumsURL stri
 
 func (u *Updater) fetchExpectedSHA256(ctx context.Context, sumsURL, assetName string) (string, error) {
 	resp, err := doGETWithMirror(ctx, u.cfg.HTTPClient, sumsURL, func(req *http.Request) {
-		req.Header.Set("User-Agent", "moshiro-agent/"+u.cfg.CurrentVersion)
+		req.Header.Set("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36")
 	})
 	if err != nil {
 		return "", err
@@ -294,7 +294,7 @@ func (u *Updater) downloadFileOnce(ctx context.Context, downloadURL, dest, tag s
 	if err != nil {
 		return "", err
 	}
-	req.Header.Set("User-Agent", "moshiro-agent/"+u.cfg.CurrentVersion)
+	req.Header.Set("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36")
 	resp, err := u.cfg.HTTPClient.Do(req)
 	if err != nil {
 		return "", err

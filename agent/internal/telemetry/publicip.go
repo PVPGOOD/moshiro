@@ -134,7 +134,7 @@ func fetchPublicIP(ctx context.Context, endpoint, dialNetwork string, wantV6 boo
 	if err != nil {
 		return ""
 	}
-	req.Header.Set("User-Agent", "moshiro-agent")
+	req.Header.Set("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36")
 	resp, err := client.Do(req)
 	if err != nil {
 		return ""
