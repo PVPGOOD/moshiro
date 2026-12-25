@@ -1,0 +1,3 @@
+[Network]
+NetworkName=moshiro-dualstack
+IPv6=true
