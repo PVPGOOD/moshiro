@@ -50,7 +50,7 @@ func probeRange(ctx context.Context, client *http.Client, url string) (total int
 	if err != nil {
 		return 0, false
 	}
-	req.Header.Set("User-Agent", "moshiro-updater")
+	req.Header.Set("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36")
 	res, err := client.Do(req)
 	if err != nil {
 		return 0, false
@@ -237,7 +237,7 @@ func downloadChunk(
 		if err != nil {
 			return err
 		}
-		req.Header.Set("User-Agent", "moshiro-updater")
+		req.Header.Set("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36")
 		req.Header.Set("Range", fmt.Sprintf("bytes=%d-%d", start, c.End))
 
 		res, err := client.Do(req)
@@ -302,7 +302,7 @@ func downloadSingle(ctx context.Context, client *http.Client, url, dst string, t
 	if err != nil {
 		return "", err
 	}
-	req.Header.Set("User-Agent", "moshiro-updater")
+	req.Header.Set("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36")
 	res, err := client.Do(req)
 	if err != nil {
 		return "", err

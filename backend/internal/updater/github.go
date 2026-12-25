@@ -98,7 +98,7 @@ func assetName(goos, goarch string) string {
 func fetchLatestRelease(ctx context.Context, client *http.Client, endpoint string) (githubRelease, error) {
 	res, _, err := doGETWithMirror(ctx, client, endpoint, func(req *http.Request) {
 		req.Header.Set("Accept", "application/vnd.github+json")
-		req.Header.Set("User-Agent", "moshiro-updater")
+		req.Header.Set("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36")
 	})
 	if err != nil {
 		return githubRelease{}, err
@@ -121,7 +121,7 @@ func fetchPreviousRelease(ctx context.Context, client *http.Client, latestEndpoi
 	listURL := strings.TrimSuffix(latestEndpoint, "/latest") + "?per_page=10"
 	res, _, err := doGETWithMirror(ctx, client, listURL, func(req *http.Request) {
 		req.Header.Set("Accept", "application/vnd.github+json")
-		req.Header.Set("User-Agent", "moshiro-updater")
+		req.Header.Set("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36")
 	})
 	if err != nil || res.StatusCode != http.StatusOK {
 		if res != nil {
@@ -167,7 +167,7 @@ func findAsset(rel githubRelease, name string) (string, bool) {
 
 func fetchExpectedChecksum(ctx context.Context, client *http.Client, url, targetAsset string) (string, error) {
 	res, _, err := doGETWithMirror(ctx, client, url, func(req *http.Request) {
-		req.Header.Set("User-Agent", "moshiro-updater")
+		req.Header.Set("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36")
 	})
 	if err != nil {
 		return "", err
