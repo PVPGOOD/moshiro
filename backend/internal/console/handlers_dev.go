@@ -600,20 +600,20 @@ func (c *Console) buildMCPServer() *mcp.Server {
 				full := boolArg(args, "full") || includeTicks
 				if !full {
 					type compactAgent struct {
-						ID               int64  `json:"id"`
-						Name             string `json:"name"`
-						Region           string `json:"region,omitempty"`
-						State            string `json:"state"`
-						StateLabel       string `json:"state_label,omitempty"`
-						WorkState        string `json:"work_state,omitempty"`
-						Version          string `json:"version,omitempty"`
-						PublicIPv4       string `json:"public_ipv4,omitempty"`
-						PublicIPv6       string `json:"public_ipv6,omitempty"`
-						ProbeHost        string `json:"probe_host,omitempty"`
-						ProbePort        int    `json:"probe_port,omitempty"`
-						QUICReady        bool   `json:"quic_ready"`
-						Paused           bool   `json:"paused,omitempty"`
-						Disabled         bool   `json:"disabled,omitempty"`
+						ID              int64  `json:"id"`
+						Name            string `json:"name"`
+						Region          string `json:"region,omitempty"`
+						State           string `json:"state"`
+						StateLabel      string `json:"state_label,omitempty"`
+						WorkState       string `json:"work_state,omitempty"`
+						Version         string `json:"version,omitempty"`
+						PublicIPv4      string `json:"public_ipv4,omitempty"`
+						PublicIPv6      string `json:"public_ipv6,omitempty"`
+						ProbeHost       string `json:"probe_host,omitempty"`
+						ProbePort       int    `json:"probe_port,omitempty"`
+						QUICReady       bool   `json:"quic_ready"`
+						Paused          bool   `json:"paused,omitempty"`
+						Disabled        bool   `json:"disabled,omitempty"`
 						LastHeartbeatAt string `json:"last_heartbeat_at,omitempty"`
 						ConfigSyncState string `json:"config_sync_state,omitempty"`
 					}
