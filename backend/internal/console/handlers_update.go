@@ -7,6 +7,7 @@ import (
 
 	"moshiro/backend/internal/httpx"
 	"moshiro/backend/internal/updater"
+	"moshiro/internal/update"
 )
 
 func (c *Console) updateStatus(_ *http.Request) (httpx.Result, error) {
@@ -31,7 +32,7 @@ func (c *Console) checkUpdate(r *http.Request) (httpx.Result, error) {
 		}
 		return httpx.OK(snap), nil
 	}
-	if !snap.AgentsPaused && snap.TargetVersion != "" && c.agentHub != nil {
+	if !snap.AgentsPaused && snap.TargetVersion != "" && snap.UpdateScope != update.ScopeWeb && c.agentHub != nil {
 		_, _ = c.agentHub.TriggerUpdateAll(r.Context(), false, snap.TargetVersion)
 	}
 	return httpx.OK(snap), nil

@@ -123,20 +123,29 @@ func runServer(listen, adminListen, webDir, adminWebDir, dbPath, trafficDBPath, 
 		slog.Info("system awaiting initialization", "state", system.StateInitializing, "claim_code", code)
 	}
 
+	resolveDisplayDir := func() string {
+		d, _ := management.ActiveWebDirs(webDir, resolvedAdminWeb)
+		return d
+	}
+	resolveAdminDir := func() string {
+		_, a := management.ActiveWebDirs(webDir, resolvedAdminWeb)
+		return a
+	}
+
 	trusted := traffic.ParseTrustedProxies(trustedProxies)
 	var mainHandler http.Handler
 	var adminServer *http.Server
 	if strings.TrimSpace(adminListen) != "" {
-		mainHandler = traffic.Middleware(trafficStore, trusted, guestRoutes(func() string { return webDir }, management, trusted))
+		mainHandler = traffic.Middleware(trafficStore, trusted, guestRoutes(resolveDisplayDir, management, trusted))
 		adminServer = &http.Server{
 			Addr:              strings.TrimSpace(adminListen),
-			Handler:           traffic.Middleware(trafficStore, trusted, adminRoutes(func() string { return resolvedAdminWeb }, management, trusted)),
+			Handler:           traffic.Middleware(trafficStore, trusted, adminRoutes(resolveAdminDir, management, trusted)),
 			ReadHeaderTimeout: 5 * time.Second,
 			ReadTimeout:       10 * time.Second,
 			IdleTimeout:       time.Minute,
 		}
 	} else {
-		mainHandler = traffic.Middleware(trafficStore, trusted, routes(webDir, management, trusted))
+		mainHandler = traffic.Middleware(trafficStore, trusted, routesDynamic(resolveDisplayDir, management, trusted))
 	}
 
 	server := &http.Server{
@@ -312,14 +321,16 @@ func newStaticHandler(resolveDir func() string, spaFallback bool) http.Handler {
 	})
 }
 
-// routes constructs the unified single-port handler (used when -admin-listen is unset).
+// routes constructs the unified single-port handler (used in tests and legacy callers).
 func routes(webDir string, management *console.Console, trusted []*net.IPNet) http.Handler {
+	return routesDynamic(func() string { return webDir }, management, trusted)
+}
+
+func routesDynamic(resolveWebDir func() string, management *console.Console, trusted []*net.IPNet) http.Handler {
 	mux := http.NewServeMux()
 	api := buildAPIMux(management)
 	mux.Handle("/api/", logging.LogRequests(traffic.AttachClient(trusted, management.OriginGuard(api))))
-	if webDir != "" {
-		mux.Handle("/", newStaticHandler(func() string { return webDir }, false))
-	}
+	mux.Handle("/", newStaticHandler(resolveWebDir, false))
 	return mux
 }
 

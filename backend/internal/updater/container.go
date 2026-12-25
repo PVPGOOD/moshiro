@@ -165,13 +165,19 @@ func (s *Service) stopWatchdogLocked() {
 
 func (s *Service) ensureContainerWatchdogLocked(deadline time.Time) {
 	s.stopWatchdogLocked()
-	wait := time.Until(deadline)
+	if s.closed {
+		return
+	}
+	wait := deadline.Sub(s.now())
 	if wait <= 0 {
 		wait = 10 * time.Millisecond
 	}
 	s.watchdogTimer = time.AfterFunc(wait, func() {
 		s.mu.Lock()
 		defer s.mu.Unlock()
+		if s.closed {
+			return
+		}
 		s.reconcileContainerStatusLocked(s.now())
 	})
 }

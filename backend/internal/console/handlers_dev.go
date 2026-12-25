@@ -16,6 +16,7 @@ import (
 	"moshiro/backend/internal/notify"
 	"moshiro/backend/internal/system"
 	"moshiro/internal/buildinfo"
+	"moshiro/internal/update"
 )
 
 func matchAuditCategory(action, category string) bool {
@@ -328,7 +329,7 @@ func (c *Console) buildMCPServer() *mcp.Server {
 				if err != nil {
 					return nil, err
 				}
-				if !snap.AgentsPaused && snap.TargetVersion != "" && c.agentHub != nil {
+				if !snap.AgentsPaused && snap.TargetVersion != "" && snap.UpdateScope != update.ScopeWeb && c.agentHub != nil {
 					_, _ = c.agentHub.TriggerUpdateAll(ctx, false, snap.TargetVersion)
 				}
 				return snap, nil

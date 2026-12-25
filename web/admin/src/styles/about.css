@@ -236,57 +236,40 @@
 }
 .update-banner-actions { display: flex; gap: 0.4rem; }
 
-.update-notice { display: grid; gap: 1rem; }
-.update-version-flow {
+.update-notice { display: grid; gap: 0.9rem; }
+.update-version-header {
   display: flex;
   align-items: center;
-  justify-content: center;
-  gap: 0.65rem;
-  padding: 0.75rem 1rem;
-  border-radius: var(--md-sys-shape-md);
+  justify-content: space-between;
+  gap: 0.75rem;
+}
+.update-version-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  padding: 0.3rem 0.75rem;
+  border: 1px solid var(--md-sys-color-outline-variant);
+  border-radius: var(--md-sys-shape-full);
   background: var(--md-sys-color-surface-container-low);
   font-family: var(--md-sys-typescale-mono);
-  font-size: 0.9375rem;
+  font-size: 0.84rem;
 }
+.update-version-old { color: var(--md-sys-color-on-surface-variant); }
+.update-version-arrow { color: var(--md-sys-color-on-surface-variant); font-size: 0.78rem; }
 .update-version-new { color: var(--md-sys-color-success); font-weight: 600; }
-.update-notes-compare {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 0.9rem;
+.update-version-caption {
+  font-size: 0.8125rem;
+  color: var(--md-sys-color-on-surface-variant);
 }
-.update-notes-pane {
-  display: grid;
-  align-content: start;
-  gap: 0.55rem;
+.update-notes-single {
   min-inline-size: 0;
-  padding: 0.95rem 1rem;
+  padding: 0.95rem 1.05rem;
   border: 1px solid var(--md-sys-color-outline-variant);
   border-radius: var(--md-sys-shape-lg);
   background: var(--md-sys-color-surface-container-low);
 }
-.update-notes-pane.is-current {
-  background: var(--md-sys-color-surface);
-}
-.update-notes-pane-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 0.5rem;
-  padding-block-end: 0.5rem;
-  border-block-end: 1px solid var(--md-sys-color-outline-variant);
-}
-.update-notes-pane-head h3 {
-  margin: 0;
-  font-size: 0.8125rem;
-  font-weight: 500;
-  color: var(--md-sys-color-on-surface-variant);
-}
-.update-notes-pane-head code {
-  font-family: var(--md-sys-typescale-mono);
-  font-size: 0.8125rem;
-}
 .update-notes-scroll {
-  max-block-size: 20rem;
+  max-block-size: 22rem;
   overflow-y: auto;
   overflow-x: hidden;
   padding-inline-end: 0.25rem;

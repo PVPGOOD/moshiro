@@ -98,12 +98,15 @@ export function useUpdateController(autoCheckActive: boolean) {
           if (snap.state === 'succeeded') {
             saveJustUpdated({
               fromVersion: snap.previous_version || build?.version || snap.current_version,
-              toVersion: snap.target_version || snap.current_version,
-              fromNotes: snap.previous_release_notes,
+              toVersion: snap.target_version || snap.web_version || snap.current_version,
               notes: snap.release_notes || snap.message || '',
               categories: snap.changelog_categories,
             })
-            waitForRestartAndReload(build?.version)
+            if (snap.update_scope === 'web') {
+              window.location.href = '/overview'
+            } else {
+              waitForRestartAndReload(build?.version)
+            }
           }
           break
         case 'pause':
@@ -118,7 +121,11 @@ export function useUpdateController(autoCheckActive: boolean) {
         case 'rollback':
           snap = await api.rollbackUpdate()
           if (snap.state === 'succeeded') {
-            waitForRestartAndReload(build?.version)
+            if (snap.update_scope === 'web') {
+              window.location.reload()
+            } else {
+              waitForRestartAndReload(build?.version)
+            }
           }
           break
         case 'agents':
@@ -158,12 +165,15 @@ export function useUpdateController(autoCheckActive: boolean) {
           wasActiveRef.current = false
           saveJustUpdated({
             fromVersion: snap.previous_version || build?.version || snap.current_version,
-            toVersion: snap.target_version || snap.current_version,
-            fromNotes: snap.previous_release_notes,
+            toVersion: snap.target_version || snap.web_version || snap.current_version,
             notes: snap.release_notes || snap.message || '',
             categories: snap.changelog_categories,
           })
-          waitForRestartAndReload(build?.version)
+          if (snap.update_scope === 'web') {
+            window.location.href = '/overview'
+          } else {
+            waitForRestartAndReload(build?.version)
+          }
         } else if (wasActiveRef.current && (snap.state === 'failed' || snap.state === 'cancelled')) {
           wasActiveRef.current = false
           void refreshLogs()

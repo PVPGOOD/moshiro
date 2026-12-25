@@ -37,7 +37,8 @@ export function UpdateOverlay({ update, isContainer, onPause, onCancel }: {
     return () => window.clearInterval(timer)
   }, [active, update?.deadline_at])
 
-  const containerMode = isContainer || update?.trigger_mode === 'container'
+  const isWebHotUpdate = update?.update_scope === 'web'
+  const containerMode = !isWebHotUpdate && (isContainer || update?.trigger_mode === 'container')
   const hasBytes = Boolean((update?.downloaded_bytes && update.downloaded_bytes > 0) || (update?.total_bytes && update.total_bytes > 0))
   const progress = Math.min(100, Math.max(0, update?.progress ?? 0))
   const indeterminate = active && containerMode && progress === 0 && !hasBytes

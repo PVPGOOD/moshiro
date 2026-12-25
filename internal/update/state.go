@@ -97,13 +97,34 @@ func DefaultChangelogCategories() []ChangelogCategory {
 	}
 }
 
+// UpdateScope classifies whether a release updates binaries/containers or web assets only.
+const (
+	ScopeFull = "full"
+	ScopeWeb  = "web"
+)
+
+// ScopeLabel returns the canonical Chinese label for an update scope.
+func ScopeLabel(scope string) string {
+	switch scope {
+	case ScopeWeb:
+		return "前端热更新"
+	case ScopeFull:
+		return "全量更新"
+	default:
+		return ""
+	}
+}
+
 // Snapshot is the structured update status exposed to admins and agents.
 type Snapshot struct {
 	State                State               `json:"state"`
 	StateLabel           string              `json:"state_label"`
 	CurrentVersion       string              `json:"current_version"`
+	WebVersion           string              `json:"web_version,omitempty"`
 	TargetVersion        string              `json:"target_version,omitempty"`
 	PreviousVersion      string              `json:"previous_version,omitempty"`
+	UpdateScope          string              `json:"update_scope,omitempty"`
+	UpdateScopeLabel     string              `json:"update_scope_label,omitempty"`
 	ReleaseURL           string              `json:"release_url,omitempty"`
 	ReleaseNotes         string              `json:"release_notes,omitempty"`
 	PreviousReleaseNotes string              `json:"previous_release_notes,omitempty"`
