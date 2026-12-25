@@ -91,6 +91,16 @@ export function formatMinuteStamp(ts: number): string {
   return `${hh}:${mm}`
 }
 
+export function formatAxisStamp(ts: number): string {
+  const d = new Date(ts * 1000)
+  if (Number.isNaN(d.getTime())) return '—'
+  const mo = String(d.getMonth() + 1).padStart(2, '0')
+  const da = String(d.getDate()).padStart(2, '0')
+  const hh = String(d.getHours()).padStart(2, '0')
+  const mm = String(d.getMinutes()).padStart(2, '0')
+  return `${mo}-${da} ${hh}:${mm}`
+}
+
 export function formatSpanLabel(sec: number): string {
   const hours = Math.max(1, Math.round(sec / HOUR_SEC))
   if (hours < 48) return `${hours} 小时`

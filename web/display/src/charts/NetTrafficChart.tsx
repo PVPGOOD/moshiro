@@ -3,6 +3,7 @@ import { DisplayIcon } from '../Icon'
 import {
   HOUR_SEC,
   computePeakBands,
+  formatAxisStamp,
   formatBytesRate,
   formatHourStamp,
   type ChartMode,
@@ -131,6 +132,12 @@ export function NetTrafficChart({
           )
         })}
 
+        {points.length === 1 && mode !== 'dots' && (
+          <g>
+            <line x1={padL} y1={yOf(points[0].txBps)} x2={W - padR} y2={yOf(points[0].txBps)} stroke="#2d55a6" strokeWidth={1.5} strokeDasharray="4 4" strokeOpacity={0.55} />
+            <line x1={padL} y1={yOf(points[0].rxBps)} x2={W - padR} y2={yOf(points[0].rxBps)} stroke="#226344" strokeWidth={1.5} strokeDasharray="4 4" strokeOpacity={0.55} />
+          </g>
+        )}
         {mode !== 'dots' && txPath && (
           <path d={txPath} fill="none" stroke="#2d55a6" strokeWidth={1.8} strokeLinejoin="round" strokeLinecap="round" />
         )}
@@ -148,11 +155,11 @@ export function NetTrafficChart({
           <line x1={xOf(hovered.ts)} y1={padT} x2={xOf(hovered.ts)} y2={padT + innerH} className="chart-guide" />
         )}
 
-        <text x={padL} y={H - 6} className="chart-axis-text">{formatHourStamp(range.from)}</text>
+        <text x={padL} y={H - 6} className="chart-axis-text">{formatAxisStamp(range.from)}</text>
         <text x={padL + innerW / 2} y={H - 6} textAnchor="middle" className="chart-axis-text">
-          {formatHourStamp(Math.round((range.from + range.to) / 2))}
+          {formatAxisStamp(Math.round((range.from + range.to) / 2))}
         </text>
-        <text x={W - padR} y={H - 6} textAnchor="end" className="chart-axis-text">{formatHourStamp(range.to)}</text>
+        <text x={W - padR} y={H - 6} textAnchor="end" className="chart-axis-text">{formatAxisStamp(range.to)}</text>
       </svg>
       {peakBands.length > 0 && (
         <p className="chart-footnote">

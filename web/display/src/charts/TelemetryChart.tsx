@@ -3,6 +3,7 @@ import { DisplayIcon, type DisplayIconName } from '../Icon'
 import {
   HOUR_SEC,
   computePeakBands,
+  formatAxisStamp,
   formatHourStamp,
   type ChartMode,
   type SeriesPoint,
@@ -138,6 +139,24 @@ export function TelemetryChart({
           )
         })}
 
+        {points.length === 1 && mode !== 'dots' && (() => {
+          const p = points[0]
+          const yAvg = yOf(p.avg)
+          const hasSpread = p.min !== undefined && p.max !== undefined && p.max > p.min
+          const yMin = hasSpread ? yOf(p.min!) : yAvg
+          const yMax = hasSpread ? yOf(p.max!) : yAvg
+          return (
+            <g>
+              {hasSpread && (
+                <rect x={padL} y={yMax} width={innerW} height={Math.max(2, yMin - yMax)} fill={color} fillOpacity={0.08} />
+              )}
+              <line x1={padL} y1={yAvg} x2={W - padR} y2={yAvg} stroke={color} strokeWidth={1.5} strokeDasharray="4 4" strokeOpacity={0.55} />
+              {hasSpread && (
+                <line x1={xOf(p.ts)} y1={yMax} x2={xOf(p.ts)} y2={yMin} stroke={color} strokeWidth={2.2} strokeLinecap="round" strokeOpacity={0.7} />
+              )}
+            </g>
+          )
+        })()}
         {bandPath && mode !== 'dots' && <path d={bandPath} fill={color} fillOpacity={0.1} />}
         {linePath && mode !== 'dots' && (
           <path d={linePath} fill="none" stroke={color} strokeWidth={1.85} strokeLinejoin="round" strokeLinecap="round" />
@@ -159,11 +178,11 @@ export function TelemetryChart({
           </g>
         )}
 
-        <text x={padL} y={H - 6} className="chart-axis-text">{formatHourStamp(range.from)}</text>
+        <text x={padL} y={H - 6} className="chart-axis-text">{formatAxisStamp(range.from)}</text>
         <text x={padL + innerW / 2} y={H - 6} textAnchor="middle" className="chart-axis-text">
-          {formatHourStamp(Math.round((range.from + range.to) / 2))}
+          {formatAxisStamp(Math.round((range.from + range.to) / 2))}
         </text>
-        <text x={W - padR} y={H - 6} textAnchor="end" className="chart-axis-text">{formatHourStamp(range.to)}</text>
+        <text x={W - padR} y={H - 6} textAnchor="end" className="chart-axis-text">{formatAxisStamp(range.to)}</text>
       </svg>
       {peakBands.length > 0 && (
         <p className="chart-footnote">
