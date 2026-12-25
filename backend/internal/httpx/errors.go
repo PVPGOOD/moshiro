@@ -78,6 +78,8 @@ var errorMessages = map[string]string{
 	"no_backup_available":        "没有可回滚的上一版本备份。",
 	"try_again":                  "请求过于频繁，请稍后重试。",
 	"cross_origin_request":       "跨站请求被拒绝，请检查受信任域名配置。",
+	"invalid_day":                "日期格式无效，请使用 YYYY-MM-DD。",
+	"traffic_disabled":           "流量统计未启用。",
 }
 
 func WriteStatus(w http.ResponseWriter, code int, status string) {

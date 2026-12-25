@@ -122,7 +122,29 @@ type EventLog struct {
 }
 
 type LogsResponse struct {
-	Items []EventLog `json:"items"`
+	Items   []EventLog `json:"items"`
+	Total   int64      `json:"total"`
+	Page    int        `json:"page"`
+	PerPage int        `json:"per_page"`
+	HasPrev bool       `json:"has_prev"`
+	HasNext bool       `json:"has_next"`
+}
+
+type DayStat struct {
+	Day        string `json:"day"`
+	Total      int64  `json:"total"`
+	Errors     int64  `json:"errors"`
+	UniqueIPs  int64  `json:"unique_ips"`
+	TotalBytes int64  `json:"total_bytes"`
+}
+
+type DaysResponse struct {
+	Items []DayStat `json:"items"`
+}
+
+type DeleteDayResponse struct {
+	Day     string `json:"day"`
+	Deleted int64  `json:"deleted"`
 }
 
 var kindLabels = map[string]string{

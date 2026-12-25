@@ -421,6 +421,9 @@
   text-decoration: none;
 }
 .traffic-audit-link:hover { text-decoration: underline; }
+.traffic-day-active { background: var(--md-sys-color-surface-container-low); }
+.traffic-day-actions { justify-content: flex-end; gap: 0.4rem; }
+.traffic-danger-btn { color: var(--md-sys-color-error); }
 
 @media (max-width: 68rem) {
   .traffic-kpi-grid,

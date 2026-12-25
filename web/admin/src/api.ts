@@ -169,6 +169,28 @@ export type TrafficEventLog = {
   request_id?: string
 }
 
+export type TrafficLogsResponse = {
+  items: TrafficEventLog[]
+  total: number
+  page: number
+  per_page: number
+  has_prev: boolean
+  has_next: boolean
+}
+
+export type TrafficDayStat = {
+  day: string
+  total: number
+  errors: number
+  unique_ips: number
+  total_bytes: number
+}
+
+export type TrafficDeleteDayResponse = {
+  day: string
+  deleted: number
+}
+
 export type NotifyOption = { code: string; label: string; group?: string; group_label?: string }
 
 export type NotifyPendingEntry = {
@@ -729,14 +751,21 @@ export const api = {
     request<{ total: number; items: TrafficPathStat[] }>(`admin/traffic/paths?range=${encodeURIComponent(range)}&kind=${encodeURIComponent(kind)}`, { signal }),
   trafficClients: (range: string, kind: string, signal?: AbortSignal) =>
     request<TrafficClients>(`admin/traffic/clients?range=${encodeURIComponent(range)}&kind=${encodeURIComponent(kind)}`, { signal }),
-  trafficLogs: (params: { range: string; kind: string; status?: string; path?: string; ip?: string; sensitive?: boolean }, signal?: AbortSignal) => {
+  trafficLogs: (params: { range: string; kind: string; day?: string; status?: string; path?: string; ip?: string; sensitive?: boolean; page?: number; per_page?: number }, signal?: AbortSignal) => {
     const q = new URLSearchParams({ range: params.range, kind: params.kind })
+    if (params.day) q.set('day', params.day)
     if (params.status) q.set('status', params.status)
     if (params.path) q.set('path', params.path)
     if (params.ip) q.set('ip', params.ip)
     if (params.sensitive) q.set('sensitive', '1')
-    return request<{ items: TrafficEventLog[] }>(`admin/traffic/logs?${q.toString()}`, { signal })
+    if (params.page && params.page > 0) q.set('page', String(params.page))
+    if (params.per_page && params.per_page > 0) q.set('per_page', String(params.per_page))
+    return request<TrafficLogsResponse>(`admin/traffic/logs?${q.toString()}`, { signal })
   },
+  trafficDays: (kind: string, signal?: AbortSignal) =>
+    request<{ items: TrafficDayStat[] }>(`admin/traffic/days?kind=${encodeURIComponent(kind)}`, { signal }),
+  trafficDeleteDay: (day: string) =>
+    request<TrafficDeleteDayResponse>(`admin/traffic/days/${encodeURIComponent(day)}`, { method: 'DELETE' }),
   notifyGet: (signal?: AbortSignal) => request<NotifyConfigView>('admin/notify', { signal }),
   notifySave: (body: { enabled: boolean; provider: string; url: string; secret?: string; clear_secret?: boolean; events: string[] }) =>
     request<NotifyConfigView>('admin/notify', { method: 'PATCH', body }),
