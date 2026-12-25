@@ -4,6 +4,27 @@
 
 ## [Unreleased]
 
+## [v0.7.11] - 2026-12-26
+
+### 新增
+
+- **全上游 IP / ASN 富化管线（`backend/internal/asn`）**：
+  - 接入 **`RIPEstat IRR/WHOIS`**（`ripestat.go`，免费免 Key、带内存缓存 24h/6h、并发限速、IPv4/IPv6 `route`/`route6` 最长前缀匹配），自动补全未公网广播骨干网（如 `59.43.*`、`218.30.*`）的 ASN、`netname` 与 `org/descr`，且不再强塞 `country: "CN"`。
+  - 接入 **`bgp.tools/asns.csv`**（`asndb.go`，日更离线缓存 `data/bgp-tools-asns.csv`，12.3 万全球 ASN），自动补齐官方运营商名（`carrier`）与网络级别（`asn_class`：`T1` / `Carrier` / `Content` / `Eyeball` 等）。
+  - 接入 **`DB-IP City Lite`**（`dbip.go`，零依赖磁盘随机读 MMDB、零额外堆内存、月更缓存 `data/dbip-city-lite.mmdb`），在 RIPE IPmap 未命中时补全国内接入段与终端城市，遇到上游识别出的骨干网/海外 PoP 自动跳过。
+- **新增 `ip_lookup` 与 `dns_lookup` MCP 工具**：
+  - `ip_lookup`（`agents:read`）：支持单个/批量（最多 50 个）IP 或域名并发查询（域名先自动 DNS 解析），返回完整 ASN、`asn_class`、运营商、`netname`、`org` 与地区字段。
+  - `dns_lookup`（`agents:read`）：支持单个/批量（最多 30 个）域名或 IP 并发轻量 DNS/rDNS 解析（IP 自动查 `PTR`），支持 `ALL` / `A` / `AAAA` / `CNAME` / `TXT` / `MX` / `NS` / `PTR`。
+- **`agents_trace` 返回增强**：单向与双向追踪补充 `target_info`（目标 IP 的统一 ASN / `netname` / 地区结果）。
+
+### 移除
+
+- **移除手工 `curatedOverrides`、`dbipSkipPrefixes` 与 `carrierByASN`**：统一由上游权威数据库驱动。
+
+### 优化
+
+- **明确容器模式更新提示**：细化 `ErrContainerMode` 与 `update_download` MCP 描述，提示完整容器镜像升级需跳过 `update_download` 直接调用 `update_apply`。
+
 ## [v0.7.10] - 2026-12-26
 
 ### 新增
