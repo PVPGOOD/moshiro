@@ -19,6 +19,12 @@ export function OverviewSection({ summary }: { summary: TrafficSummary }) {
   const [allPaths, setAllPaths] = useState<TrafficPathStat[]>([])
   const [pathCategory, setPathCategory] = useState<TopPathCategory>('all')
   const [loading, setLoading] = useState(false)
+  const [dismissedKey, setDismissedKey] = useState('')
+
+  const alertKey = summary.alerts.length > 0
+    ? `${summary.range}:${summary.alerts.map(a => `${a.ip}|${a.method}|${a.path}|${a.count}|${a.errors}`).join(';')}`
+    : ''
+  const showAlerts = summary.alerts.length > 0 && dismissedKey !== alertKey
 
   useEffect(() => {
     const controller = new AbortController()
@@ -68,14 +74,21 @@ export function OverviewSection({ summary }: { summary: TrafficSummary }) {
         ]}
       />
 
-      <section className="traffic-card" aria-labelledby="traffic-alert-head">
-        <div className="traffic-card-head">
-          <h2 id="traffic-alert-head">敏感接口异常</h2>
-          <span className="traffic-muted">{summary.alerts.length > 0 ? `${summary.alerts.length} 个待关注来源` : '未发现爆破或高频刷接口'}</span>
-        </div>
-        {summary.alerts.length === 0 ? (
-          <p className="traffic-empty">当前时间窗口内，敏感接口没有高频调用或连续失败记录。</p>
-        ) : (
+      {showAlerts && (
+        <section className="traffic-card" aria-labelledby="traffic-alert-head">
+          <div className="traffic-card-head">
+            <h2 id="traffic-alert-head">敏感接口异常</h2>
+            <div className="row-actions">
+              <span className="traffic-muted">{summary.alerts.length} 个待关注来源</span>
+              <button
+                type="button"
+                className="button secondary"
+                onClick={() => setDismissedKey(alertKey)}
+              >
+                关闭
+              </button>
+            </div>
+          </div>
           <div className="traffic-alert-list">
             {summary.alerts.map(alert => (
               <button
@@ -97,8 +110,8 @@ export function OverviewSection({ summary }: { summary: TrafficSummary }) {
               </button>
             ))}
           </div>
-        )}
-      </section>
+        </section>
+      )}
 
       <Card>
         <CardHeader

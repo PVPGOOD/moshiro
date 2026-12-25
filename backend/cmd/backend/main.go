@@ -36,7 +36,7 @@ func main() {
 	dbPath := flag.String("db", "data/moshiro.db", "SQLite database file")
 	trafficDBPath := flag.String("traffic-db", "data/traffic.db", "SQLite database file for request traffic analytics")
 	metricsDBPath := flag.String("metrics-db", "data/metrics.db", "SQLite database file for 90-day hourly telemetry and probe history")
-	trustedProxies := flag.String("trusted-proxies", "127.0.0.1/32,::1/128", "comma-separated proxy CIDRs allowed to supply CF-Connecting-IP / X-Forwarded-For")
+	trustedProxies := flag.String("trusted-proxies", "127.0.0.1/32,::1/128,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,fc00::/7", "comma-separated proxy CIDRs allowed to supply CF-Connecting-IP / True-Client-IP / X-Forwarded-For / X-Real-IP")
 	secureCookies := flag.Bool("secure-cookies", true, "require HTTPS for browser session cookies")
 	flag.Parse()
 

@@ -2,6 +2,7 @@ package traffic
 
 import (
 	"context"
+	"fmt"
 	"math"
 	"sort"
 	"strings"
@@ -311,21 +312,105 @@ func (s *Store) Clients(ctx context.Context, rangeCode, kind string, limit int) 
 type LogFilter struct {
 	Range         string
 	Kind          string
+	Day           string
 	Path          string
 	IP            string
 	Status        string
 	SensitiveOnly bool
+	Page          int
+	PerPage       int
 	Limit         int
 }
 
-func (s *Store) Logs(ctx context.Context, f LogFilter) (LogsResponse, error) {
-	if f.Limit <= 0 || f.Limit > 200 {
-		f.Limit = 100
+func parseDayBounds(day string) (startUnix, endUnix int64, ok bool) {
+	trimmed := strings.TrimSpace(day)
+	if len(trimmed) != len("2006-01-02") {
+		return 0, 0, false
 	}
-	rng := resolveRange(f.Range)
-	since := time.Now().Unix() - rng.Seconds
-	clauses := []string{"ts >= ?"}
-	args := []any{since}
+	t, err := time.Parse("2006-01-02", trimmed)
+	if err != nil {
+		return 0, 0, false
+	}
+	utc := t.UTC()
+	return utc.Unix(), utc.Add(24 * time.Hour).Unix(), true
+}
+
+func (s *Store) Days(ctx context.Context, kind string) (DaysResponse, error) {
+	var args []any
+	where := ""
+	if kind != "" {
+		where = "WHERE kind = ?"
+		args = append(args, kind)
+	}
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT date(ts, 'unixepoch') AS day,
+			COUNT(*) AS total,
+			COALESCE(SUM(CASE WHEN status >= 400 THEN 1 ELSE 0 END), 0) AS errors,
+			COUNT(DISTINCT ip) AS unique_ips,
+			COALESCE(SUM(bytes), 0) AS total_bytes
+		FROM traffic_events `+where+`
+		GROUP BY day
+		ORDER BY day DESC
+	`, args...)
+	if err != nil {
+		return DaysResponse{Items: []DayStat{}}, err
+	}
+	defer rows.Close()
+	var items []DayStat
+	for rows.Next() {
+		var it DayStat
+		if err := rows.Scan(&it.Day, &it.Total, &it.Errors, &it.UniqueIPs, &it.TotalBytes); err == nil {
+			items = append(items, it)
+		}
+	}
+	if items == nil {
+		items = []DayStat{}
+	}
+	return DaysResponse{Items: items}, nil
+}
+
+func (s *Store) DeleteDay(ctx context.Context, day string) (int64, error) {
+	startUnix, endUnix, ok := parseDayBounds(day)
+	if !ok {
+		return 0, fmt.Errorf("invalid day format, expected YYYY-MM-DD")
+	}
+	res, err := s.db.ExecContext(ctx, `DELETE FROM traffic_events WHERE ts >= ? AND ts < ?`, startUnix, endUnix)
+	if err != nil {
+		return 0, err
+	}
+	deleted, _ := res.RowsAffected()
+	return deleted, nil
+}
+
+func (s *Store) Logs(ctx context.Context, f LogFilter) (LogsResponse, error) {
+	perPage := f.PerPage
+	if perPage <= 0 {
+		perPage = f.Limit
+	}
+	if perPage <= 0 || perPage > 200 {
+		perPage = 50
+	}
+	page := f.Page
+	if page <= 0 {
+		page = 1
+	}
+
+	var clauses []string
+	var args []any
+	if day := strings.TrimSpace(f.Day); day != "" {
+		startUnix, endUnix, ok := parseDayBounds(day)
+		if !ok {
+			return LogsResponse{Items: []EventLog{}, Page: page, PerPage: perPage}, fmt.Errorf("invalid day format, expected YYYY-MM-DD")
+		}
+		clauses = append(clauses, "ts >= ? AND ts < ?")
+		args = append(args, startUnix, endUnix)
+	} else {
+		rng := resolveRange(f.Range)
+		since := time.Now().Unix() - rng.Seconds
+		clauses = append(clauses, "ts >= ?")
+		args = append(args, since)
+	}
+
 	if f.Kind != "" {
 		clauses = append(clauses, "kind = ?")
 		args = append(args, f.Kind)
@@ -348,15 +433,42 @@ func (s *Store) Logs(ctx context.Context, f LogFilter) (LogsResponse, error) {
 	case "5xx":
 		clauses = append(clauses, "status >= 500")
 	}
-	args = append(args, f.Limit)
+	if f.SensitiveOnly {
+		s.mu.RLock()
+		rules := append([]SensitiveRule(nil), s.rules...)
+		s.mu.RUnlock()
+		if len(rules) == 0 {
+			return LogsResponse{Items: []EventLog{}, Page: page, PerPage: perPage}, nil
+		}
+		var sensParts []string
+		for _, rule := range rules {
+			if rule.Method != "" {
+				sensParts = append(sensParts, "(method = ? AND path = ?)")
+				args = append(args, rule.Method, rule.Path)
+			} else {
+				sensParts = append(sensParts, "path = ?")
+				args = append(args, rule.Path)
+			}
+		}
+		clauses = append(clauses, "("+strings.Join(sensParts, " OR ")+")")
+	}
+
+	where := strings.Join(clauses, " AND ")
+	var total int64
+	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM traffic_events WHERE `+where, args...).Scan(&total); err != nil {
+		return LogsResponse{Items: []EventLog{}, Page: page, PerPage: perPage}, err
+	}
+
+	offset := (page - 1) * perPage
+	qArgs := append(append([]any{}, args...), perPage, offset)
 	query := `SELECT id, ts, method, path, kind, status, latency_ms, bytes, ip, country, ua, request_id
 		FROM traffic_events
-		WHERE ` + strings.Join(clauses, " AND ") + `
+		WHERE ` + where + `
 		ORDER BY id DESC
-		LIMIT ?`
-	rows, err := s.db.QueryContext(ctx, query, args...)
+		LIMIT ? OFFSET ?`
+	rows, err := s.db.QueryContext(ctx, query, qArgs...)
 	if err != nil {
-		return LogsResponse{Items: []EventLog{}}, err
+		return LogsResponse{Items: []EventLog{}, Total: total, Page: page, PerPage: perPage}, err
 	}
 	defer rows.Close()
 	var items []EventLog
@@ -374,13 +486,17 @@ func (s *Store) Logs(ctx context.Context, f LogFilter) (LogsResponse, error) {
 			it.SensitiveLabel = label
 			it.SensitiveTone = tone
 		}
-		if f.SensitiveOnly && !it.Sensitive {
-			continue
-		}
 		items = append(items, it)
 	}
 	if items == nil {
 		items = []EventLog{}
 	}
-	return LogsResponse{Items: items}, nil
+	return LogsResponse{
+		Items:   items,
+		Total:   total,
+		Page:    page,
+		PerPage: perPage,
+		HasPrev: page > 1,
+		HasNext: int64(offset+len(items)) < total,
+	}, nil
 }
