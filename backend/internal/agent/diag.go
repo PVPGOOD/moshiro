@@ -638,19 +638,24 @@ func (s *Service) GetPublicDiagTaskHistory(ctx context.Context, id int64, fromTS
 	if lat, err := s.latestDiagResultForTask(ctx, t.ID); err == nil && lat != nil {
 		t.Latest = lat
 	}
-	from, to := metrics.ClampRange(fromTS, toTS, days)
+	defaultSec := int64(days) * 86400
+	if defaultSec <= 0 {
+		defaultSec = 24 * metrics.HourSeconds
+	}
+	from, to := metrics.ClampExactRange(fromTS, toTS, defaultSec)
 	var series []metrics.DiagBucket
 	var scatter []metrics.DiagScatter
 	var activeDays []string
+	stepSec := metrics.HourSeconds
 	if s.metrics != nil {
-		series, scatter, _ = s.metrics.QueryDiagHistory(ctx, t.ID, from, to)
+		series, scatter, stepSec, _ = s.metrics.QueryDiagHistoryAdaptive(ctx, t.ID, from, to)
 		activeDays, _ = s.metrics.QueryDiagActiveDays(ctx, t.ID)
 	}
 	return PublicDiagTaskHistory{
 		Task:       s.buildPublicDiagTask(ctx, t),
 		From:       from,
 		To:         to,
-		StepSec:    metrics.HourSeconds,
+		StepSec:    stepSec,
 		ActiveDays: activeDays,
 		Series:     series,
 		Scatter:    scatter,

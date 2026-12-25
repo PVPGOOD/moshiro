@@ -250,6 +250,8 @@ func (c *Console) Mount(api *http.ServeMux) {
 		httpx.Endpoint{Method: "GET", Path: "/api/v1/admin/traffic/logs", Policy: httpx.Policy{Role: adminRole}, Handler: c.trafficLogs},
 		httpx.Endpoint{Method: "GET", Path: "/api/v1/admin/traffic/days", Policy: httpx.Policy{Role: adminRole}, Handler: c.trafficDays},
 		httpx.Endpoint{Method: "DELETE", Path: "/api/v1/admin/traffic/days/{day}", Policy: httpx.Policy{Role: adminRole, RateLimit: httpx.RateWrite, Sensitive: &httpx.Sensitive{Label: "删除流量日志", Tone: "warning"}}, Handler: c.trafficDeleteDay},
+		httpx.Endpoint{Method: "GET", Path: "/api/v1/admin/metrics/days", Policy: httpx.Policy{Role: adminRole}, Handler: c.listMetricDays},
+		httpx.Endpoint{Method: "DELETE", Path: "/api/v1/admin/metrics/days/{day}", Policy: httpx.Policy{Role: adminRole, RateLimit: httpx.RateWrite, StepUp: true, Sensitive: &httpx.Sensitive{Label: "清空指标数据", Tone: "danger"}}, Handler: c.deleteMetricDay},
 		httpx.Endpoint{Method: "GET", Path: "/api/v1/admin/notify", Policy: httpx.Policy{Role: adminRole}, Handler: c.getNotify},
 		httpx.Endpoint{Method: "PATCH", Path: "/api/v1/admin/notify", Policy: httpx.Policy{Role: adminRole, RateLimit: httpx.RateWrite, StepUp: true, Sensitive: &httpx.Sensitive{Label: "通知配置", Tone: "warning"}}, Handler: c.saveNotify},
 		httpx.Endpoint{Method: "POST", Path: "/api/v1/admin/notify/test", Policy: httpx.Policy{Role: adminRole, RateLimit: httpx.RateWrite, StepUp: true}, Handler: c.testNotify},
@@ -294,6 +296,7 @@ func (c *Console) Mount(api *http.ServeMux) {
 		httpx.Endpoint{Method: "GET", Path: "/api/v1/admin/mcp/info", Policy: httpx.Policy{Role: adminRole}, Handler: c.mcpInfo},
 		httpx.Endpoint{Method: "PATCH", Path: "/api/v1/admin/mcp/config", Policy: httpx.Policy{Role: adminRole, RateLimit: httpx.RateWrite, StepUp: true, Sensitive: &httpx.Sensitive{Label: "MCP 开关", Tone: "warning"}}, Handler: c.setMCPConfig},
 	)
+	api.HandleFunc("GET /api/v1/display/stream", c.streamDisplayAgents)
 	api.HandleFunc("GET /api/v1/agent/install/{token}", c.agentInstallScript)
 	api.HandleFunc("GET /api/v1/agent/connect", c.agentHub.HandleConnect)
 	api.Handle("/api/v1/mcp", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

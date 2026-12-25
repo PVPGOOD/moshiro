@@ -42,6 +42,7 @@ var auditActionLabels = map[string]string{
 	"agent_updates_resumed":      "恢复 Agent 更新",
 	"notify_updated":             "更新通知配置",
 	"traffic_day_deleted":        "删除流量日志",
+	"metrics_day_deleted":        "清空指标数据",
 	"api_key_created":            "创建 API Key",
 	"api_key_updated":            "更新 API Key",
 	"api_key_revoked":            "吊销 API Key",
@@ -73,7 +74,7 @@ func actionTone(action string) string {
 		return "success"
 	case "login_failed", "sensitive_request_blocked", "member_deleted", "update_rolled_back", "api_key_revoked", "agent_deleted":
 		return "danger"
-	case "register_failed", "update_applied", "password_changed", "notify_updated", "traffic_day_deleted", "api_key_created", "api_key_updated", "mcp_config_updated", "agent_created", "agent_updated", "agent_token_rotated", "agent_task_deleted":
+	case "register_failed", "update_applied", "password_changed", "notify_updated", "traffic_day_deleted", "metrics_day_deleted", "api_key_created", "api_key_updated", "mcp_config_updated", "agent_created", "agent_updated", "agent_token_rotated", "agent_task_deleted":
 		return "warning"
 	default:
 		return "info"
@@ -410,6 +411,57 @@ func migrateStore(db *sql.DB) error {
 			}
 		}
 		if _, err := tx.Exec(`PRAGMA user_version = 11;`); err != nil {
+			return err
+		}
+	}
+	if version < 12 {
+		addCols := func(table string, cols map[string]string) error {
+			existing := make(map[string]bool)
+			rows, err := tx.Query(`PRAGMA table_info(` + table + `)`)
+			if err != nil {
+				return err
+			}
+			for rows.Next() {
+				var cid int
+				var name, ctype string
+				var notnull, pk int
+				var dflt sql.NullString
+				if err := rows.Scan(&cid, &name, &ctype, &notnull, &dflt, &pk); err != nil {
+					rows.Close()
+					return err
+				}
+				existing[name] = true
+			}
+			rows.Close()
+			for col, def := range cols {
+				if !existing[col] {
+					if _, err := tx.Exec(`ALTER TABLE ` + table + ` ADD COLUMN ` + col + ` ` + def); err != nil {
+						return err
+					}
+				}
+			}
+			return nil
+		}
+		if err := addCols("agent_nodes", map[string]string{
+			"telemetry_sample_sec": "INTEGER NOT NULL DEFAULT 1",
+			"telemetry_report_sec": "INTEGER NOT NULL DEFAULT 3",
+			"light_report_sec":     "INTEGER NOT NULL DEFAULT 3",
+		}); err != nil {
+			return err
+		}
+		if err := addCols("agent_tasks", map[string]string{
+			"light_enabled":       "INTEGER NOT NULL DEFAULT 1",
+			"light_interval_sec":  "INTEGER NOT NULL DEFAULT 1",
+			"light_payload_bytes": "INTEGER NOT NULL DEFAULT 64",
+			"bulk_enabled":        "INTEGER NOT NULL DEFAULT 1",
+			"task_token":          "TEXT NOT NULL DEFAULT ''",
+		}); err != nil {
+			return err
+		}
+		// Migrate legacy H1/H2/H3 mutual protocol defaults to clean TCP + QUIC.
+		_, _ = tx.Exec(`UPDATE agent_nodes SET protocols_json = '["tcp","tls","quic"]' WHERE protocols_json LIKE '%h1%' OR protocols_json LIKE '%h2%' OR protocols_json LIKE '%h3%'`)
+		_, _ = tx.Exec(`UPDATE agent_tasks SET protocol = 'tcp_quic' WHERE protocol IN ('all', 'h1', 'h2', 'h3')`)
+		if _, err := tx.Exec(`PRAGMA user_version = 12;`); err != nil {
 			return err
 		}
 	}

@@ -2,10 +2,13 @@ package console
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
 	"moshiro/backend/internal/agent"
 	"moshiro/backend/internal/httpx"
@@ -93,6 +96,113 @@ func (c *Console) listDisplayAgents(r *http.Request) (httpx.Result, error) {
 		return httpx.Result{}, err
 	}
 	return httpx.OK(view), nil
+}
+
+func (c *Console) listMetricDays(r *http.Request) (httpx.Result, error) {
+	items, err := c.agents.ListMetricDays(r.Context())
+	if err != nil {
+		return httpx.Result{}, err
+	}
+	return httpx.OK(map[string]any{"items": items}), nil
+}
+
+func (c *Console) deleteMetricDay(r *http.Request) (httpx.Result, error) {
+	actor, err := c.requireAdminActor(r.Context())
+	if err != nil {
+		return httpx.Result{}, err
+	}
+	day := strings.TrimSpace(r.PathValue("day"))
+	res, err := c.agents.DeleteMetricDay(r.Context(), day)
+	if err != nil {
+		if strings.Contains(err.Error(), "invalid day format") {
+			return httpx.Result{}, httpx.NewError(http.StatusBadRequest, "invalid_day")
+		}
+		return httpx.Result{}, err
+	}
+	_ = c.audit.Record(r.Context(), nil, auditEvent{
+		Action: "metrics_day_deleted",
+		Actor:  actor.Username,
+		Target: res.Day,
+		Detail: fmt.Sprintf("遥测 %d / 互测 %d / 单测 %d（共 %d）", res.TelemetryCount, res.ProbeCount, res.DiagCount, res.Total),
+	})
+	return httpx.OK(res), nil
+}
+
+func (c *Console) streamDisplayAgents(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "text/event-stream; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-cache, no-store")
+	w.Header().Set("Connection", "keep-alive")
+	w.Header().Set("X-Accel-Buffering", "no")
+
+	rc := http.NewResponseController(w)
+	sendSnapshot := func() error {
+		view, err := c.agents.ListPublicNodes(r.Context())
+		if err != nil {
+			return err
+		}
+		raw, err := json.Marshal(view)
+		if err != nil {
+			return err
+		}
+		if _, err := fmt.Fprintf(w, "event: agents\ndata: %s\n\n", raw); err != nil {
+			return err
+		}
+		return rc.Flush()
+	}
+
+	if err := sendSnapshot(); err != nil {
+		return
+	}
+
+	ch, unsubscribe := c.agentHub.SubscribeDisplay()
+	defer unsubscribe()
+	probeCh, unsubProbe := c.agentHub.SubscribeProbeTicks()
+	defer unsubProbe()
+
+	pingTicker := time.NewTicker(15 * time.Second)
+	defer pingTicker.Stop()
+
+	var debounce *time.Timer
+	var debounceCh <-chan time.Time
+	defer func() {
+		if debounce != nil {
+			debounce.Stop()
+		}
+	}()
+
+	for {
+		select {
+		case <-r.Context().Done():
+			return
+		case ticks := <-probeCh:
+			if raw, err := json.Marshal(ticks); err == nil {
+				if _, err := fmt.Fprintf(w, "event: probe_ticks\ndata: %s\n\n", raw); err != nil {
+					return
+				}
+				if err := rc.Flush(); err != nil {
+					return
+				}
+			}
+		case <-ch:
+			if debounce == nil {
+				debounce = time.NewTimer(800 * time.Millisecond)
+				debounceCh = debounce.C
+			}
+		case <-debounceCh:
+			debounce = nil
+			debounceCh = nil
+			if err := sendSnapshot(); err != nil {
+				return
+			}
+		case <-pingTicker.C:
+			if _, err := w.Write([]byte(": ping\n\n")); err != nil {
+				return
+			}
+			if err := rc.Flush(); err != nil {
+				return
+			}
+		}
+	}
 }
 
 func (c *Console) getDisplayAgentHistory(r *http.Request) (httpx.Result, error) {
@@ -410,6 +520,7 @@ func (c *Console) createAgentTask(r *http.Request) (httpx.Result, error) {
 			return httpx.Result{}, err
 		}
 	}
+	c.agentHub.SyncNodes(r.Context(), task.SourceAgentID, task.TargetAgentID)
 	_ = c.audit.Record(r.Context(), nil, auditEvent{
 		Action: "agent_task_created",
 		Actor:  actor.Username,
@@ -443,6 +554,7 @@ func (c *Console) updateAgentTask(r *http.Request) (httpx.Result, error) {
 			return httpx.Result{}, err
 		}
 	}
+	c.agentHub.SyncNodes(r.Context(), task.SourceAgentID, task.TargetAgentID)
 	_ = c.audit.Record(r.Context(), nil, auditEvent{
 		Action: "agent_task_updated",
 		Actor:  actor.Username,
@@ -531,6 +643,7 @@ func (c *Console) deleteAgentTask(r *http.Request) (httpx.Result, error) {
 	if err := c.agents.DeleteTask(r.Context(), id); err != nil {
 		return httpx.Result{}, err
 	}
+	c.agentHub.SyncNodes(r.Context(), task.SourceAgentID, task.TargetAgentID)
 	_ = c.audit.Record(r.Context(), nil, auditEvent{
 		Action: "agent_task_deleted",
 		Actor:  actor.Username,

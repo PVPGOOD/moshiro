@@ -42,7 +42,7 @@ Quadlet 使用启用 IPv4 和 IPv6 的 Podman 网络。Agent 上报公网 IPv6 �
 - **后台秒级触发**：在管理端点击 **检查更新** 发现新版本时，Backend 会写入 `/data/.podman-update-trigger`（零特权、无需挂载 Podman socket）；宿主机 `moshiro-auto-update.path` 捕获变化后立即执行 `podman auto-update`。
 
 ```sh
-cp deploy/quadlet/moshiro-auto-update.path deploy/quadlet/moshiro-auto-update.service ~/.config/containers/systemd/
+cp deploy/quadlet/moshiro-auto-update.path deploy/quadlet/moshiro-auto-update.service ~/.config/systemd/user/
 mkdir -p ~/.config/systemd/user/podman-auto-update.timer.d
 cat > ~/.config/systemd/user/podman-auto-update.timer.d/override.conf <<'EOF'
 [Timer]

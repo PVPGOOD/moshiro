@@ -26,33 +26,39 @@ type Envelope struct {
 }
 
 type HeartbeatPayload struct {
-	WorkState            string     `json:"work_state"`
-	ProbeReady           bool       `json:"probe_ready"`
-	TCPReady             bool       `json:"tcp_ready"`
-	QUICReady            bool       `json:"quic_ready"`
-	QUICALPN             string     `json:"quic_alpn,omitempty"`
-	QUICError            string     `json:"quic_error,omitempty"`
-	PublicIPv4           string     `json:"public_ipv4,omitempty"`
-	PublicIPv6           string     `json:"public_ipv6,omitempty"`
-	ConfigAppliedVersion int        `json:"config_applied_version,omitempty"`
-	LastError            string     `json:"last_error,omitempty"`
-	Telemetry            *Telemetry `json:"telemetry,omitempty"`
+	WorkState            string          `json:"work_state"`
+	ProbeReady           bool            `json:"probe_ready"`
+	TCPReady             bool            `json:"tcp_ready"`
+	QUICReady            bool            `json:"quic_ready"`
+	QUICALPN             string          `json:"quic_alpn,omitempty"`
+	QUICError            string          `json:"quic_error,omitempty"`
+	PublicIPv4           string          `json:"public_ipv4,omitempty"`
+	PublicIPv6           string          `json:"public_ipv6,omitempty"`
+	ConfigAppliedVersion int             `json:"config_applied_version,omitempty"`
+	LastError            string          `json:"last_error,omitempty"`
+	Telemetry            *Telemetry      `json:"telemetry,omitempty"`
+	TelemetryBatch       []TelemetryTick `json:"telemetry_batch,omitempty"`
 }
 
 type ConfigSyncPayload struct {
-	ConfigVersion          int      `json:"config_version"`
-	ProbePort              int      `json:"probe_port"`
-	Protocols              []string `json:"protocols"`
-	HeartbeatSec           int      `json:"heartbeat_sec"`
-	MaxBandwidthMB         int      `json:"max_bandwidth_mb"`
-	MaxConcurrency         int      `json:"max_concurrency"`
-	AutoUpdate             bool     `json:"auto_update"`
-	UpdateCheckIntervalMin int      `json:"update_check_interval_min"`
-	UpdateChannel          string   `json:"update_channel"`
-	UpdatePinnedVersion    string   `json:"update_pinned_version,omitempty"`
-	UpdateDownloadBase     string   `json:"update_download_base,omitempty"`
-	UpdatePaused           bool     `json:"update_paused"`
-	Paused                 bool     `json:"paused"`
+	ConfigVersion          int             `json:"config_version"`
+	ProbePort              int             `json:"probe_port"`
+	Protocols              []string        `json:"protocols"`
+	HeartbeatSec           int             `json:"heartbeat_sec"`
+	TelemetrySampleSec     int             `json:"telemetry_sample_sec"`
+	TelemetryReportSec     int             `json:"telemetry_report_sec"`
+	LightReportSec         int             `json:"light_report_sec"`
+	MaxBandwidthMB         int             `json:"max_bandwidth_mb"`
+	MaxConcurrency         int             `json:"max_concurrency"`
+	AutoUpdate             bool            `json:"auto_update"`
+	UpdateCheckIntervalMin int             `json:"update_check_interval_min"`
+	UpdateChannel          string          `json:"update_channel"`
+	UpdatePinnedVersion    string          `json:"update_pinned_version,omitempty"`
+	UpdateDownloadBase     string          `json:"update_download_base,omitempty"`
+	UpdatePaused           bool            `json:"update_paused"`
+	Paused                 bool            `json:"paused"`
+	PeerGrants             []PeerGrant     `json:"peer_grants,omitempty"`
+	ProbeSchedules         []ProbeSchedule `json:"probe_schedules,omitempty"`
 }
 
 type UpdateTriggerPayload struct {
@@ -60,38 +66,13 @@ type UpdateTriggerPayload struct {
 	TargetVersion string `json:"target_version,omitempty"`
 }
 
-type ProbePreparePayload struct {
-	AttemptID   string   `json:"attempt_id"`
-	TaskToken   string   `json:"task_token"`
-	Protocols   []string `json:"protocols"`
-	DurationSec int      `json:"duration_sec"`
-	MaxBytesMB  int      `json:"max_bytes_mb"`
-	TTLSec      int      `json:"ttl_sec"`
+type ProbeTriggerPayload struct {
+	AttemptID string        `json:"attempt_id"`
+	Schedule  ProbeSchedule `json:"schedule"`
 }
 
-type ProbeReadyPayload struct {
-	AttemptID string `json:"attempt_id"`
-	ProbePort int    `json:"probe_port"`
-	Ready     bool   `json:"ready"`
-	Error     string `json:"error,omitempty"`
-}
-
-type ProbeStartPayload struct {
-	AttemptID      string   `json:"attempt_id"`
-	TaskID         int64    `json:"task_id"`
-	SourceAgentID  int64    `json:"source_agent_id"`
-	TargetAgentID  int64    `json:"target_agent_id"`
-	Direction      string   `json:"direction"`
-	TargetHost     string   `json:"target_host"`
-	TargetHostV4   string   `json:"target_host_v4,omitempty"`
-	TargetHostV6   string   `json:"target_host_v6,omitempty"`
-	TargetPort     int      `json:"target_port"`
-	Protocols      []string `json:"protocols"`
-	IPFamily       string   `json:"ip_family,omitempty"`
-	TaskToken      string   `json:"task_token"`
-	DurationSec    int      `json:"duration_sec"`
-	MaxBytesMB     int      `json:"max_bytes_mb"`
-	MaxBandwidthMB int      `json:"max_bandwidth_mb,omitempty"`
+type LightBatchPayload struct {
+	Samples []ProbeLightSample `json:"samples"`
 }
 
 type agentConn struct {
@@ -122,17 +103,21 @@ func (ac *agentConn) writeEnvelope(ctx context.Context, msgType string, payload 
 }
 
 // Hub tracks active Agent WSS connections (one active connection per node),
-// pushes live config/update commands, and orchestrates mutual H1/H2/H3 probe tasks.
+// pushes declarative config + probe schedules, ingests batched light samples,
+// and handles on-demand bulk triggers and diagnostic RPCs.
 type Hub struct {
 	svc            *Service
 	isUpdatePaused func() bool
 
 	mu               sync.RWMutex
 	conns            map[int64]*agentConn
-	readyWaiters     map[string]chan ProbeReadyPayload
 	diagWaiters      map[string]chan DiagResult
 	runningTasks     map[int64]bool
 	runningDiagTasks map[int64]bool
+
+	subMu       sync.Mutex
+	displaySubs map[chan struct{}]struct{}
+	probeSubs   map[chan []PublicProbeLightTick]struct{}
 }
 
 func NewHub(svc *Service, isUpdatePaused func() bool) *Hub {
@@ -143,11 +128,63 @@ func NewHub(svc *Service, isUpdatePaused func() bool) *Hub {
 		svc:              svc,
 		isUpdatePaused:   isUpdatePaused,
 		conns:            make(map[int64]*agentConn),
-		readyWaiters:     make(map[string]chan ProbeReadyPayload),
 		diagWaiters:      make(map[string]chan DiagResult),
 		runningTasks:     make(map[int64]bool),
 		runningDiagTasks: make(map[int64]bool),
+		displaySubs:      make(map[chan struct{}]struct{}),
+		probeSubs:        make(map[chan []PublicProbeLightTick]struct{}),
 	}
+}
+
+// SubscribeDisplay registers a non-blocking signal channel fired whenever public node state changes.
+func (h *Hub) SubscribeDisplay() (<-chan struct{}, func()) {
+	ch := make(chan struct{}, 1)
+	h.subMu.Lock()
+	h.displaySubs[ch] = struct{}{}
+	h.subMu.Unlock()
+	return ch, func() {
+		h.subMu.Lock()
+		delete(h.displaySubs, ch)
+		h.subMu.Unlock()
+	}
+}
+
+func (h *Hub) notifyDisplay() {
+	h.subMu.Lock()
+	for ch := range h.displaySubs {
+		select {
+		case ch <- struct{}{}:
+		default:
+		}
+	}
+	h.subMu.Unlock()
+}
+
+// SubscribeProbeTicks registers a subscriber for real-time sanitized light-probe ticks over SSE.
+func (h *Hub) SubscribeProbeTicks() (<-chan []PublicProbeLightTick, func()) {
+	ch := make(chan []PublicProbeLightTick, 8)
+	h.subMu.Lock()
+	h.probeSubs[ch] = struct{}{}
+	h.subMu.Unlock()
+	return ch, func() {
+		h.subMu.Lock()
+		delete(h.probeSubs, ch)
+		h.subMu.Unlock()
+	}
+}
+
+func (h *Hub) notifyProbeTicks(ticks []PublicProbeLightTick) {
+	if len(ticks) == 0 {
+		return
+	}
+	h.subMu.Lock()
+	for ch := range h.probeSubs {
+		select {
+		case ch <- ticks:
+		default:
+		}
+	}
+	h.subMu.Unlock()
 }
 
 func extractBearer(r *http.Request) string {
@@ -165,21 +202,159 @@ func remoteHostIP(r *http.Request) string {
 	return strings.TrimSpace(r.RemoteAddr)
 }
 
-func (h *Hub) configPayload(n Node) ConfigSyncPayload {
+func resolveTaskProtocols(taskProto string, aProtos, bProtos []string) []string {
+	var want []string
+	switch taskProto {
+	case ProtocolAll:
+		want = []string{ProtocolTCP, ProtocolTLS, ProtocolQUIC}
+	case ProtocolTCPQUIC, "":
+		want = []string{ProtocolTCP, ProtocolQUIC}
+	default:
+		want = []string{taskProto}
+	}
+	has := func(list []string, p string) bool {
+		for _, item := range list {
+			if item == p {
+				return true
+			}
+		}
+		return false
+	}
+	var out []string
+	for _, p := range want {
+		if has(aProtos, p) && has(bProtos, p) {
+			out = append(out, p)
+		}
+	}
+	if len(out) == 0 {
+		return want
+	}
+	return out
+}
+
+func (h *Hub) buildSchedule(task Task, sender, receiver Node, direction string, protocols []string) (ProbeSchedule, bool) {
+	if sender.Disabled || receiver.Disabled || receiver.ProbePort <= 0 {
+		return ProbeSchedule{}, false
+	}
+	h.mu.RLock()
+	recvConn := h.conns[receiver.ID]
+	h.mu.RUnlock()
+
+	targetHostV4 := strings.TrimSpace(receiver.ProbeHostV4)
+	if targetHostV4 == "" {
+		targetHostV4 = strings.TrimSpace(receiver.PublicIPv4)
+	}
+	targetHostV6 := strings.TrimSpace(receiver.ProbeHostV6)
+	if targetHostV6 == "" {
+		targetHostV6 = strings.TrimSpace(receiver.PublicIPv6)
+	}
+	targetHost := resolvePeerTargetHost(receiver, recvConn, task.IPFamily)
+	if targetHost == "" {
+		return ProbeSchedule{}, false
+	}
+	maxBW := sender.MaxBandwidthMB
+	if receiver.MaxBandwidthMB > 0 && (maxBW == 0 || receiver.MaxBandwidthMB < maxBW) {
+		maxBW = receiver.MaxBandwidthMB
+	}
+	return ProbeSchedule{
+		TaskID:            task.ID,
+		Direction:         direction,
+		SourceAgentID:     sender.ID,
+		TargetAgentID:     receiver.ID,
+		TargetHost:        targetHost,
+		TargetHostV4:      targetHostV4,
+		TargetHostV6:      targetHostV6,
+		TargetPort:        receiver.ProbePort,
+		Protocols:         protocols,
+		IPFamily:          task.IPFamily,
+		Token:             task.TaskToken,
+		LightEnabled:      task.LightEnabled,
+		LightIntervalSec:  task.LightIntervalSec,
+		LightPayloadBytes: task.LightPayloadBytes,
+		BulkEnabled:       task.BulkEnabled,
+		BulkIntervalSec:   task.IntervalSec,
+		DurationSec:       task.DurationSec,
+		MaxBytesMB:        task.MaxBytesMB,
+		MaxBandwidthMB:    maxBW,
+	}, true
+}
+
+func (h *Hub) buildNodeProbePlan(ctx context.Context, node Node) ([]PeerGrant, []ProbeSchedule) {
+	taskView, err := h.svc.ListTasks(ctx)
+	if err != nil || len(taskView.Items) == 0 {
+		return nil, nil
+	}
+	nodeView, err := h.svc.ListNodes(ctx)
+	if err != nil {
+		return nil, nil
+	}
+	nodeMap := make(map[int64]Node, len(nodeView.Items))
+	for _, n := range nodeView.Items {
+		nodeMap[n.ID] = n
+	}
+
+	var grants []PeerGrant
+	var schedules []ProbeSchedule
+	seenGrant := make(map[int64]bool)
+
+	for _, t := range taskView.Items {
+		if !t.Enabled || t.TaskToken == "" {
+			continue
+		}
+		nodeA, okA := nodeMap[t.SourceAgentID]
+		nodeB, okB := nodeMap[t.TargetAgentID]
+		if !okA || !okB || nodeA.Disabled || nodeB.Disabled {
+			continue
+		}
+		protocols := resolveTaskProtocols(t.Protocol, nodeA.Protocols, nodeB.Protocols)
+
+		// Receiver grants
+		if t.TargetAgentID == node.ID || (t.Bidirectional && t.SourceAgentID == node.ID) {
+			if !seenGrant[t.ID] {
+				seenGrant[t.ID] = true
+				grants = append(grants, PeerGrant{
+					TaskID:     t.ID,
+					Token:      t.TaskToken,
+					MaxBytesMB: t.MaxBytesMB,
+				})
+			}
+		}
+		// Sender schedules
+		if t.SourceAgentID == node.ID {
+			if sc, ok := h.buildSchedule(t, nodeA, nodeB, "a_to_b", protocols); ok {
+				schedules = append(schedules, sc)
+			}
+		}
+		if t.Bidirectional && t.TargetAgentID == node.ID {
+			if sc, ok := h.buildSchedule(t, nodeB, nodeA, "b_to_a", protocols); ok {
+				schedules = append(schedules, sc)
+			}
+		}
+	}
+	return grants, schedules
+}
+
+func (h *Hub) configPayload(ctx context.Context, node Node) ConfigSyncPayload {
+	grants, schedules := h.buildNodeProbePlan(ctx, node)
 	return ConfigSyncPayload{
-		ConfigVersion:          n.ConfigVersion,
-		ProbePort:              n.ProbePort,
-		Protocols:              n.Protocols,
-		HeartbeatSec:           n.HeartbeatSec,
-		MaxBandwidthMB:         n.MaxBandwidthMB,
-		MaxConcurrency:         n.MaxConcurrency,
-		AutoUpdate:             n.AutoUpdate,
-		UpdateCheckIntervalMin: n.UpdateCheckIntervalMin,
-		UpdateChannel:          n.UpdateChannel,
-		UpdatePinnedVersion:    n.UpdatePinnedVersion,
-		UpdateDownloadBase:     n.UpdateDownloadBase,
+		ConfigVersion:          node.ConfigVersion,
+		ProbePort:              node.ProbePort,
+		Protocols:              node.Protocols,
+		HeartbeatSec:           node.HeartbeatSec,
+		TelemetrySampleSec:     node.TelemetrySampleSec,
+		TelemetryReportSec:     node.TelemetryReportSec,
+		LightReportSec:         node.LightReportSec,
+		MaxBandwidthMB:         node.MaxBandwidthMB,
+		MaxConcurrency:         node.MaxConcurrency,
+		AutoUpdate:             node.AutoUpdate,
+		UpdateCheckIntervalMin: node.UpdateCheckIntervalMin,
+		UpdateChannel:          node.UpdateChannel,
+		UpdatePinnedVersion:    node.UpdatePinnedVersion,
+		UpdateDownloadBase:     node.UpdateDownloadBase,
 		UpdatePaused:           h.isUpdatePaused(),
-		Paused:                 n.Paused,
+		Paused:                 node.Paused,
+		PeerGrants:             grants,
+		ProbeSchedules:         schedules,
 	}
 }
 
@@ -207,7 +382,20 @@ func (h *Hub) PushConfig(ctx context.Context, node Node) {
 	if ac == nil {
 		return
 	}
-	_ = ac.writeEnvelope(ctx, "config.sync", h.configPayload(node))
+	_ = ac.writeEnvelope(ctx, "config.sync", h.configPayload(ctx, node))
+}
+
+func (h *Hub) SyncNodes(ctx context.Context, ids ...int64) {
+	seen := make(map[int64]bool, len(ids))
+	for _, id := range ids {
+		if id <= 0 || seen[id] {
+			continue
+		}
+		seen[id] = true
+		if n, err := h.svc.GetNode(ctx, id); err == nil && !n.Disabled {
+			h.PushConfig(ctx, n)
+		}
+	}
 }
 
 func (h *Hub) BroadcastConfig(ctx context.Context) {
@@ -263,6 +451,8 @@ func (h *Hub) TriggerUpdateAll(ctx context.Context, force bool, targetVersion st
 	return res, nil
 }
 
+// StartScheduler drives periodic single-node / external diagnostic tasks;
+// mutual TCP/TLS/QUIC tasks run autonomously on Agents via config.sync.
 func (h *Hub) StartScheduler(ctx context.Context) {
 	ticker := time.NewTicker(10 * time.Second)
 	defer ticker.Stop()
@@ -271,18 +461,6 @@ func (h *Hub) StartScheduler(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case now := <-ticker.C:
-			tasks, err := h.svc.ListDueTasks(ctx, now.UTC())
-			if err != nil {
-				continue
-			}
-			for _, t := range tasks {
-				taskID := t.ID
-				go func() {
-					runCtx, cancel := context.WithTimeout(ctx, 2*time.Minute)
-					defer cancel()
-					_, _ = h.RunTask(runCtx, taskID)
-				}()
-			}
 			diagTasks, err := h.svc.ListDueDiagTasks(ctx, now.UTC())
 			if err != nil {
 				continue
@@ -308,34 +486,7 @@ type RunTaskResult struct {
 	Skipped    []string `json:"skipped,omitempty"`
 }
 
-func resolveTaskProtocols(taskProto string, aProtos, bProtos []string) []string {
-	var want []string
-	if taskProto == ProtocolAll {
-		want = []string{ProtocolH1, ProtocolH2, ProtocolH3, ProtocolTCP, ProtocolQUIC}
-	} else {
-		want = []string{taskProto}
-	}
-	has := func(list []string, p string) bool {
-		for _, item := range list {
-			if item == p {
-				return true
-			}
-		}
-		return false
-	}
-	var out []string
-	for _, p := range want {
-		if has(aProtos, p) && has(bProtos, p) {
-			out = append(out, p)
-		}
-	}
-	if len(out) == 0 {
-		return want
-	}
-	return out
-}
-
-// RunTask orchestrates a mutual H1/H2/H3 measurement attempt between task's source and target nodes.
+// RunTask triggers an immediate one-off bulk throughput run on online Agents.
 func (h *Hub) RunTask(ctx context.Context, taskID int64) (RunTaskResult, error) {
 	task, err := h.svc.GetTask(ctx, taskID)
 	if err != nil {
@@ -363,6 +514,9 @@ func (h *Hub) RunTask(ctx context.Context, taskID int64) (RunTaskResult, error) 
 		return RunTaskResult{}, err
 	}
 	protocols := resolveTaskProtocols(task.Protocol, nodeA.Protocols, nodeB.Protocols)
+	// Ensure both peers hold current peer grants before firing an on-demand bulk run.
+	h.SyncNodes(ctx, nodeA.ID, nodeB.ID)
+
 	res := RunTaskResult{
 		TaskID:    task.ID,
 		Protocols: protocols,
@@ -379,8 +533,29 @@ func (h *Hub) RunTask(ctx context.Context, taskID int64) (RunTaskResult, error) 
 	}
 
 	for _, l := range legs {
-		attID, err := h.dispatchLeg(ctx, task, l.sender, l.receiver, l.dir, protocols)
-		if err != nil {
+		h.mu.RLock()
+		senderConn := h.conns[l.sender.ID]
+		recvConn := h.conns[l.receiver.ID]
+		h.mu.RUnlock()
+		if senderConn == nil {
+			res.Skipped = append(res.Skipped, fmt.Sprintf("%s: sender %s offline", l.dir, l.sender.Name))
+			continue
+		}
+		if recvConn == nil {
+			res.Skipped = append(res.Skipped, fmt.Sprintf("%s: receiver %s offline", l.dir, l.receiver.Name))
+			continue
+		}
+		sc, ok := h.buildSchedule(task, l.sender, l.receiver, l.dir, protocols)
+		if !ok {
+			res.Skipped = append(res.Skipped, fmt.Sprintf("%s: receiver host unavailable", l.dir))
+			continue
+		}
+		attHex, _ := randomHex(8)
+		attID := "blk_" + attHex
+		if err := senderConn.writeEnvelope(ctx, "probe.trigger", ProbeTriggerPayload{
+			AttemptID: attID,
+			Schedule:  sc,
+		}); err != nil {
 			res.Skipped = append(res.Skipped, fmt.Sprintf("%s: %v", l.dir, err))
 			continue
 		}
@@ -393,138 +568,6 @@ func (h *Hub) RunTask(ctx context.Context, taskID int64) (RunTaskResult, error) 
 	}
 	_ = h.svc.MarkTaskRun(ctx, task.ID)
 	return res, nil
-}
-
-func (h *Hub) dispatchLeg(ctx context.Context, task Task, sender, receiver Node, direction string, protocols []string) (string, error) {
-	if sender.Disabled || sender.Paused {
-		return "", errors.New("sender disabled or paused")
-	}
-	if receiver.Disabled || receiver.Paused {
-		return "", errors.New("receiver disabled or paused")
-	}
-	h.mu.RLock()
-	senderConn := h.conns[sender.ID]
-	recvConn := h.conns[receiver.ID]
-	h.mu.RUnlock()
-	if senderConn == nil {
-		return "", fmt.Errorf("sender %s offline", sender.Name)
-	}
-	if recvConn == nil {
-		return "", fmt.Errorf("receiver %s offline", receiver.Name)
-	}
-
-	attHex, err := randomHex(8)
-	if err != nil {
-		return "", err
-	}
-	tokHex, err := randomHex(12)
-	if err != nil {
-		return "", err
-	}
-	attemptID := "att_" + attHex
-	taskToken := "ptk_" + tokHex
-
-	readyCh := make(chan ProbeReadyPayload, 1)
-	h.mu.Lock()
-	h.readyWaiters[attemptID] = readyCh
-	h.mu.Unlock()
-	defer func() {
-		h.mu.Lock()
-		delete(h.readyWaiters, attemptID)
-		h.mu.Unlock()
-	}()
-
-	ttlSec := task.DurationSec*len(protocols) + 45
-	if err := recvConn.writeEnvelope(ctx, "probe.prepare", ProbePreparePayload{
-		AttemptID:   attemptID,
-		TaskToken:   taskToken,
-		Protocols:   protocols,
-		DurationSec: task.DurationSec,
-		MaxBytesMB:  task.MaxBytesMB,
-		TTLSec:      ttlSec,
-	}); err != nil {
-		return "", fmt.Errorf("prepare send: %w", err)
-	}
-
-	var ready ProbeReadyPayload
-	select {
-	case ready = <-readyCh:
-	case <-time.After(6 * time.Second):
-		return "", errors.New("receiver probe.ready timeout")
-	case <-ctx.Done():
-		return "", ctx.Err()
-	}
-	if !ready.Ready {
-		msg := ready.Error
-		if msg == "" {
-			msg = "receiver probe listener not ready"
-		}
-		return "", errors.New(msg)
-	}
-
-	targetPort := ready.ProbePort
-	if targetPort <= 0 {
-		targetPort = receiver.ProbePort
-	}
-	targetHostV4 := strings.TrimSpace(receiver.ProbeHostV4)
-	if targetHostV4 == "" {
-		targetHostV4 = strings.TrimSpace(receiver.PublicIPv4)
-	}
-	targetHostV6 := strings.TrimSpace(receiver.ProbeHostV6)
-	if targetHostV6 == "" {
-		targetHostV6 = strings.TrimSpace(receiver.PublicIPv6)
-	}
-	targetHost := strings.TrimSpace(receiver.ProbeHost)
-	if targetHost == "" {
-		switch task.IPFamily {
-		case IPFamilyV6:
-			if targetHostV6 != "" {
-				targetHost = targetHostV6
-			}
-		case IPFamilyV4:
-			if targetHostV4 != "" {
-				targetHost = targetHostV4
-			}
-		default:
-			if targetHostV4 != "" {
-				targetHost = targetHostV4
-			} else if targetHostV6 != "" {
-				targetHost = targetHostV6
-			}
-		}
-	}
-	if targetHost == "" {
-		targetHost = recvConn.remoteIP
-	}
-	if targetHost == "" {
-		return "", errors.New("receiver probe_host unavailable")
-	}
-
-	maxBW := sender.MaxBandwidthMB
-	if receiver.MaxBandwidthMB > 0 && (maxBW == 0 || receiver.MaxBandwidthMB < maxBW) {
-		maxBW = receiver.MaxBandwidthMB
-	}
-
-	if err := senderConn.writeEnvelope(ctx, "probe.start", ProbeStartPayload{
-		AttemptID:      attemptID,
-		TaskID:         task.ID,
-		SourceAgentID:  sender.ID,
-		TargetAgentID:  receiver.ID,
-		Direction:      direction,
-		TargetHost:     targetHost,
-		TargetHostV4:   targetHostV4,
-		TargetHostV6:   targetHostV6,
-		TargetPort:     targetPort,
-		Protocols:      protocols,
-		IPFamily:       task.IPFamily,
-		TaskToken:      taskToken,
-		DurationSec:    task.DurationSec,
-		MaxBytesMB:     task.MaxBytesMB,
-		MaxBandwidthMB: maxBW,
-	}); err != nil {
-		return "", fmt.Errorf("start send: %w", err)
-	}
-	return attemptID, nil
 }
 
 // RunDiag dispatches an on-demand or scheduled diagnostic (http/dns/dot/doh/pmtu/ping/trace)
@@ -549,7 +592,6 @@ func (h *Hub) RunDiag(ctx context.Context, nodeID int64, req DiagRunRequest) (Di
 		return DiagResult{}, ErrOffline
 	}
 
-	// Resolve peer Agent target host/port if target_agent_id is specified.
 	if req.TargetAgentID > 0 {
 		peer, err := h.svc.GetNode(ctx, req.TargetAgentID)
 		if err != nil {
@@ -607,7 +649,6 @@ func (h *Hub) RunDiag(ctx context.Context, nodeID int64, req DiagRunRequest) (Di
 	}
 }
 
-// BidirectionalDiagResult pairs forward (A->B) and reverse (B->A) diagnostic outputs.
 type BidirectionalDiagResult struct {
 	Kind         string      `json:"kind"`
 	IPFamily     string      `json:"ip_family,omitempty"`
@@ -652,7 +693,6 @@ func resolvePeerTargetHost(peer Node, peerConn *agentConn, ipFamily string) stri
 	return ""
 }
 
-// RunBidirectionalDiag runs a peer diagnostic concurrently in both A->B and B->A directions.
 func (h *Hub) RunBidirectionalDiag(ctx context.Context, req DiagRunRequest) (BidirectionalDiagResult, error) {
 	if req.AgentID <= 0 || req.TargetAgentID <= 0 || req.AgentID == req.TargetAgentID {
 		return BidirectionalDiagResult{}, ErrBadInput
@@ -691,7 +731,6 @@ func (h *Hub) RunBidirectionalDiag(ctx context.Context, req DiagRunRequest) (Bid
 	return out, nil
 }
 
-// RunDiagTask executes a scheduled single-node or peer diagnostic task immediately.
 func (h *Hub) RunDiagTask(ctx context.Context, taskID int64) (DiagResult, error) {
 	t, err := h.svc.GetDiagTask(ctx, taskID)
 	if err != nil {
@@ -748,10 +787,9 @@ func (h *Hub) HandleConnect(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		return
 	}
-	conn.SetReadLimit(256 * 1024)
+	conn.SetReadLimit(512 * 1024)
 	ac := &agentConn{conn: conn, remoteIP: remoteHostIP(r)}
 
-	// One active connection per node.
 	h.mu.Lock()
 	if prev := h.conns[node.ID]; prev != nil {
 		_ = prev.conn.Close(websocket.StatusGoingAway, "replaced by new connection")
@@ -766,10 +804,13 @@ func (h *Hub) HandleConnect(w http.ResponseWriter, r *http.Request) {
 		}
 		h.mu.Unlock()
 		_ = conn.Close(websocket.StatusNormalClosure, "")
+		h.notifyDisplay()
 	}()
 
-	// Push current effective config immediately after connecting.
-	_ = ac.writeEnvelope(r.Context(), "config.sync", h.configPayload(node))
+	// Push current config + peer grants + autonomous probe schedules immediately.
+	_ = ac.writeEnvelope(r.Context(), "config.sync", h.configPayload(r.Context(), node))
+	// Refresh any peer nodes that depend on this node's newly connected remote IP.
+	go h.BroadcastConfig(context.Background())
 
 	for {
 		_, data, err := conn.Read(r.Context())
@@ -785,11 +826,14 @@ func (h *Hub) HandleConnect(w http.ResponseWriter, r *http.Request) {
 			var p HelloPayload
 			if json.Unmarshal(env.Payload, &p) == nil {
 				_ = h.svc.RecordHello(r.Context(), node.ID, p)
+				h.notifyDisplay()
+				go h.BroadcastConfig(context.Background())
 			}
 		case "agent.heartbeat":
 			var p HeartbeatPayload
 			if json.Unmarshal(env.Payload, &p) == nil {
 				_ = h.svc.RecordHeartbeatPayload(r.Context(), node.ID, p)
+				h.notifyDisplay()
 			}
 		case "config.ack":
 			var p ConfigAckPayload
@@ -800,18 +844,30 @@ func (h *Hub) HandleConnect(w http.ResponseWriter, r *http.Request) {
 			var p UpdateStatusPayload
 			if json.Unmarshal(env.Payload, &p) == nil {
 				_ = h.svc.RecordUpdateStatus(r.Context(), node.ID, p)
+				h.notifyDisplay()
 			}
-		case "probe.ready":
-			var p ProbeReadyPayload
-			if json.Unmarshal(env.Payload, &p) == nil && p.AttemptID != "" {
-				h.mu.RLock()
-				ch := h.readyWaiters[p.AttemptID]
-				h.mu.RUnlock()
-				if ch != nil {
-					select {
-					case ch <- p:
-					default:
+		case "probe.light_batch":
+			var batch LightBatchPayload
+			if json.Unmarshal(env.Payload, &batch) == nil && len(batch.Samples) > 0 {
+				if err := h.svc.RecordProbeLightBatch(r.Context(), batch.Samples); err == nil {
+					ticks := make([]PublicProbeLightTick, 0, len(batch.Samples))
+					for _, sm := range batch.Samples {
+						if sm.TaskID <= 0 {
+							continue
+						}
+						ticks = append(ticks, PublicProbeLightTick{
+							TaskID:    sm.TaskID,
+							Direction: sm.Direction,
+							Protocol:  sm.Protocol,
+							IPFamily:  sm.IPFamily,
+							TS:        sm.TS,
+							OK:        sm.OK,
+							RTTMS:     sm.RTTMS,
+							ConnectMS: sm.ConnectMS,
+							Retrans:   sm.RetransDelta,
+						})
 					}
+					h.notifyProbeTicks(ticks)
 				}
 			}
 		case "probe.report":

@@ -167,19 +167,45 @@ type CompareSummary struct {
 
 func normalizeReportProtocol(raw string) string {
 	switch strings.ToLower(strings.TrimSpace(raw)) {
-	case ProtocolH1, "http/1.1", "http1":
-		return ProtocolH1
-	case ProtocolH2, "http/2", "http2":
-		return ProtocolH2
-	case ProtocolH3, "http/3", "http3":
-		return ProtocolH3
 	case ProtocolTCP, "raw-tcp":
 		return ProtocolTCP
+	case ProtocolTLS, "tcp+tls", "tcp_tls":
+		return ProtocolTLS
 	case ProtocolQUIC, "raw-quic":
 		return ProtocolQUIC
 	default:
-		return ProtocolH1
+		return ProtocolTCP
 	}
+}
+
+// RecordProbeLightBatch persists a high-frequency small-packet batch to metrics.db.
+func (s *Service) RecordProbeLightBatch(ctx context.Context, samples []ProbeLightSample) error {
+	if s.metrics == nil || len(samples) == 0 {
+		return nil
+	}
+	out := make([]metrics.ProbeLightSample, 0, len(samples))
+	for _, sm := range samples {
+		if sm.TaskID <= 0 {
+			continue
+		}
+		proto := strings.ToLower(strings.TrimSpace(sm.Protocol))
+		if proto != ProtocolTCP && proto != ProtocolTLS && proto != ProtocolQUIC {
+			continue
+		}
+		out = append(out, metrics.ProbeLightSample{
+			TaskID:       sm.TaskID,
+			Protocol:     proto,
+			IPFamily:     sm.IPFamily,
+			Direction:    sm.Direction,
+			TS:           sm.TS,
+			Seq:          sm.Seq,
+			OK:           sm.OK,
+			RTTMS:        sm.RTTMS,
+			ConnectMS:    sm.ConnectMS,
+			RetransDelta: sm.RetransDelta,
+		})
+	}
+	return s.metrics.RecordProbeLightBatch(ctx, out)
 }
 
 func (s *Service) RecordProbeReport(ctx context.Context, agentID int64, r ProbeReport) error {
@@ -309,6 +335,7 @@ func (s *Service) RecordProbeReport(ctx context.Context, agentID int64, r ProbeR
 			RTTP95MS:       r.RTTP95MS,
 			RTTP99MS:       r.RTTP99MS,
 			RTTMaxMS:       r.RTTMaxMS,
+			RTTJitterMS:    r.RTTJitterMS,
 			TailRatio:      tailRatio,
 			ThroughputMbps: r.ThroughputMbps,
 			LossRate:       r.LossRate,
@@ -349,6 +376,7 @@ func (s *Service) BackfillMetrics(ctx context.Context) {
 			RTTP95MS:       r.RTTP95MS,
 			RTTP99MS:       r.RTTP99MS,
 			RTTMaxMS:       r.RTTMaxMS,
+			RTTJitterMS:    r.RTTJitterMS,
 			TailRatio:      r.TailRatio,
 			ThroughputMbps: r.ThroughputMbps,
 			LossRate:       r.LossRate,
@@ -372,13 +400,13 @@ func (s *Service) ListProbeResults(ctx context.Context, q ProbeQuery) ([]ProbeRe
 		       throughput_mbps, bytes_sent, bytes_received,
 		       cwnd_bytes, max_cwnd_bytes, in_flight_bytes, loss_rate, retransmits,
 		       transport_meta_json, created_at
-		FROM agent_probe_results WHERE 1=1`
+		FROM agent_probe_results WHERE protocol IN ('tcp', 'tls', 'quic')`
 	var args []any
 	if q.TaskID > 0 {
 		query += ` AND task_id = ?`
 		args = append(args, q.TaskID)
 	}
-	if p := strings.ToLower(strings.TrimSpace(q.Protocol)); p != "" && p != ProtocolAll {
+	if p := strings.ToLower(strings.TrimSpace(q.Protocol)); p != "" && p != ProtocolAll && p != ProtocolTCPQUIC {
 		query += ` AND protocol = ?`
 		args = append(args, normalizeReportProtocol(p))
 	}
