@@ -1,5 +1,5 @@
 [Unit]
-Description=Trigger Moshiro Podman auto-update immediately on check
+Description=Trigger Moshiro Podman Quadlet update immediately on request
 
 [Path]
 PathModified=%h/.local/share/containers/storage/volumes/moshiro-data/_data/.podman-update-trigger
