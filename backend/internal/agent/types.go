@@ -13,12 +13,11 @@ const (
 	WorkUpdating = "updating"
 	WorkPaused   = "paused"
 
-	ProtocolH1   = "h1"
-	ProtocolH2   = "h2"
-	ProtocolH3   = "h3"
-	ProtocolTCP  = "tcp"
-	ProtocolQUIC = "quic"
-	ProtocolAll  = "all"
+	ProtocolTCP     = "tcp"
+	ProtocolTLS     = "tls"
+	ProtocolQUIC    = "quic"
+	ProtocolTCPQUIC = "tcp_quic"
+	ProtocolAll     = "all"
 
 	IPFamilyAuto = "auto"
 	IPFamilyV4   = "ipv4"
@@ -78,22 +77,19 @@ func WorkStateOptions() []Option {
 
 func ProtocolOptions() []Option {
 	return []Option{
-		{Code: ProtocolH1, Label: "HTTP/1.1"},
-		{Code: ProtocolH2, Label: "HTTP/2"},
-		{Code: ProtocolH3, Label: "HTTP/3"},
-		{Code: ProtocolTCP, Label: "Raw TCP"},
-		{Code: ProtocolQUIC, Label: "Raw QUIC"},
-		{Code: ProtocolAll, Label: "全协议对比"},
+		{Code: ProtocolTCPQUIC, Label: "TCP + QUIC"},
+		{Code: ProtocolAll, Label: "TCP + TLS + QUIC"},
+		{Code: ProtocolTCP, Label: "TCP"},
+		{Code: ProtocolQUIC, Label: "QUIC"},
+		{Code: ProtocolTLS, Label: "TLS"},
 	}
 }
 
 func NodeProtocolOptions() []Option {
 	return []Option{
-		{Code: ProtocolH1, Label: "HTTP/1.1"},
-		{Code: ProtocolH2, Label: "HTTP/2"},
-		{Code: ProtocolH3, Label: "HTTP/3"},
-		{Code: ProtocolTCP, Label: "Raw TCP"},
-		{Code: ProtocolQUIC, Label: "Raw QUIC"},
+		{Code: ProtocolTCP, Label: "TCP"},
+		{Code: ProtocolTLS, Label: "TLS"},
+		{Code: ProtocolQUIC, Label: "QUIC"},
 	}
 }
 
@@ -208,35 +204,58 @@ func protocolLabel(code string) string {
 	return code
 }
 
+// TelemetryTick is a compact 1-second telemetry point batched over heartbeats.
+type TelemetryTick struct {
+	TS               int64   `json:"ts"`
+	CPUPercent       float64 `json:"cpu"`
+	MemPercent       float64 `json:"mem"`
+	DiskPercent      float64 `json:"disk"`
+	ProcessCount     int     `json:"proc,omitempty"`
+	NetRxBytesPerSec uint64  `json:"rx"`
+	NetTxBytesPerSec uint64  `json:"tx"`
+}
+
+// PublicTelemetryTick is the field-filtered 1-second tick streamed to visitors over SSE.
+type PublicTelemetryTick struct {
+	TS   int64    `json:"ts"`
+	CPU  *float64 `json:"cpu,omitempty"`
+	Mem  *float64 `json:"mem,omitempty"`
+	Disk *float64 `json:"disk,omitempty"`
+	Proc *int     `json:"proc,omitempty"`
+	Rx   *uint64  `json:"rx,omitempty"`
+	Tx   *uint64  `json:"tx,omitempty"`
+}
+
 // Telemetry holds host and agent runtime resource metrics reported on heartbeat.
 type Telemetry struct {
-	CPUCores         int     `json:"cpu_cores"`
-	CPUPercent       float64 `json:"cpu_percent"`
-	Load1            float64 `json:"load1,omitempty"`
-	MemTotalBytes    uint64  `json:"mem_total_bytes"`
-	MemUsedBytes     uint64  `json:"mem_used_bytes"`
-	MemPercent       float64 `json:"mem_percent"`
-	DiskTotalBytes   uint64  `json:"disk_total_bytes"`
-	DiskUsedBytes    uint64  `json:"disk_used_bytes"`
-	DiskPercent      float64 `json:"disk_percent"`
-	DiskPath         string  `json:"disk_path,omitempty"`
-	ProcessCount     int     `json:"process_count"`
-	HostUptimeSec    uint64  `json:"host_uptime_sec"`
-	HostBootTime     string  `json:"host_boot_time,omitempty"`
-	OSName           string  `json:"os_name,omitempty"`
-	NetRxBytesPerSec uint64  `json:"net_rx_bytes_per_sec"`
-	NetTxBytesPerSec uint64  `json:"net_tx_bytes_per_sec"`
-	NetRxTotalBytes  uint64  `json:"net_rx_total_bytes,omitempty"`
-	NetTxTotalBytes  uint64  `json:"net_tx_total_bytes,omitempty"`
-	AgentPID         int     `json:"agent_pid,omitempty"`
-	AgentRSSBytes    uint64  `json:"agent_rss_bytes,omitempty"`
-	AgentGoroutines  int     `json:"agent_goroutines,omitempty"`
-	AgentUptimeSec   uint64  `json:"agent_uptime_sec,omitempty"`
-	HasIPv4          bool    `json:"has_ipv4,omitempty"`
-	HasIPv6          bool    `json:"has_ipv6,omitempty"`
-	PublicIPv4       string  `json:"public_ipv4,omitempty"`
-	PublicIPv6       string  `json:"public_ipv6,omitempty"`
-	CollectedAt      string  `json:"collected_at,omitempty"`
+	CPUCores         int             `json:"cpu_cores"`
+	CPUPercent       float64         `json:"cpu_percent"`
+	Load1            float64         `json:"load1,omitempty"`
+	MemTotalBytes    uint64          `json:"mem_total_bytes"`
+	MemUsedBytes     uint64          `json:"mem_used_bytes"`
+	MemPercent       float64         `json:"mem_percent"`
+	DiskTotalBytes   uint64          `json:"disk_total_bytes"`
+	DiskUsedBytes    uint64          `json:"disk_used_bytes"`
+	DiskPercent      float64         `json:"disk_percent"`
+	DiskPath         string          `json:"disk_path,omitempty"`
+	ProcessCount     int             `json:"process_count"`
+	HostUptimeSec    uint64          `json:"host_uptime_sec"`
+	HostBootTime     string          `json:"host_boot_time,omitempty"`
+	OSName           string          `json:"os_name,omitempty"`
+	NetRxBytesPerSec uint64          `json:"net_rx_bytes_per_sec"`
+	NetTxBytesPerSec uint64          `json:"net_tx_bytes_per_sec"`
+	NetRxTotalBytes  uint64          `json:"net_rx_total_bytes,omitempty"`
+	NetTxTotalBytes  uint64          `json:"net_tx_total_bytes,omitempty"`
+	AgentPID         int             `json:"agent_pid,omitempty"`
+	AgentRSSBytes    uint64          `json:"agent_rss_bytes,omitempty"`
+	AgentGoroutines  int             `json:"agent_goroutines,omitempty"`
+	AgentUptimeSec   uint64          `json:"agent_uptime_sec,omitempty"`
+	HasIPv4          bool            `json:"has_ipv4,omitempty"`
+	HasIPv6          bool            `json:"has_ipv6,omitempty"`
+	PublicIPv4       string          `json:"public_ipv4,omitempty"`
+	PublicIPv6       string          `json:"public_ipv6,omitempty"`
+	CollectedAt      string          `json:"collected_at,omitempty"`
+	RecentTicks      []TelemetryTick `json:"recent_ticks,omitempty"`
 }
 
 // QUICHealthSummary aggregates recent 24h QUIC / HTTP/3 probe and PMTU observations for a node.
@@ -277,26 +296,27 @@ func DefaultDisplayTelemetryFields() DisplayTelemetryFields {
 // PublicTelemetry is the server-filtered telemetry view returned to visitors.
 // Disabled fields are nil and omitted from JSON so hidden metrics are never leaked.
 type PublicTelemetry struct {
-	CPUCores         *int     `json:"cpu_cores,omitempty"`
-	CPUPercent       *float64 `json:"cpu_percent,omitempty"`
-	Load1            *float64 `json:"load1,omitempty"`
-	MemTotalBytes    *uint64  `json:"mem_total_bytes,omitempty"`
-	MemUsedBytes     *uint64  `json:"mem_used_bytes,omitempty"`
-	MemPercent       *float64 `json:"mem_percent,omitempty"`
-	DiskTotalBytes   *uint64  `json:"disk_total_bytes,omitempty"`
-	DiskUsedBytes    *uint64  `json:"disk_used_bytes,omitempty"`
-	DiskPercent      *float64 `json:"disk_percent,omitempty"`
-	NetRxBytesPerSec *uint64  `json:"net_rx_bytes_per_sec,omitempty"`
-	NetTxBytesPerSec *uint64  `json:"net_tx_bytes_per_sec,omitempty"`
-	NetRxTotalBytes  *uint64  `json:"net_rx_total_bytes,omitempty"`
-	NetTxTotalBytes  *uint64  `json:"net_tx_total_bytes,omitempty"`
-	ProcessCount     *int     `json:"process_count,omitempty"`
-	AgentRSSBytes    *uint64  `json:"agent_rss_bytes,omitempty"`
-	AgentGoroutines  *int     `json:"agent_goroutines,omitempty"`
-	HostUptimeSec    *uint64  `json:"host_uptime_sec,omitempty"`
-	HostBootTime     string   `json:"host_boot_time,omitempty"`
-	AgentUptimeSec   *uint64  `json:"agent_uptime_sec,omitempty"`
-	CollectedAt      string   `json:"collected_at,omitempty"`
+	CPUCores         *int                  `json:"cpu_cores,omitempty"`
+	CPUPercent       *float64              `json:"cpu_percent,omitempty"`
+	Load1            *float64              `json:"load1,omitempty"`
+	MemTotalBytes    *uint64               `json:"mem_total_bytes,omitempty"`
+	MemUsedBytes     *uint64               `json:"mem_used_bytes,omitempty"`
+	MemPercent       *float64              `json:"mem_percent,omitempty"`
+	DiskTotalBytes   *uint64               `json:"disk_total_bytes,omitempty"`
+	DiskUsedBytes    *uint64               `json:"disk_used_bytes,omitempty"`
+	DiskPercent      *float64              `json:"disk_percent,omitempty"`
+	NetRxBytesPerSec *uint64               `json:"net_rx_bytes_per_sec,omitempty"`
+	NetTxBytesPerSec *uint64               `json:"net_tx_bytes_per_sec,omitempty"`
+	NetRxTotalBytes  *uint64               `json:"net_rx_total_bytes,omitempty"`
+	NetTxTotalBytes  *uint64               `json:"net_tx_total_bytes,omitempty"`
+	ProcessCount     *int                  `json:"process_count,omitempty"`
+	AgentRSSBytes    *uint64               `json:"agent_rss_bytes,omitempty"`
+	AgentGoroutines  *int                  `json:"agent_goroutines,omitempty"`
+	HostUptimeSec    *uint64               `json:"host_uptime_sec,omitempty"`
+	HostBootTime     string                `json:"host_boot_time,omitempty"`
+	AgentUptimeSec   *uint64               `json:"agent_uptime_sec,omitempty"`
+	CollectedAt      string                `json:"collected_at,omitempty"`
+	RecentTicks      []PublicTelemetryTick `json:"recent_ticks,omitempty"`
 }
 
 func FilterPublicTelemetry(t *Telemetry, fields DisplayTelemetryFields) *PublicTelemetry {
@@ -372,6 +392,39 @@ func FilterPublicTelemetry(t *Telemetry, fields DisplayTelemetryFields) *PublicT
 			out.AgentUptimeSec = &au
 		}
 	}
+	if len(t.RecentTicks) > 0 {
+		ticks := make([]PublicTelemetryTick, 0, len(t.RecentTicks))
+		for _, tk := range t.RecentTicks {
+			if tk.TS <= 0 {
+				continue
+			}
+			pt := PublicTelemetryTick{TS: tk.TS}
+			if fields.CPU {
+				v := tk.CPUPercent
+				pt.CPU = &v
+			}
+			if fields.Memory {
+				v := tk.MemPercent
+				pt.Mem = &v
+			}
+			if fields.Disk {
+				v := tk.DiskPercent
+				pt.Disk = &v
+			}
+			if fields.Process {
+				v := tk.ProcessCount
+				pt.Proc = &v
+			}
+			if fields.Network {
+				rx, tx := tk.NetRxBytesPerSec, tk.NetTxBytesPerSec
+				pt.Rx, pt.Tx = &rx, &tx
+			}
+			ticks = append(ticks, pt)
+		}
+		if len(ticks) > 0 {
+			out.RecentTicks = ticks
+		}
+	}
 	return out
 }
 
@@ -386,6 +439,9 @@ type Node struct {
 	ProbePort              int                     `json:"probe_port"`
 	Protocols              []string                `json:"protocols"`
 	HeartbeatSec           int                     `json:"heartbeat_sec"`
+	TelemetrySampleSec     int                     `json:"telemetry_sample_sec"`
+	TelemetryReportSec     int                     `json:"telemetry_report_sec"`
+	LightReportSec         int                     `json:"light_report_sec"`
 	MaxBandwidthMB         int                     `json:"max_bandwidth_mb"`
 	MaxConcurrency         int                     `json:"max_concurrency"`
 	AutoUpdate             bool                    `json:"auto_update"`
@@ -562,6 +618,9 @@ type EnrollResult struct {
 	ProbePort              int      `json:"probe_port"`
 	Protocols              []string `json:"protocols"`
 	HeartbeatSec           int      `json:"heartbeat_sec"`
+	TelemetrySampleSec     int      `json:"telemetry_sample_sec"`
+	TelemetryReportSec     int      `json:"telemetry_report_sec"`
+	LightReportSec         int      `json:"light_report_sec"`
 	MaxBandwidthMB         int      `json:"max_bandwidth_mb"`
 	MaxConcurrency         int      `json:"max_concurrency"`
 	AutoUpdate             bool     `json:"auto_update"`
@@ -572,28 +631,92 @@ type EnrollResult struct {
 	Paused                 bool     `json:"paused"`
 }
 
-// Task represents a mutual H1/H2/H3 measurement schedule between two Agent nodes.
+// PeerGrant authorizes incoming peer probes via config.sync.
+type PeerGrant struct {
+	TaskID     int64  `json:"task_id"`
+	Token      string `json:"token"`
+	MaxBytesMB int    `json:"max_bytes_mb"`
+}
+
+// ProbeSchedule is pushed to sending Agents via config.sync for autonomous execution.
+type ProbeSchedule struct {
+	TaskID            int64    `json:"task_id"`
+	Direction         string   `json:"direction"`
+	SourceAgentID     int64    `json:"source_agent_id"`
+	TargetAgentID     int64    `json:"target_agent_id"`
+	TargetHost        string   `json:"target_host"`
+	TargetHostV4      string   `json:"target_host_v4,omitempty"`
+	TargetHostV6      string   `json:"target_host_v6,omitempty"`
+	TargetPort        int      `json:"target_port"`
+	Protocols         []string `json:"protocols"`
+	IPFamily          string   `json:"ip_family,omitempty"`
+	Token             string   `json:"token"`
+	LightEnabled      bool     `json:"light_enabled"`
+	LightIntervalSec  int      `json:"light_interval_sec"`
+	LightPayloadBytes int      `json:"light_payload_bytes"`
+	BulkEnabled       bool     `json:"bulk_enabled"`
+	BulkIntervalSec   int      `json:"bulk_interval_sec"`
+	DurationSec       int      `json:"duration_sec"`
+	MaxBytesMB        int      `json:"max_bytes_mb"`
+	MaxBandwidthMB    int      `json:"max_bandwidth_mb,omitempty"`
+}
+
+// ProbeLightSample matches agent/internal/probe.LightSample.
+type ProbeLightSample struct {
+	TaskID       int64   `json:"task_id"`
+	Direction    string  `json:"direction"`
+	Protocol     string  `json:"protocol"`
+	IPFamily     string  `json:"ip_family"`
+	TS           int64   `json:"ts"`
+	Seq          uint32  `json:"seq"`
+	OK           bool    `json:"ok"`
+	RTTMS        float64 `json:"rtt_ms,omitempty"`
+	ConnectMS    float64 `json:"connect_ms,omitempty"`
+	TLSMS        float64 `json:"tls_ms,omitempty"`
+	RetransDelta int64   `json:"retrans_delta,omitempty"`
+	ErrorKind    string  `json:"error_kind,omitempty"`
+}
+
+// PublicProbeLightTick is the strictly sanitized real-time probe tick streamed over SSE.
+type PublicProbeLightTick struct {
+	TaskID    int64   `json:"task_id"`
+	Direction string  `json:"direction"`
+	Protocol  string  `json:"protocol"`
+	IPFamily  string  `json:"ip_family"`
+	TS        int64   `json:"ts"`
+	OK        bool    `json:"ok"`
+	RTTMS     float64 `json:"rtt_ms"`
+	ConnectMS float64 `json:"connect_ms,omitempty"`
+	Retrans   int64   `json:"retrans,omitempty"`
+}
+
+// Task represents a dual-track (high-frequency small-packet + periodic bulk) mutual task between two Agents.
 type Task struct {
-	ID              int64  `json:"id"`
-	Name            string `json:"name"`
-	SourceAgentID   int64  `json:"source_agent_id"`
-	SourceAgentName string `json:"source_agent_name"`
-	TargetAgentID   int64  `json:"target_agent_id"`
-	TargetAgentName string `json:"target_agent_name"`
-	Protocol        string `json:"protocol"`
-	ProtocolLabel   string `json:"protocol_label"`
-	IPFamily        string `json:"ip_family"`
-	Bidirectional   bool   `json:"bidirectional"`
-	IntervalSec     int    `json:"interval_sec"`
-	DurationSec     int    `json:"duration_sec"`
-	MaxBytesMB      int    `json:"max_bytes_mb"`
-	Enabled         bool   `json:"enabled"`
-	Status          string `json:"status"`
-	StatusLabel     string `json:"status_label"`
-	StatusTone      string `json:"status_tone"`
-	LastRunAt       string `json:"last_run_at,omitempty"`
-	CreatedAt       string `json:"created_at"`
-	UpdatedAt       string `json:"updated_at"`
+	ID                int64  `json:"id"`
+	Name              string `json:"name"`
+	SourceAgentID     int64  `json:"source_agent_id"`
+	SourceAgentName   string `json:"source_agent_name"`
+	TargetAgentID     int64  `json:"target_agent_id"`
+	TargetAgentName   string `json:"target_agent_name"`
+	Protocol          string `json:"protocol"`
+	ProtocolLabel     string `json:"protocol_label"`
+	IPFamily          string `json:"ip_family"`
+	Bidirectional     bool   `json:"bidirectional"`
+	LightEnabled      bool   `json:"light_enabled"`
+	LightIntervalSec  int    `json:"light_interval_sec"`
+	LightPayloadBytes int    `json:"light_payload_bytes"`
+	BulkEnabled       bool   `json:"bulk_enabled"`
+	IntervalSec       int    `json:"interval_sec"`
+	DurationSec       int    `json:"duration_sec"`
+	MaxBytesMB        int    `json:"max_bytes_mb"`
+	TaskToken         string `json:"-"`
+	Enabled           bool   `json:"enabled"`
+	Status            string `json:"status"`
+	StatusLabel       string `json:"status_label"`
+	StatusTone        string `json:"status_tone"`
+	LastRunAt         string `json:"last_run_at,omitempty"`
+	CreatedAt         string `json:"created_at"`
+	UpdatedAt         string `json:"updated_at"`
 }
 
 type TaskListView struct {

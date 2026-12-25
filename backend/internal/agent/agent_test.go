@@ -151,19 +151,17 @@ func TestMutualTasksAndProtocolComparison(t *testing.T) {
 		t.Fatalf("CreateTask: %v", err)
 	}
 
-	// Record H1 & H3 probe reports for the same attempt_id and direction.
+	// Record TCP & QUIC probe reports for the same attempt_id and direction.
 	if err := svc.RecordProbeReport(ctx, a.Node.ID, ProbeReport{
 		AttemptID:      "att_demo1",
 		TaskID:         task.ID,
 		SourceAgentID:  a.Node.ID,
 		TargetAgentID:  b.Node.ID,
-		Protocol:       ProtocolH1,
-		ALPN:           "http/1.1",
+		Protocol:       ProtocolTCP,
+		ALPN:           "tcp",
 		Direction:      "a_to_b",
 		Success:        true,
-		HTTPStatus:     200,
 		ConnectMS:      15,
-		TLSMS:          22,
 		TTFBMS:         40,
 		RTTMS:          20,
 		MinRTTMS:       14,
@@ -175,18 +173,17 @@ func TestMutualTasksAndProtocolComparison(t *testing.T) {
 		ThroughputMbps: 120,
 		Retransmits:    2,
 	}); err != nil {
-		t.Fatalf("RecordProbeReport h1: %v", err)
+		t.Fatalf("RecordProbeReport tcp: %v", err)
 	}
 	if err := svc.RecordProbeReport(ctx, a.Node.ID, ProbeReport{
 		AttemptID:      "att_demo1",
 		TaskID:         task.ID,
 		SourceAgentID:  a.Node.ID,
 		TargetAgentID:  b.Node.ID,
-		Protocol:       ProtocolH3,
-		ALPN:           "h3",
+		Protocol:       ProtocolQUIC,
+		ALPN:           "moshiro-quic",
 		Direction:      "a_to_b",
 		Success:        true,
-		HTTPStatus:     200,
 		ConnectMS:      18,
 		TTFBMS:         25,
 		RTTMS:          15,
@@ -199,7 +196,7 @@ func TestMutualTasksAndProtocolComparison(t *testing.T) {
 		ThroughputMbps: 145,
 		LossRate:       0.001,
 	}); err != nil {
-		t.Fatalf("RecordProbeReport h3: %v", err)
+		t.Fatalf("RecordProbeReport quic: %v", err)
 	}
 
 	cmp, err := svc.CompareProbeResults(ctx, task.ID, 24, "")
@@ -209,11 +206,15 @@ func TestMutualTasksAndProtocolComparison(t *testing.T) {
 	if cmp.TotalRuns != 2 || len(cmp.Groups) != 2 {
 		t.Fatalf("expected 2 protocol groups, got %+v", cmp)
 	}
-	if cmp.Groups[0].Protocol != ProtocolH1 || cmp.Groups[0].TailRatio <= 1.0 {
-		t.Fatalf("expected H1 tail ratio > 1, got %+v", cmp.Groups[0])
+	byProto := map[string]ProtocolComparison{}
+	for _, g := range cmp.Groups {
+		byProto[g.Protocol] = g
 	}
-	if cmp.Groups[1].Protocol != ProtocolH3 || cmp.Groups[1].RTTP99MS >= cmp.Groups[0].RTTP99MS {
-		t.Fatalf("expected H3 lower p99 than H1, got %+v vs %+v", cmp.Groups[1], cmp.Groups[0])
+	if byProto[ProtocolTCP].TailRatio <= 1.0 {
+		t.Fatalf("expected TCP tail ratio > 1, got %+v", byProto[ProtocolTCP])
+	}
+	if byProto[ProtocolQUIC].RTTP99MS >= byProto[ProtocolTCP].RTTP99MS {
+		t.Fatalf("expected QUIC lower p99 than TCP, got %+v vs %+v", byProto[ProtocolQUIC], byProto[ProtocolTCP])
 	}
 }
 
@@ -256,7 +257,7 @@ func TestConfigSyncAckAndAdminOverview(t *testing.T) {
 		Name:                   "edge-dual-1",
 		Region:                 "jp",
 		ProbePort:              19400,
-		Protocols:              []string{ProtocolH1, ProtocolH2, ProtocolH3, ProtocolTCP, ProtocolQUIC},
+		Protocols:              []string{ProtocolTCP, ProtocolTLS, ProtocolQUIC},
 		UpdateCheckIntervalMin: 120,
 		UpdateChannel:          UpdateChannelPinned,
 		UpdatePinnedVersion:    "v0.6.1",
