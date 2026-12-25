@@ -408,7 +408,7 @@ def normalize_policy(raw: str | None) -> str:
     val = (raw or "").strip().lower()
     if val in ("auto", "mirror", "direct"):
         return val
-    return "auto"
+    return "mirror"
 
 
 def build_pull_candidates(image: str, policy: str, mirror: str) -> list[tuple[str, str]]:

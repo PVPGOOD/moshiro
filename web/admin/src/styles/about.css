@@ -137,8 +137,44 @@
 .about-mirror-head strong { font-weight: 500; color: var(--md-sys-color-on-surface); }
 .about-mirror-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(13.5rem, 1fr));
-  gap: 0.75rem;
+  grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr));
+  gap: 0.9rem;
+}
+.about-mirror-grid .field {
+  display: grid;
+  gap: 0.4rem;
+  min-inline-size: 0;
+  font-size: 0.8125rem;
+  font-weight: 500;
+  color: var(--md-sys-color-on-surface-variant);
+}
+.about-mirror-grid .field input,
+.about-mirror-grid .field select {
+  min-block-size: 40px;
+  min-inline-size: 0;
+  inline-size: 100%;
+  padding-inline: 0.8rem;
+  border: 1px solid var(--md-sys-color-outline-variant);
+  border-radius: var(--md-sys-shape-md);
+  background: var(--md-sys-color-surface);
+  color: var(--md-sys-color-on-surface);
+  font: inherit;
+  font-size: 0.875rem;
+  font-weight: 400;
+  transition: border-color 150ms ease, box-shadow 150ms ease;
+}
+.about-mirror-grid .field input {
+  font-family: var(--md-sys-typescale-mono);
+  font-size: 0.8125rem;
+}
+.about-mirror-grid .field input:focus-visible,
+.about-mirror-grid .field select:focus-visible {
+  outline: none;
+  border-color: var(--md-sys-color-primary);
+  box-shadow: 0 0 0 3px var(--md-sys-color-primary-container);
+}
+.about-mirror-grid[data-single='true'] {
+  max-inline-size: 28rem;
 }
 
 .update-progress { display: grid; gap: 0.45rem; }

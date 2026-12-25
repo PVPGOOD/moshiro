@@ -42,7 +42,7 @@ export function UpdateSection({
   })
   const [notesOpen, setNotesOpen] = useState(false)
   const [logsOpen, setLogsOpen] = useState(false)
-  const [pullPolicy, setPullPolicy] = useState(update?.container_pull_policy || 'auto')
+  const [pullPolicy, setPullPolicy] = useState(update?.container_pull_policy || 'mirror')
   const [containerMirror, setContainerMirror] = useState(update?.container_mirror || 'docker.qwq.lu')
   const [githubMirror, setGithubMirror] = useState(update?.github_mirror ?? 'https://gh.qwq.lu/')
   const [policySaved, setPolicySaved] = useState(false)
@@ -273,7 +273,7 @@ export function UpdateSection({
               {policySaving ? '保存中…' : policySaved ? '已保存' : '保存配置'}
             </button>
           </div>
-          <div className="about-mirror-grid">
+          <div className="about-mirror-grid" data-single={!containerMode || undefined}>
             <label className="field">
               <span>GitHub 更新镜像</span>
               <input

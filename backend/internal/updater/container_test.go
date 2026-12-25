@@ -258,19 +258,19 @@ func TestContainerPullPolicyPersistenceAndTrigger(t *testing.T) {
 	})
 	defer svc.Close()
 
-	// Default policy is auto + docker.qwq.lu.
+	// Default policy is mirror (docker.qwq.lu first, direct fallback).
 	snap := svc.Status()
-	if snap.ContainerPullPolicy != update.ContainerPullAuto || snap.ContainerMirror != update.DefaultContainerMirror {
+	if snap.ContainerPullPolicy != update.ContainerPullMirror || snap.ContainerMirror != update.DefaultContainerMirror {
 		t.Fatalf("unexpected default container policy: %+v", snap)
 	}
 
-	// Switch to mirror-first policy + custom GitHub mirror.
-	snap, err := svc.SetContainerPolicy(update.ContainerPullMirror, "https://docker.qwq.lu/", "https://gh.qwq.lu/")
+	// Switch to auto policy (direct first, mirror fallback) + custom GitHub mirror.
+	snap, err := svc.SetContainerPolicy(update.ContainerPullAuto, "https://docker.qwq.lu/", "https://gh.qwq.lu/")
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { setRuntimeGitHubMirror("", false) })
-	if snap.ContainerPullPolicy != update.ContainerPullMirror || snap.ContainerMirror != "docker.qwq.lu" || snap.GithubMirror != "https://gh.qwq.lu/" {
+	if snap.ContainerPullPolicy != update.ContainerPullAuto || snap.ContainerMirror != "docker.qwq.lu" || snap.GithubMirror != "https://gh.qwq.lu/" {
 		t.Fatalf("unexpected updated container policy: %+v", snap)
 	}
 
@@ -286,7 +286,49 @@ func TestContainerPullPolicyPersistenceAndTrigger(t *testing.T) {
 		t.Fatal(err)
 	}
 	var trig containerUpdateTrigger
-	if err := json.Unmarshal(rawTrig, &trig); err != nil || trig.PullPolicy != update.ContainerPullMirror || trig.ImageMirror != "docker.qwq.lu" {
-		t.Fatalf("expected mirror policy in trigger, got %s (%v)", string(rawTrig), err)
+	if err := json.Unmarshal(rawTrig, &trig); err != nil || trig.PullPolicy != update.ContainerPullAuto || trig.ImageMirror != "docker.qwq.lu" {
+		t.Fatalf("expected auto policy in trigger, got %s (%v)", string(rawTrig), err)
+	}
+}
+
+func TestReleaseNotesPersistAcrossRestartAndCancelDoesNotFail(t *testing.T) {
+	dir := t.TempDir()
+	dbPath := filepath.Join(dir, "moshiro.db")
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"tag_name":"v0.7.5","html_url":"https://example.com/r/v0.7.5","body":"> 本版本测试说明。\n\n### 修复\n\n- **修复更新说明为空**。\n","assets":[]}`))
+	}))
+	defer srv.Close()
+
+	svc1 := New(Config{
+		CurrentVersion: "v0.7.4",
+		RuntimeMode:    "container",
+		DBPath:         dbPath,
+		ReleaseAPI:     srv.URL,
+		Client:         srv.Client(),
+	})
+	canceledCtx, cancel := context.WithCancel(context.Background())
+	cancel()
+	snap, err := svc1.Check(canceledCtx)
+	if err != nil {
+		t.Fatalf("expected Check to detach from canceled request context, got %v", err)
+	}
+	if snap.State == update.StateFailed || !strings.Contains(snap.ReleaseNotes, "修复更新说明为空") {
+		t.Fatalf("unexpected check snapshot: %+v", snap)
+	}
+	svc1.Close()
+
+	// Simulate restart into v0.7.5: release notes should hydrate immediately without calling Check.
+	svc2 := New(Config{
+		CurrentVersion: "v0.7.5",
+		RuntimeMode:    "container",
+		DBPath:         dbPath,
+		ReleaseAPI:     srv.URL,
+		Client:         srv.Client(),
+	})
+	defer svc2.Close()
+	hydrated := svc2.Status()
+	if !strings.Contains(hydrated.ReleaseNotes, "修复更新说明为空") {
+		t.Fatalf("expected hydrated release notes after restart, got %+v", hydrated)
 	}
 }

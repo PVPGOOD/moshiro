@@ -97,6 +97,7 @@ func New(cfg Config) *Service {
 	s.mu.Lock()
 	s.syncRuntimeMirrorsLocked()
 	s.reconcileWebOverlayLocked()
+	s.hydrateReleaseNotesLocked()
 	if s.isContainerMode() {
 		s.reconcileContainerStatusLocked(s.now())
 	}
@@ -240,9 +241,17 @@ func (s *Service) Check(ctx context.Context) (update.Snapshot, error) {
 		s.mu.Unlock()
 	}()
 
-	rel, err := fetchLatestRelease(ctx, s.client, s.cfg.ReleaseAPI)
+	checkCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+	defer cancel()
+	rel, err := fetchLatestRelease(checkCtx, s.client, s.cfg.ReleaseAPI)
 	if err != nil {
 		s.mu.Lock()
+		if errors.Is(err, context.Canceled) {
+			s.logf("WARN", "检查更新请求已取消，保留当前状态")
+			snap := s.snapshotViewLocked()
+			s.mu.Unlock()
+			return snap, err
+		}
 		s.transitionLocked(update.StateFailed, err.Error())
 		s.logf("ERROR", "检查更新失败: "+err.Error())
 		snap := s.snapshotViewLocked()
@@ -262,6 +271,7 @@ func (s *Service) Check(ctx context.Context) (update.Snapshot, error) {
 	s.snapshot.TargetVersion = rel.TagName
 	s.snapshot.ReleaseURL = rel.HTMLURL
 	s.snapshot.ReleaseNotes = extractUserReleaseNotes(rel.Body)
+	s.saveReleaseNotesLocked(rel.TagName, s.snapshot.ReleaseNotes, rel.HTMLURL)
 	s.snapshot.AssetName = asset
 	s.snapshot.Progress = 0
 	s.snapshot.DownloadedBytes = 0

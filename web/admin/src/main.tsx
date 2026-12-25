@@ -72,7 +72,7 @@ function AdminLayout({ member, onLogout }: { member: Member; onLogout: () => voi
     async function fetchNotesForVersion(fromVersion: string, toVersion: string): Promise<UpdateSummary> {
       try {
         const snap = await api.updateStatus()
-        if (snap.release_notes) {
+        if (snap.release_notes && snap.release_notes.trim()) {
           return {
             fromVersion,
             toVersion,
@@ -84,11 +84,11 @@ function AdminLayout({ member, onLogout }: { member: Member; onLogout: () => voi
         return {
           fromVersion,
           toVersion,
-          notes: checked.release_notes || checked.message || '版本已更新完成。',
+          notes: (checked.release_notes && checked.release_notes.trim()) ? checked.release_notes : '',
           categories: checked.changelog_categories,
         }
       } catch {
-        return { fromVersion, toVersion, notes: '版本已更新完成。' }
+        return { fromVersion, toVersion, notes: '' }
       }
     }
 
@@ -146,6 +146,31 @@ function AdminLayout({ member, onLogout }: { member: Member; onLogout: () => voi
       setNotice(pending)
     }
   }, [pathname])
+
+  // If the modal opened with empty/placeholder notes (e.g. saved right before restart),
+  // automatically backfill the real release notes once the upgraded backend responds.
+  useEffect(() => {
+    if (!notice) return
+    const text = (notice.notes || '').trim()
+    if (text && text !== '版本已更新完成。' && text !== '暂无更新说明。') return
+    let active = true
+    const load = async () => {
+      try {
+        let snap = await api.updateStatus()
+        if (!snap.release_notes || !snap.release_notes.trim()) {
+          snap = await api.checkUpdate()
+        }
+        if (!active || !snap.release_notes || !snap.release_notes.trim()) return
+        setNotice(cur => cur ? {
+          ...cur,
+          notes: snap.release_notes || cur.notes,
+          categories: snap.changelog_categories ?? cur.categories,
+        } : cur)
+      } catch {}
+    }
+    void load()
+    return () => { active = false }
+  }, [notice?.toVersion, notice?.notes])
 
   async function logout() {
     setProblem('')
