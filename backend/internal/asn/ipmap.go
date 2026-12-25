@@ -419,7 +419,8 @@ func (d *DB) prefetchOnlineRegions(ips []string) {
 	wg.Wait()
 }
 
-// LookupRegionAny checks the offline RIPE IPmap dump first, then falls back to cached ipmap-api.ripe.net results.
+// LookupRegionAny checks the offline RIPE IPmap dump first, then cached ipmap-api.ripe.net results,
+// and finally disk-backed DB-IP City Lite for non-backbone IPs.
 func (d *DB) LookupRegionAny(rawIP string) (Region, bool) {
 	if reg, ok := d.LookupRegion(rawIP); ok {
 		return reg, true
@@ -435,11 +436,22 @@ func (d *DB) LookupRegionAny(rawIP string) (Region, bool) {
 	d.mu.RLock()
 	entry, found := d.ipmapCache[addr]
 	d.mu.RUnlock()
-	if found && time.Now().Before(entry.expiresAt) {
-		return entry.reg, entry.ok
+	if found && time.Now().Before(entry.expiresAt) && entry.ok {
+		return entry.reg, true
 	}
-	return Region{}, false
+	return d.lookupDBIPRegion(rawIP)
 }
 
-// Close is retained for graceful shutdown compatibility.
-func (d *DB) Close() {}
+// Close releases open database file handles.
+func (d *DB) Close() {
+	if d == nil {
+		return
+	}
+	d.mu.Lock()
+	r := d.dbip
+	d.dbip = nil
+	d.mu.Unlock()
+	if r != nil {
+		r.close()
+	}
+}

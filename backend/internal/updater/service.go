@@ -19,7 +19,7 @@ const defaultUpdateTimeout = 10 * time.Minute
 
 var (
 	ErrNoUpdate       = errors.New("no update available")
-	ErrContainerMode  = errors.New("container runtime must be updated by pulling a new image")
+	ErrContainerMode  = errors.New("container runtime must be updated by pulling a new image; call update_apply directly instead of update_download")
 	ErrChecksumFailed = errors.New("sha256 checksum mismatch")
 	ErrBusy           = errors.New("update operation already in progress")
 	ErrNotDownloading = errors.New("no active download")
