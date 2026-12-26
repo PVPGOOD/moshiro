@@ -5,6 +5,7 @@ package telemetry
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
@@ -14,12 +15,15 @@ var (
 	modKernel32              = windows.NewLazySystemDLL("kernel32.dll")
 	modPsapi                 = windows.NewLazySystemDLL("psapi.dll")
 	modIphlpapi              = windows.NewLazySystemDLL("iphlpapi.dll")
+	modPowrprof              = windows.NewLazySystemDLL("powrprof.dll")
 	procGetSystemTimes       = modKernel32.NewProc("GetSystemTimes")
 	procGlobalMemoryStatusEx = modKernel32.NewProc("GlobalMemoryStatusEx")
 	procGetTickCount64       = modKernel32.NewProc("GetTickCount64")
 	procGetProcessMemoryInfo = modPsapi.NewProc("GetProcessMemoryInfo")
+	procGetProcessIoCounters = modKernel32.NewProc("GetProcessIoCounters")
 	procGetIfTable2          = modIphlpapi.NewProc("GetIfTable2")
 	procFreeMibTable         = modIphlpapi.NewProc("FreeMibTable")
+	procCallNtPowerInfo      = modPowrprof.NewProc("CallNtPowerInformation")
 )
 
 type memoryStatusEx struct {
@@ -229,3 +233,102 @@ func readNetBytes() (rx, tx uint64, ok bool) {
 }
 
 func readOSName() string { return "Windows" }
+
+type processorPowerInformation struct {
+	Number           uint32
+	MaxMhz           uint32
+	CurrentMhz       uint32
+	MhzLimit         uint32
+	MaxIdleState     uint32
+	CurrentIdleState uint32
+}
+
+type ioCounters struct {
+	ReadOperationCount  uint64
+	WriteOperationCount uint64
+	OtherOperationCount uint64
+	ReadTransferCount   uint64
+	WriteTransferCount  uint64
+	OtherTransferCount  uint64
+}
+
+func readCPUFreqMHz() float64 {
+	n := runtime.NumCPU()
+	if n <= 0 {
+		n = 1
+	}
+	infos := make([]processorPowerInformation, n)
+	const infoLevelProcessorInformation = 11
+	r1, _, _ := procCallNtPowerInfo.Call(
+		uintptr(infoLevelProcessorInformation),
+		0,
+		0,
+		uintptr(unsafe.Pointer(&infos[0])),
+		uintptr(len(infos))*unsafe.Sizeof(infos[0]),
+	)
+	if r1 != 0 {
+		return 0
+	}
+	var sum float64
+	var cnt int
+	for _, info := range infos {
+		if info.CurrentMhz > 0 {
+			sum += float64(info.CurrentMhz)
+			cnt++
+		}
+	}
+	if cnt == 0 {
+		return 0
+	}
+	return sum / float64(cnt)
+}
+
+func procCPUTicksPerSec() float64 { return 10_000_000.0 } // FILETIME is 100ns units
+
+func readRawProcesses() []rawProcSample {
+	snap, err := windows.CreateToolhelp32Snapshot(windows.TH32CS_SNAPPROCESS, 0)
+	if err != nil {
+		return nil
+	}
+	defer windows.CloseHandle(snap)
+	var pe windows.ProcessEntry32
+	pe.Size = uint32(unsafe.Sizeof(pe))
+	if err := windows.Process32First(snap, &pe); err != nil {
+		return nil
+	}
+	const processQueryLimitedInfo = 0x1000
+	var out []rawProcSample
+	for {
+		pid := int32(pe.ProcessID)
+		if pid > 0 {
+			comm := windows.UTF16ToString(pe.ExeFile[:])
+			s := rawProcSample{
+				pid:  pid,
+				ppid: int32(pe.ParentProcessID),
+				comm: comm,
+			}
+			if h, oerr := windows.OpenProcess(processQueryLimitedInfo, false, pe.ProcessID); oerr == nil {
+				var createT, exitT, kernelT, userT windows.Filetime
+				if windows.GetProcessTimes(h, &createT, &exitT, &kernelT, &userT) == nil {
+					s.cpuTicks = filetimeToUint64(kernelT) + filetimeToUint64(userT)
+				}
+				var pmc processMemoryCounters
+				pmc.CB = uint32(unsafe.Sizeof(pmc))
+				if r1, _, _ := procGetProcessMemoryInfo.Call(uintptr(h), uintptr(unsafe.Pointer(&pmc)), uintptr(pmc.CB)); r1 != 0 {
+					s.rssBytes = uint64(pmc.WorkingSetSize)
+				}
+				var ioc ioCounters
+				if r1, _, _ := procGetProcessIoCounters.Call(uintptr(h), uintptr(unsafe.Pointer(&ioc))); r1 != 0 {
+					s.ioRead = ioc.ReadTransferCount
+					s.ioWrite = ioc.WriteTransferCount
+				}
+				_ = windows.CloseHandle(h)
+			}
+			out = append(out, s)
+		}
+		if windows.Process32Next(snap, &pe) != nil {
+			break
+		}
+	}
+	return out
+}

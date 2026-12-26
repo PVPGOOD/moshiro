@@ -5,6 +5,7 @@ import (
 	"net"
 	"os"
 	"runtime"
+	"sort"
 	"sync"
 	"time"
 )
@@ -15,10 +16,40 @@ const (
 	ifFamRefreshTTL = 60 * time.Second
 )
 
+// ProcEntry matches backend metrics.ProcEntry.
+type ProcEntry struct {
+	PID        int32   `json:"pid"`
+	PPID       int32   `json:"ppid,omitempty"`
+	Comm       string  `json:"comm"`
+	CPUPercent float64 `json:"cpu_percent"`
+	RSSBytes   uint64  `json:"rss_bytes"`
+	IOReadBps  uint64  `json:"io_read_bps,omitempty"`
+	IOWriteBps uint64  `json:"io_write_bps,omitempty"`
+	NetRxBps   uint64  `json:"net_rx_bps,omitempty"`
+	NetTxBps   uint64  `json:"net_tx_bps,omitempty"`
+}
+
+// ProcSnapshot captures the host's Top-K processes at a single timestamp.
+type ProcSnapshot struct {
+	TS      int64       `json:"ts"`
+	Entries []ProcEntry `json:"entries"`
+}
+
+type rawProcSample struct {
+	pid      int32
+	ppid     int32
+	comm     string
+	cpuTicks uint64 // OS-specific CPU time units (Linux jiffies / Windows 100ns)
+	rssBytes uint64
+	ioRead   uint64
+	ioWrite  uint64
+}
+
 // Tick is a compact 1-second telemetry sample batched in heartbeats for sub-3s resolution at minimal bandwidth.
 type Tick struct {
 	TS               int64   `json:"ts"`
 	CPUPercent       float64 `json:"cpu"`
+	CPUFreqMHz       float64 `json:"cpu_freq_mhz,omitempty"`
 	MemPercent       float64 `json:"mem"`
 	DiskPercent      float64 `json:"disk"`
 	ProcessCount     int     `json:"proc,omitempty"`
@@ -30,6 +61,7 @@ type Tick struct {
 type Snapshot struct {
 	CPUCores         int     `json:"cpu_cores"`
 	CPUPercent       float64 `json:"cpu_percent"`
+	CPUFreqMHz       float64 `json:"cpu_freq_mhz,omitempty"`
 	Load1            float64 `json:"load1,omitempty"`
 	MemTotalBytes    uint64  `json:"mem_total_bytes"`
 	MemUsedBytes     uint64  `json:"mem_used_bytes"`
@@ -89,6 +121,10 @@ type Collector struct {
 	hasV4     bool
 	hasV6     bool
 	ifFamAt   time.Time
+
+	prevProcs   map[int32]rawProcSample
+	prevProcsAt time.Time
+	cpuFreqOn   bool
 }
 
 func NewCollector() *Collector {
@@ -96,6 +132,7 @@ func NewCollector() *Collector {
 		startedAt: time.Now(),
 		pubIP:     newPublicIPCache(),
 		osName:    readOSName(),
+		cpuFreqOn: true,
 	}
 	if s, ok := readCPUSample(); ok {
 		c.prevCPU = s
@@ -163,6 +200,13 @@ func (c *Collector) sampleFastLocked(now time.Time) (cpuPct, memPct float64, mem
 	return cpuPct, memPct, memTotal, memUsed, rxBps, txBps, rxTotal, txTotal
 }
 
+// SetCPUFreqEnabled toggles CPU frequency sampling dynamically via config.sync.
+func (c *Collector) SetCPUFreqEnabled(enabled bool) {
+	c.mu.Lock()
+	c.cpuFreqOn = enabled
+	c.mu.Unlock()
+}
+
 // CollectTick captures a lightweight 1-second sample using cached slow-changing OS fields.
 func (c *Collector) CollectTick() Tick {
 	c.mu.Lock()
@@ -170,14 +214,88 @@ func (c *Collector) CollectTick() Tick {
 
 	now := time.Now()
 	cpuPct, memPct, _, _, rxBps, txBps, _, _ := c.sampleFastLocked(now)
+	var freq float64
+	if c.cpuFreqOn {
+		freq = round1(readCPUFreqMHz())
+	}
 	return Tick{
 		TS:               now.UTC().Unix(),
 		CPUPercent:       cpuPct,
+		CPUFreqMHz:       freq,
 		MemPercent:       memPct,
 		DiskPercent:      c.diskPct,
 		ProcessCount:     c.procCount,
 		NetRxBytesPerSec: rxBps,
 		NetTxBytesPerSec: txBps,
+	}
+}
+
+// CollectTopProcesses samples per-process CPU%, RSS, and IO rates, keeping the Top-K busiest entries.
+func (c *Collector) CollectTopProcesses(topK int) ProcSnapshot {
+	if topK <= 0 {
+		topK = 10
+	}
+	if topK > 50 {
+		topK = 50
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	now := time.Now()
+	cur := readRawProcesses()
+	var dt float64
+	if !c.prevProcsAt.IsZero() {
+		dt = now.Sub(c.prevProcsAt).Seconds()
+	}
+	ticksPerSec := procCPUTicksPerSec()
+	entries := make([]ProcEntry, 0, len(cur))
+	nextMap := make(map[int32]rawProcSample, len(cur))
+	numCPU := float64(runtime.NumCPU())
+	if numCPU < 1 {
+		numCPU = 1
+	}
+
+	for _, p := range cur {
+		nextMap[p.pid] = p
+		e := ProcEntry{
+			PID:      p.pid,
+			PPID:     p.ppid,
+			Comm:     p.comm,
+			RSSBytes: p.rssBytes,
+		}
+		if prev, ok := c.prevProcs[p.pid]; ok && dt >= 0.2 {
+			if p.cpuTicks >= prev.cpuTicks && ticksPerSec > 0 {
+				usedSec := float64(p.cpuTicks-prev.cpuTicks) / ticksPerSec
+				e.CPUPercent = round1((usedSec / dt) * 100.0)
+				maxPct := numCPU * 100.0
+				if e.CPUPercent > maxPct {
+					e.CPUPercent = round1(maxPct)
+				}
+			}
+			if p.ioRead >= prev.ioRead {
+				e.IOReadBps = uint64(float64(p.ioRead-prev.ioRead) / dt)
+			}
+			if p.ioWrite >= prev.ioWrite {
+				e.IOWriteBps = uint64(float64(p.ioWrite-prev.ioWrite) / dt)
+			}
+		}
+		entries = append(entries, e)
+	}
+	c.prevProcs = nextMap
+	c.prevProcsAt = now
+
+	sort.Slice(entries, func(i, j int) bool {
+		if entries[i].CPUPercent != entries[j].CPUPercent {
+			return entries[i].CPUPercent > entries[j].CPUPercent
+		}
+		return entries[i].RSSBytes > entries[j].RSSBytes
+	})
+	if len(entries) > topK {
+		entries = entries[:topK]
+	}
+	return ProcSnapshot{
+		TS:      now.UTC().Unix(),
+		Entries: entries,
 	}
 }
 
@@ -216,9 +334,14 @@ func (c *Collector) Collect() Snapshot {
 	if pubV6 != "" {
 		hasV6 = true
 	}
+	var freq float64
+	if c.cpuFreqOn {
+		freq = round1(readCPUFreqMHz())
+	}
 	return Snapshot{
 		CPUCores:         runtime.NumCPU(),
 		CPUPercent:       cpuPct,
+		CPUFreqMHz:       freq,
 		Load1:            round2(readLoad1()),
 		MemTotalBytes:    memTotal,
 		MemUsedBytes:     memUsed,

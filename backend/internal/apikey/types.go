@@ -1,15 +1,21 @@
 package apikey
 
 const (
-	ScopeOverviewRead = "overview:read"
-	ScopeTrafficRead  = "traffic:read"
-	ScopeAuditRead    = "audit:read"
-	ScopeUpdateRead   = "update:read"
-	ScopeUpdateWrite  = "update:write"
-	ScopeNotifyRead   = "notify:read"
-	ScopeNotifyWrite  = "notify:write"
-	ScopeAgentsRead   = "agents:read"
-	ScopeAgentsWrite  = "agents:write"
+	ScopeOverviewRead    = "overview:read"
+	ScopeTrafficRead     = "traffic:read"
+	ScopeAuditRead       = "audit:read"
+	ScopeUpdateRead      = "update:read"
+	ScopeUpdateWrite     = "update:write"
+	ScopeNotifyRead      = "notify:read"
+	ScopeNotifyWrite     = "notify:write"
+	ScopeAgentsRead      = "agents:read"
+	ScopeAgentsWrite     = "agents:write"
+	ScopeTelemetryRead   = "telemetry:read"
+	ScopeTelemetryWrite  = "telemetry:write"
+	ScopeAccountingRead  = "accounting:read"
+	ScopeAccountingWrite = "accounting:write"
+	ScopeStorageRead     = "storage:read"
+	ScopeStorageWrite    = "storage:write"
 
 	PresetReadonly = "readonly"
 	PresetAll      = "all"
@@ -41,6 +47,12 @@ func ScopeOptions() []ScopeOption {
 		{Code: ScopeNotifyWrite, Label: "管理通知与订阅", Group: "notify", GroupLabel: "通知渠道", ReadOnly: false},
 		{Code: ScopeAgentsRead, Label: "查看节点、任务与结果", Group: "agents", GroupLabel: "节点与测量", ReadOnly: true},
 		{Code: ScopeAgentsWrite, Label: "部署、配置节点与任务", Group: "agents", GroupLabel: "节点与测量", ReadOnly: false},
+		{Code: ScopeTelemetryRead, Label: "查看历史指标、频率与进程", Group: "telemetry", GroupLabel: "遥测与进程", ReadOnly: true},
+		{Code: ScopeTelemetryWrite, Label: "写入/清理历史与调采集策略", Group: "telemetry", GroupLabel: "遥测与进程", ReadOnly: false},
+		{Code: ScopeAccountingRead, Label: "查看自身流量核算与配额", Group: "accounting", GroupLabel: "流量核算", ReadOnly: true},
+		{Code: ScopeAccountingWrite, Label: "修改流量配额与重置统计", Group: "accounting", GroupLabel: "流量核算", ReadOnly: false},
+		{Code: ScopeStorageRead, Label: "查看磁盘占用与迁移检查", Group: "storage", GroupLabel: "存储与迁移", ReadOnly: true},
+		{Code: ScopeStorageWrite, Label: "执行清理、压缩与迁移", Group: "storage", GroupLabel: "存储与迁移", ReadOnly: false},
 	}
 }
 

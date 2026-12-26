@@ -26,46 +26,65 @@ CREATE TABLE IF NOT EXISTS audit_events (
 );`
 
 var auditActionLabels = map[string]string{
-	"system_initialized":         "系统初始化",
-	"registered":                 "注册成功",
-	"register_failed":            "注册失败",
-	"login":                      "登录成功",
-	"login_failed":               "登录失败",
-	"member_created":             "新增用户",
-	"member_deleted":             "删除用户",
-	"password_changed":           "修改密码",
-	"profile_updated":            "更新资料",
-	"update_applied":             "执行更新",
-	"sensitive_request_blocked":  "敏感请求拦截",
-	"update_rolled_back":         "回滚版本",
-	"agent_updates_paused":       "暂停 Agent 更新",
-	"agent_updates_resumed":      "恢复 Agent 更新",
-	"notify_updated":             "更新通知配置",
-	"traffic_day_deleted":        "删除流量日志",
-	"metrics_day_deleted":        "清空指标数据",
-	"api_key_created":            "创建 API Key",
-	"api_key_updated":            "更新 API Key",
-	"api_key_revoked":            "吊销 API Key",
-	"mcp_config_updated":         "更新 MCP 开关",
-	"mcp_tool_called":            "MCP 调用",
-	"agent_created":              "创建节点",
-	"agent_enrolled":             "节点认领成功",
-	"agent_updated":              "更新节点配置",
-	"agent_token_rotated":        "重签节点令牌",
-	"agent_deleted":              "删除节点",
-	"agent_update_triggered":     "触发节点更新",
-	"agent_update_all_triggered": "批量触发节点更新",
-	"agent_display_updated":      "更新访客展示配置",
-	"agent_task_created":         "创建互测任务",
-	"agent_task_updated":         "更新互测任务",
-	"agent_task_run":             "触发互测任务",
-	"agent_task_deleted":         "删除互测任务",
-	"agent_diag_run":             "执行即时诊断",
-	"agent_diag_task_created":    "创建单测任务",
-	"agent_diag_task_updated":    "更新单测任务",
-	"agent_diag_task_run":        "触发单测任务",
-	"agent_diag_task_deleted":    "删除单测任务",
-	"role_changed":               "变更角色",
+	"system_initialized":          "系统初始化",
+	"registered":                  "注册成功",
+	"register_failed":             "注册失败",
+	"login":                       "登录成功",
+	"login_failed":                "登录失败",
+	"member_created":              "新增用户",
+	"member_deleted":              "删除用户",
+	"password_changed":            "修改密码",
+	"profile_updated":             "更新资料",
+	"update_applied":              "执行更新",
+	"sensitive_request_blocked":   "敏感请求拦截",
+	"update_rolled_back":          "回滚版本",
+	"agent_updates_paused":        "暂停 Agent 更新",
+	"agent_updates_resumed":       "恢复 Agent 更新",
+	"notify_updated":              "更新通知配置",
+	"traffic_day_deleted":         "删除流量日志",
+	"metrics_day_deleted":         "清空指标数据",
+	"storage_compacted":           "压缩回收数据库",
+	"storage_pruned":              "清理过期存储",
+	"asn_cache_refreshed":         "刷新 IP/ASN 缓存",
+	"storage_file_deleted":        "删除数据文件",
+	"storage_legacy_cleaned":      "清理遗留文件",
+	"mcp_asn_cache_refresh":       "MCP 刷新 IP/ASN 缓存",
+	"mcp_storage_file_deleted":    "MCP 删除数据文件",
+	"mcp_storage_legacy_cleaned":  "MCP 清理遗留文件",
+	"mcp_audit_pruned":            "MCP 清理审计噪音",
+	"api_key_created":             "创建 API Key",
+	"api_key_updated":             "更新 API Key",
+	"api_key_revoked":             "吊销 API Key",
+	"mcp_config_updated":          "更新 MCP 开关",
+	"mcp_tool_called":             "MCP 调用",
+	"mcp_telemetry_write":         "写入节点遥测",
+	"mcp_telemetry_deleted":       "删除节点遥测",
+	"mcp_proc_pruned":             "清理进程快照",
+	"mcp_collect_policy_updated":  "更新采集策略",
+	"mcp_traffic_quota_set":       "更新流量配额",
+	"mcp_traffic_footprint_reset": "重置流量核算",
+	"mcp_storage_policy_set":      "更新存储策略",
+	"mcp_storage_pruned":          "清理过期存储",
+	"mcp_storage_compacted":       "压缩回收数据库",
+	"mcp_migrate_run":             "执行遗留一键迁移",
+	"agent_created":               "创建节点",
+	"agent_enrolled":              "节点认领成功",
+	"agent_updated":               "更新节点配置",
+	"agent_token_rotated":         "重签节点令牌",
+	"agent_deleted":               "删除节点",
+	"agent_update_triggered":      "触发节点更新",
+	"agent_update_all_triggered":  "批量触发节点更新",
+	"agent_display_updated":       "更新访客展示配置",
+	"agent_task_created":          "创建互测任务",
+	"agent_task_updated":          "更新互测任务",
+	"agent_task_run":              "触发互测任务",
+	"agent_task_deleted":          "删除互测任务",
+	"agent_diag_run":              "执行即时诊断",
+	"agent_diag_task_created":     "创建单测任务",
+	"agent_diag_task_updated":     "更新单测任务",
+	"agent_diag_task_run":         "触发单测任务",
+	"agent_diag_task_deleted":     "删除单测任务",
+	"role_changed":                "变更角色",
 }
 
 func actionTone(action string) string {
@@ -194,7 +213,7 @@ func openStore(path string) (*sql.DB, error) {
 		return nil, err
 	}
 	db.SetMaxOpenConns(1)
-	if _, err := db.Exec(`PRAGMA busy_timeout = 5000; PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;` + memberSchema + auditSchema + system.Schema + sessionSchema + notify.Schema + apikey.Schema + agent.Schema + agent.ResultsSchema + agent.DiagSchema); err != nil {
+	if _, err := db.Exec(`PRAGMA busy_timeout = 5000; PRAGMA journal_mode = WAL; PRAGMA journal_size_limit = 4194304; PRAGMA foreign_keys = ON;` + memberSchema + auditSchema + system.Schema + sessionSchema + notify.Schema + apikey.Schema + agent.Schema + agent.ResultsSchema + agent.DiagSchema); err != nil {
 		db.Close()
 		return nil, err
 	}
@@ -501,6 +520,40 @@ func migrateStore(db *sql.DB) error {
 			}
 		}
 		if _, err := tx.Exec(`PRAGMA user_version = 13;`); err != nil {
+			return err
+		}
+	}
+	if version < 14 {
+		existing := make(map[string]bool)
+		rows, err := tx.Query(`PRAGMA table_info(agent_nodes)`)
+		if err != nil {
+			return err
+		}
+		for rows.Next() {
+			var cid int
+			var name, ctype string
+			var notnull, pk int
+			var dflt sql.NullString
+			if err := rows.Scan(&cid, &name, &ctype, &notnull, &dflt, &pk); err != nil {
+				rows.Close()
+				return err
+			}
+			existing[name] = true
+		}
+		rows.Close()
+		cols := map[string]string{
+			"cpu_freq_enabled": "INTEGER NOT NULL DEFAULT 1",
+			"proc_sample_sec":  "INTEGER NOT NULL DEFAULT 60",
+			"proc_top_k":       "INTEGER NOT NULL DEFAULT 10",
+		}
+		for col, def := range cols {
+			if !existing[col] {
+				if _, err := tx.Exec(`ALTER TABLE agent_nodes ADD COLUMN ` + col + ` ` + def); err != nil {
+					return err
+				}
+			}
+		}
+		if _, err := tx.Exec(`PRAGMA user_version = 14;`); err != nil {
 			return err
 		}
 	}

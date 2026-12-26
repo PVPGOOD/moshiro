@@ -126,6 +126,11 @@ func (c *Console) Close() error {
 	if c.schedCancel != nil {
 		c.schedCancel()
 	}
+	if c.agentHub != nil {
+		if db := c.agentHub.ASNDB(); db != nil {
+			db.Wait()
+		}
+	}
 	if c.updater != nil {
 		c.updater.Close()
 	}
@@ -143,6 +148,7 @@ func (c *Console) SetTraffic(store *traffic.Store) {
 	if store != nil && len(c.sensitiveRules) > 0 {
 		store.SetSensitiveRules(c.sensitiveRules)
 	}
+	c.wireTrafficAccounting()
 }
 
 func (c *Console) SetMetrics(store *metrics.Store) {
@@ -150,6 +156,28 @@ func (c *Console) SetMetrics(store *metrics.Store) {
 	if store != nil {
 		c.agents.BackfillMetrics(context.Background())
 	}
+	c.wireTrafficAccounting()
+}
+
+func (c *Console) wireTrafficAccounting() {
+	if c.traffic == nil || c.agents == nil {
+		return
+	}
+	ms := c.agents.Metrics()
+	if ms == nil {
+		return
+	}
+	c.traffic.SetByteObserver(func(ts, reqBytes, respBytes int64) {
+		if reqBytes == 0 && respBytes == 0 {
+			return
+		}
+		_ = ms.RecordTrafficDelta(context.Background(), metrics.TrafficDelta{
+			NodeID: 0,
+			TS:     ts,
+			HTTPRx: reqBytes,
+			HTTPTx: respBytes,
+		})
+	})
 }
 
 func (c *Console) ConfigureUpdater(webDir, adminWebDir string, onRestart func()) {
@@ -276,6 +304,13 @@ func (c *Console) Mount(api *http.ServeMux) {
 		httpx.Endpoint{Method: "DELETE", Path: "/api/v1/admin/traffic/days/{day}", Policy: httpx.Policy{Role: adminRole, RateLimit: httpx.RateWrite, Sensitive: &httpx.Sensitive{Label: "删除流量日志", Tone: "warning"}}, Handler: c.trafficDeleteDay},
 		httpx.Endpoint{Method: "GET", Path: "/api/v1/admin/metrics/days", Policy: httpx.Policy{Role: adminRole}, Handler: c.listMetricDays},
 		httpx.Endpoint{Method: "DELETE", Path: "/api/v1/admin/metrics/days/{day}", Policy: httpx.Policy{Role: adminRole, RateLimit: httpx.RateWrite, StepUp: true, Sensitive: &httpx.Sensitive{Label: "清空指标数据", Tone: "danger"}}, Handler: c.deleteMetricDay},
+		httpx.Endpoint{Method: "GET", Path: "/api/v1/admin/storage/overview", Policy: httpx.Policy{Role: adminRole}, Handler: c.getStorageOverview},
+		httpx.Endpoint{Method: "GET", Path: "/api/v1/admin/storage/migrate/inspect", Policy: httpx.Policy{Role: adminRole}, Handler: c.inspectStorageMigration},
+		httpx.Endpoint{Method: "POST", Path: "/api/v1/admin/storage/prune", Policy: httpx.Policy{Role: adminRole, RateLimit: httpx.RateWrite, StepUp: true, Sensitive: &httpx.Sensitive{Label: "清理过期存储", Tone: "warning"}}, Handler: c.pruneStorage},
+		httpx.Endpoint{Method: "POST", Path: "/api/v1/admin/storage/compact", Policy: httpx.Policy{Role: adminRole, RateLimit: httpx.RateWrite, StepUp: true, Sensitive: &httpx.Sensitive{Label: "压缩回收数据库", Tone: "warning"}}, Handler: c.compactStorage},
+		httpx.Endpoint{Method: "POST", Path: "/api/v1/admin/storage/asn/refresh", Policy: httpx.Policy{Role: adminRole, RateLimit: httpx.RateWrite, StepUp: true, Sensitive: &httpx.Sensitive{Label: "刷新 IP/ASN 缓存", Tone: "info"}}, Handler: c.refreshASNCache},
+		httpx.Endpoint{Method: "DELETE", Path: "/api/v1/admin/storage/file", Policy: httpx.Policy{Role: adminRole, RateLimit: httpx.RateWrite, StepUp: true, Sensitive: &httpx.Sensitive{Label: "删除数据文件", Tone: "danger"}}, Handler: c.deleteStorageFile},
+		httpx.Endpoint{Method: "POST", Path: "/api/v1/admin/storage/legacy/clean", Policy: httpx.Policy{Role: adminRole, RateLimit: httpx.RateWrite, StepUp: true, Sensitive: &httpx.Sensitive{Label: "清理遗留文件", Tone: "warning"}}, Handler: c.cleanStorageLegacy},
 		httpx.Endpoint{Method: "GET", Path: "/api/v1/admin/notify", Policy: httpx.Policy{Role: adminRole}, Handler: c.getNotify},
 		httpx.Endpoint{Method: "PATCH", Path: "/api/v1/admin/notify", Policy: httpx.Policy{Role: adminRole, RateLimit: httpx.RateWrite, StepUp: true, Sensitive: &httpx.Sensitive{Label: "通知配置", Tone: "warning"}}, Handler: c.saveNotify},
 		httpx.Endpoint{Method: "POST", Path: "/api/v1/admin/notify/test", Policy: httpx.Policy{Role: adminRole, RateLimit: httpx.RateWrite, StepUp: true}, Handler: c.testNotify},

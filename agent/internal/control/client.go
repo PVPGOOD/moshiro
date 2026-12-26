@@ -79,6 +79,9 @@ type ConfigSyncPayload struct {
 	TelemetrySampleSec     int               `json:"telemetry_sample_sec,omitempty"`
 	TelemetryReportSec     int               `json:"telemetry_report_sec,omitempty"`
 	LightReportSec         int               `json:"light_report_sec,omitempty"`
+	CPUFreqEnabled         *bool             `json:"cpu_freq_enabled,omitempty"`
+	ProcSampleSec          int               `json:"proc_sample_sec,omitempty"`
+	ProcTopK               int               `json:"proc_top_k,omitempty"`
 	MaxBandwidthMB         int               `json:"max_bandwidth_mb"`
 	MaxConcurrency         int               `json:"max_concurrency"`
 	AutoUpdate             bool              `json:"auto_update"`
@@ -294,6 +297,19 @@ func (rs *runtimeState) applyConfig(ctx context.Context, next ConfigSyncPayload)
 	}
 	if next.LightReportSec >= 1 {
 		rs.cfg.LightReportSec = next.LightReportSec
+	}
+	if next.CPUFreqEnabled != nil {
+		v := *next.CPUFreqEnabled
+		rs.cfg.CPUFreqEnabled = &v
+		if rs.collector != nil {
+			rs.collector.SetCPUFreqEnabled(v)
+		}
+	}
+	if next.ProcSampleSec >= 0 {
+		rs.cfg.ProcSampleSec = next.ProcSampleSec
+	}
+	if next.ProcTopK >= 0 {
+		rs.cfg.ProcTopK = next.ProcTopK
 	}
 	if next.MaxBandwidthMB > 0 {
 		rs.cfg.MaxBandwidthMB = next.MaxBandwidthMB
@@ -696,6 +712,7 @@ func (rs *runtimeState) connectOnce(ctx context.Context, endpoint string) (int, 
 		ticker := time.NewTicker(time.Duration(sampleSec) * time.Second)
 		defer ticker.Stop()
 
+		var lastProcAt time.Time
 		batch := make([]telemetry.Tick, 0, batchSize)
 		for {
 			select {
@@ -727,6 +744,7 @@ func (rs *runtimeState) connectOnce(ctx context.Context, endpoint string) (int, 
 			batch = append(batch, telemetry.Tick{
 				TS:               tsNow,
 				CPUPercent:       tel.CPUPercent,
+				CPUFreqMHz:       tel.CPUFreqMHz,
 				MemPercent:       tel.MemPercent,
 				DiskPercent:      tel.DiskPercent,
 				ProcessCount:     tel.ProcessCount,
@@ -766,6 +784,23 @@ func (rs *runtimeState) connectOnce(ctx context.Context, endpoint string) (int, 
 				})
 			}
 			batch = batch[:0]
+			rs.mu.RLock()
+			procSec := rs.cfg.ProcSampleSec
+			procTopK := rs.cfg.ProcTopK
+			rs.mu.RUnlock()
+			if procSec <= 0 {
+				procSec = 60
+			}
+			if procTopK <= 0 {
+				procTopK = 10
+			}
+			if lastProcAt.IsZero() || time.Since(lastProcAt) >= time.Duration(procSec)*time.Second {
+				lastProcAt = time.Now()
+				ps := rs.collector.CollectTopProcesses(procTopK)
+				if len(ps.Entries) > 0 {
+					_ = rs.send(hbCtx, "proc.report", ps)
+				}
+			}
 		}
 	}()
 
@@ -809,6 +844,24 @@ func (rs *runtimeState) connectOnce(ctx context.Context, endpoint string) (int, 
 			var req diag.Request
 			if json.Unmarshal(env.Payload, &req) == nil && req.Kind != "" {
 				go rs.handleDiagRun(ctx, req)
+			}
+		case "proc.snapshot":
+			var req struct {
+				RequestID string `json:"request_id"`
+				TopK      int    `json:"top_k"`
+			}
+			if json.Unmarshal(env.Payload, &req) == nil {
+				go func() {
+					topK := req.TopK
+					if topK <= 0 {
+						topK = 20
+					}
+					snap := rs.collector.CollectTopProcesses(topK)
+					_ = rs.send(ctx, "proc.snapshot.result", map[string]any{
+						"request_id": req.RequestID,
+						"snapshot":   snap,
+					})
+				}()
 			}
 		}
 	}

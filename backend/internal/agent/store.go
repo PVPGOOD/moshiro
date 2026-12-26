@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"context"
 	"crypto/rand"
 	"crypto/sha256"
 	"database/sql"
@@ -27,6 +28,9 @@ CREATE TABLE IF NOT EXISTS agent_nodes (
 	telemetry_sample_sec INTEGER NOT NULL DEFAULT 1,
 	telemetry_report_sec INTEGER NOT NULL DEFAULT 3,
 	light_report_sec INTEGER NOT NULL DEFAULT 3,
+	cpu_freq_enabled INTEGER NOT NULL DEFAULT 1,
+	proc_sample_sec INTEGER NOT NULL DEFAULT 60,
+	proc_top_k INTEGER NOT NULL DEFAULT 10,
 	max_bandwidth_mb INTEGER NOT NULL DEFAULT 100,
 	max_concurrency INTEGER NOT NULL DEFAULT 2,
 	auto_update INTEGER NOT NULL DEFAULT 1,
@@ -135,6 +139,57 @@ func New(db *sql.DB) *Service {
 
 func (s *Service) SetMetrics(st *metrics.Store) {
 	s.metrics = st
+}
+
+// Metrics exposes the attached time-series store for MCP queries and accounting.
+func (s *Service) Metrics() *metrics.Store {
+	return s.metrics
+}
+
+// DB exposes the underlying main SQLite database handle for inspection and maintenance.
+func (s *Service) DB() *sql.DB {
+	return s.db
+}
+
+// PruneLegacyResults cleans up unbounded probe/diag result history in moshiro.db.
+func (s *Service) PruneLegacyResults(ctx context.Context, probeDays, rttSampleDays, diagDays int, dryRun bool) (map[string]int64, error) {
+	now := time.Now().UTC()
+	out := map[string]int64{"probe_rows": 0, "rtt_samples_stripped": 0, "diag_rows": 0}
+	if probeDays > 0 {
+		cut := now.AddDate(0, 0, -probeDays).Format(time.RFC3339)
+		var cnt int64
+		_ = s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM agent_probe_results WHERE created_at < ?`, cut).Scan(&cnt)
+		out["probe_rows"] = cnt
+		if !dryRun && cnt > 0 {
+			if _, err := s.db.ExecContext(ctx, `DELETE FROM agent_probe_results WHERE created_at < ?`, cut); err != nil {
+				return out, err
+			}
+		}
+	}
+	if rttSampleDays >= 0 {
+		cut := now.AddDate(0, 0, -rttSampleDays).Format(time.RFC3339)
+		var cnt int64
+		_ = s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM agent_probe_results WHERE created_at < ? AND rtt_samples_json <> '[]' AND rtt_samples_json <> ''`, cut).Scan(&cnt)
+		out["rtt_samples_stripped"] = cnt
+		if !dryRun && cnt > 0 {
+			_, _ = s.db.ExecContext(ctx, `UPDATE agent_probe_results SET rtt_samples_json = '[]' WHERE created_at < ? AND rtt_samples_json <> '[]' AND rtt_samples_json <> ''`, cut)
+		}
+	}
+	if diagDays > 0 {
+		cut := now.AddDate(0, 0, -diagDays).Format(time.RFC3339)
+		var cnt int64
+		_ = s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM agent_diag_results WHERE created_at < ?`, cut).Scan(&cnt)
+		out["diag_rows"] = cnt
+		if !dryRun && cnt > 0 {
+			if _, err := s.db.ExecContext(ctx, `DELETE FROM agent_diag_results WHERE created_at < ?`, cut); err != nil {
+				return out, err
+			}
+		}
+	}
+	if !dryRun {
+		_, _ = s.db.ExecContext(ctx, `PRAGMA incremental_vacuum(256)`)
+	}
+	return out, nil
 }
 
 func hashToken(raw string) string {

@@ -65,6 +65,7 @@ type DB struct {
 	url           string
 	client        *http.Client
 	log           *slog.Logger
+	wg            sync.WaitGroup
 }
 
 // New creates a new DB that caches upstream databases inside cacheDir (if non-empty).
@@ -101,17 +102,32 @@ func (d *DB) StartBackgroundRefresh(ctx context.Context, interval time.Duration)
 	if interval <= 0 {
 		interval = DefaultRefresh
 	}
+	d.wg.Add(1)
 	go func() {
-		if d.shouldRefreshNow() {
-			if err := d.Refresh(ctx); err != nil && ctx.Err() == nil {
-				d.log.Warn("ip2asn refresh failed", "error", err)
+		defer d.wg.Done()
+		runAll := func() {
+			if ctx.Err() == nil && d.shouldRefreshNow() {
+				if err := d.Refresh(ctx); err != nil && ctx.Err() == nil {
+					d.log.Warn("ip2asn refresh failed", "error", err)
+				}
+			}
+			if ctx.Err() == nil {
+				d.refreshIPMapIfNeeded(ctx)
+			}
+			if ctx.Err() == nil {
+				d.refreshDBIPIfNeeded(ctx)
+			}
+			if ctx.Err() == nil {
+				d.refreshGeoLiteIfNeeded(ctx)
+			}
+			if ctx.Err() == nil {
+				d.refreshMergedIPIfNeeded(ctx)
+			}
+			if ctx.Err() == nil {
+				d.refreshASNCatalogIfNeeded(ctx)
 			}
 		}
-		d.refreshIPMapIfNeeded(ctx)
-		d.refreshDBIPIfNeeded(ctx)
-		d.refreshGeoLiteIfNeeded(ctx)
-		d.refreshMergedIPIfNeeded(ctx)
-		d.refreshASNCatalogIfNeeded(ctx)
+		runAll()
 		ticker := time.NewTicker(interval)
 		defer ticker.Stop()
 		for {
@@ -119,17 +135,18 @@ func (d *DB) StartBackgroundRefresh(ctx context.Context, interval time.Duration)
 			case <-ctx.Done():
 				return
 			case <-ticker.C:
-				if err := d.Refresh(ctx); err != nil && ctx.Err() == nil {
-					d.log.Warn("ip2asn refresh failed", "error", err)
-				}
-				d.refreshIPMapIfNeeded(ctx)
-				d.refreshDBIPIfNeeded(ctx)
-				d.refreshGeoLiteIfNeeded(ctx)
-				d.refreshMergedIPIfNeeded(ctx)
-				d.refreshASNCatalogIfNeeded(ctx)
+				runAll()
 			}
 		}
 	}()
+}
+
+// Wait blocks until any background refresh goroutine has exited after context cancellation.
+func (d *DB) Wait() {
+	if d == nil {
+		return
+	}
+	d.wg.Wait()
 }
 
 func (d *DB) shouldRefreshNow() bool {

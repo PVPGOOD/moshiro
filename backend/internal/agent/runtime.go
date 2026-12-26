@@ -74,6 +74,7 @@ func (s *Service) RecordHello(ctx context.Context, id int64, p HelloPayload) err
 				NodeID:           id,
 				TS:               time.Now().UTC().Unix(),
 				CPUPercent:       p.Telemetry.CPUPercent,
+				CPUFreqMHz:       p.Telemetry.CPUFreqMHz,
 				MemPercent:       p.Telemetry.MemPercent,
 				DiskPercent:      p.Telemetry.DiskPercent,
 				ProcessCount:     p.Telemetry.ProcessCount,
@@ -219,6 +220,7 @@ func (s *Service) RecordHeartbeatPayload(ctx context.Context, id int64, p Heartb
 						NodeID:           id,
 						TS:               ts,
 						CPUPercent:       tk.CPUPercent,
+						CPUFreqMHz:       tk.CPUFreqMHz,
 						MemPercent:       tk.MemPercent,
 						DiskPercent:      tk.DiskPercent,
 						ProcessCount:     tk.ProcessCount,
@@ -227,12 +229,26 @@ func (s *Service) RecordHeartbeatPayload(ctx context.Context, id int64, p Heartb
 					})
 				}
 				_ = s.metrics.RecordTelemetryBatch(ctx, samples)
+				var hostRxSum, hostTxSum int64
+				for _, tk := range batch {
+					hostRxSum += int64(tk.NetRxBytesPerSec)
+					hostTxSum += int64(tk.NetTxBytesPerSec)
+				}
+				if hostRxSum > 0 || hostTxSum > 0 {
+					_ = s.metrics.RecordTrafficDelta(ctx, metrics.TrafficDelta{
+						NodeID:      id,
+						TS:          time.Now().UTC().Unix(),
+						HostRxDelta: hostRxSum,
+						HostTxDelta: hostTxSum,
+					})
+				}
 			}
 		} else if s.metrics != nil {
 			_ = s.metrics.RecordTelemetry(ctx, metrics.TelemetrySample{
 				NodeID:           id,
 				TS:               time.Now().UTC().Unix(),
 				CPUPercent:       p.Telemetry.CPUPercent,
+				CPUFreqMHz:       p.Telemetry.CPUFreqMHz,
 				MemPercent:       p.Telemetry.MemPercent,
 				DiskPercent:      p.Telemetry.DiskPercent,
 				ProcessCount:     p.Telemetry.ProcessCount,

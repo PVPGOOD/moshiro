@@ -26,6 +26,7 @@ type Event struct {
 	Status    int
 	LatencyMs int64
 	Bytes     int64
+	ReqBytes  int64
 	IP        string
 	Country   string
 	UA        string
@@ -34,13 +35,76 @@ type Event struct {
 
 type Store struct {
 	db      *sql.DB
+	path    string
 	ch      chan Event
 	flushCh chan chan struct{}
 	done    chan struct{}
 	stop    sync.Once
 	closed  bool
 	rules   []SensitiveRule
+	onBytes func(ts, reqBytes, respBytes int64)
 	mu      sync.RWMutex
+}
+
+// SetByteObserver registers a callback notified with ingress/egress bytes for every HTTP request.
+func (s *Store) SetByteObserver(fn func(ts, reqBytes, respBytes int64)) {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	s.onBytes = fn
+	s.mu.Unlock()
+}
+
+// DB exposes the underlying SQLite handle for storage inspection.
+func (s *Store) DB() *sql.DB {
+	if s == nil {
+		return nil
+	}
+	return s.db
+}
+
+// Path returns the configured SQLite database file path.
+func (s *Store) Path() string {
+	if s == nil {
+		return ""
+	}
+	return s.path
+}
+
+// Compact reclaims free pages and truncates the WAL file.
+func (s *Store) Compact(ctx context.Context, fullVacuum bool) error {
+	if s == nil {
+		return nil
+	}
+	if fullVacuum {
+		_, _ = s.db.ExecContext(ctx, `PRAGMA auto_vacuum = INCREMENTAL`)
+		if _, err := s.db.ExecContext(ctx, `VACUUM`); err != nil {
+			return err
+		}
+	} else {
+		_, _ = s.db.ExecContext(ctx, `PRAGMA incremental_vacuum(512)`)
+	}
+	_, _ = s.db.ExecContext(ctx, `PRAGMA wal_checkpoint(TRUNCATE)`)
+	return nil
+}
+
+// PruneDays removes traffic events older than retentionDays (returning affected rows).
+func (s *Store) PruneDays(ctx context.Context, retentionDays int, dryRun bool) (int64, error) {
+	if s == nil || retentionDays <= 0 {
+		return 0, nil
+	}
+	cutoff := time.Now().AddDate(0, 0, -retentionDays).Unix()
+	var cnt int64
+	_ = s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM traffic_events WHERE ts < ?`, cutoff).Scan(&cnt)
+	if dryRun {
+		return cnt, nil
+	}
+	if _, err := s.db.ExecContext(ctx, `DELETE FROM traffic_events WHERE ts < ?`, cutoff); err != nil {
+		return 0, err
+	}
+	_, _ = s.db.ExecContext(ctx, `PRAGMA incremental_vacuum(256)`)
+	return cnt, nil
 }
 
 // SetSensitiveRules installs the single-source sensitive endpoint definitions from the router.
@@ -82,16 +146,24 @@ func (s *Store) sensitiveHint() string {
 }
 
 func Open(path string) (*Store, error) {
+	isNew := false
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return nil, err
+	}
+	if st, err := os.Stat(path); os.IsNotExist(err) || (err == nil && st.Size() == 0) {
+		isNew = true
 	}
 	db, err := sql.Open("sqlite", path)
 	if err != nil {
 		return nil, err
 	}
 	db.SetMaxOpenConns(4)
+	if isNew {
+		_, _ = db.Exec(`PRAGMA auto_vacuum = INCREMENTAL;`)
+	}
 	if _, err := db.Exec(`
 		PRAGMA journal_mode = WAL;
+		PRAGMA journal_size_limit = 4194304;
 		PRAGMA synchronous = NORMAL;
 		PRAGMA busy_timeout = 5000;
 		CREATE TABLE IF NOT EXISTS traffic_events (
@@ -103,6 +175,7 @@ func Open(path string) (*Store, error) {
 			status INTEGER NOT NULL,
 			latency_ms INTEGER NOT NULL,
 			bytes INTEGER NOT NULL,
+			req_bytes INTEGER NOT NULL DEFAULT 0,
 			ip TEXT NOT NULL,
 			country TEXT NOT NULL DEFAULT '',
 			ua TEXT NOT NULL DEFAULT '',
@@ -111,12 +184,14 @@ func Open(path string) (*Store, error) {
 		CREATE INDEX IF NOT EXISTS idx_traffic_ts ON traffic_events(ts);
 		CREATE INDEX IF NOT EXISTS idx_traffic_path ON traffic_events(path);
 		CREATE INDEX IF NOT EXISTS idx_traffic_ip ON traffic_events(ip);
-	`); err != nil {
+	` + rollupSchema); err != nil {
 		_ = db.Close()
 		return nil, err
 	}
+	_, _ = db.Exec(`ALTER TABLE traffic_events ADD COLUMN req_bytes INTEGER NOT NULL DEFAULT 0`)
 	s := &Store{
 		db:      db,
+		path:    path,
 		ch:      make(chan Event, defaultQueueSize),
 		flushCh: make(chan chan struct{}),
 		done:    make(chan struct{}),
@@ -223,9 +298,13 @@ func (s *Store) insertBatch(batch []Event) error {
 	if err != nil {
 		return err
 	}
+	if err := upsertRollups(ctx, tx, batch); err != nil {
+		_ = tx.Rollback()
+		return err
+	}
 	stmt, err := tx.PrepareContext(ctx, `
-		INSERT INTO traffic_events (ts, method, path, kind, status, latency_ms, bytes, ip, country, ua, request_id)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		INSERT INTO traffic_events (ts, method, path, kind, status, latency_ms, bytes, req_bytes, ip, country, ua, request_id)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 	`)
 	if err != nil {
 		_ = tx.Rollback()
@@ -233,7 +312,11 @@ func (s *Store) insertBatch(batch []Event) error {
 	}
 	defer stmt.Close()
 	for _, ev := range batch {
-		if _, err := stmt.ExecContext(ctx, ev.Ts, ev.Method, ev.Path, ev.Kind, ev.Status, ev.LatencyMs, ev.Bytes, ev.IP, ev.Country, ev.UA, ev.RequestID); err != nil {
+		// Routine 2xx assets and health checks are folded into traffic_rollup_minutely only.
+		if isLowSignalNoise(ev) {
+			continue
+		}
+		if _, err := stmt.ExecContext(ctx, ev.Ts, ev.Method, ev.Path, ev.Kind, ev.Status, ev.LatencyMs, ev.Bytes, ev.ReqBytes, ev.IP, ev.Country, ev.UA, ev.RequestID); err != nil {
 			_ = tx.Rollback()
 			return err
 		}
@@ -244,4 +327,7 @@ func (s *Store) insertBatch(batch []Event) error {
 func (s *Store) pruneOld(days int) {
 	cutoff := time.Now().AddDate(0, 0, -days).Unix()
 	_, _ = s.db.Exec(`DELETE FROM traffic_events WHERE ts < ?`, cutoff)
+	_, _ = s.db.Exec(`DELETE FROM traffic_rollup_minutely WHERE bucket_ts < ?`, cutoff)
+	_, _ = s.db.Exec(`PRAGMA incremental_vacuum(256)`)
+	_, _ = s.db.Exec(`PRAGMA wal_checkpoint(PASSIVE)`)
 }
