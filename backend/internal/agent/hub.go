@@ -13,6 +13,7 @@ import (
 
 	"github.com/coder/websocket"
 	"moshiro/backend/internal/asn"
+	"moshiro/backend/internal/metrics"
 )
 
 const ProtocolVersion = 1
@@ -49,6 +50,9 @@ type ConfigSyncPayload struct {
 	TelemetrySampleSec     int             `json:"telemetry_sample_sec"`
 	TelemetryReportSec     int             `json:"telemetry_report_sec"`
 	LightReportSec         int             `json:"light_report_sec"`
+	CPUFreqEnabled         *bool           `json:"cpu_freq_enabled,omitempty"`
+	ProcSampleSec          int             `json:"proc_sample_sec,omitempty"`
+	ProcTopK               int             `json:"proc_top_k,omitempty"`
 	MaxBandwidthMB         int             `json:"max_bandwidth_mb"`
 	MaxConcurrency         int             `json:"max_concurrency"`
 	AutoUpdate             bool            `json:"auto_update"`
@@ -77,9 +81,11 @@ type LightBatchPayload struct {
 }
 
 type agentConn struct {
+	nodeID   int64
 	conn     *websocket.Conn
 	remoteIP string
 	writeMu  sync.Mutex
+	onBytes  func(nodeID int64, rxRaw, txRaw int64)
 }
 
 func (ac *agentConn) writeEnvelope(ctx context.Context, msgType string, payload any) error {
@@ -100,7 +106,11 @@ func (ac *agentConn) writeEnvelope(ctx context.Context, msgType string, payload 
 	defer ac.writeMu.Unlock()
 	wctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	return ac.conn.Write(wctx, websocket.MessageText, frame)
+	err = ac.conn.Write(wctx, websocket.MessageText, frame)
+	if err == nil && ac.onBytes != nil {
+		ac.onBytes(ac.nodeID, 0, int64(len(frame)))
+	}
+	return err
 }
 
 // Hub tracks active Agent WSS connections (one active connection per node),
@@ -115,6 +125,7 @@ type Hub struct {
 	conns            map[int64]*agentConn
 	diagWaiters      map[string]chan DiagResult
 	diagEventSubs    map[string]chan DiagEvent
+	procWaiters      map[string]chan metrics.ProcSnapshot
 	runningTasks     map[int64]bool
 	runningDiagTasks map[int64]bool
 
@@ -133,6 +144,7 @@ func NewHub(svc *Service, isUpdatePaused func() bool) *Hub {
 		conns:            make(map[int64]*agentConn),
 		diagWaiters:      make(map[string]chan DiagResult),
 		diagEventSubs:    make(map[string]chan DiagEvent),
+		procWaiters:      make(map[string]chan metrics.ProcSnapshot),
 		runningTasks:     make(map[int64]bool),
 		runningDiagTasks: make(map[int64]bool),
 		displaySubs:      make(map[chan struct{}]struct{}),
@@ -340,6 +352,7 @@ func (h *Hub) buildNodeProbePlan(ctx context.Context, node Node) ([]PeerGrant, [
 
 func (h *Hub) configPayload(ctx context.Context, node Node) ConfigSyncPayload {
 	grants, schedules := h.buildNodeProbePlan(ctx, node)
+	cpuFreqOn := node.CPUFreqEnabled
 	return ConfigSyncPayload{
 		ConfigVersion:          node.ConfigVersion,
 		ProbePort:              node.ProbePort,
@@ -348,6 +361,9 @@ func (h *Hub) configPayload(ctx context.Context, node Node) ConfigSyncPayload {
 		TelemetrySampleSec:     node.TelemetrySampleSec,
 		TelemetryReportSec:     node.TelemetryReportSec,
 		LightReportSec:         node.LightReportSec,
+		CPUFreqEnabled:         &cpuFreqOn,
+		ProcSampleSec:          node.ProcSampleSec,
+		ProcTopK:               node.ProcTopK,
 		MaxBandwidthMB:         node.MaxBandwidthMB,
 		MaxConcurrency:         node.MaxConcurrency,
 		AutoUpdate:             node.AutoUpdate,
@@ -835,6 +851,52 @@ func (h *Hub) RunDiagTask(ctx context.Context, taskID int64) (DiagResult, error)
 	return h.RunDiag(ctx, t.AgentID, req)
 }
 
+// RequestProcSnapshot asks an online Agent to capture an immediate Top-K process snapshot over WSS.
+func (h *Hub) RequestProcSnapshot(ctx context.Context, nodeID int64, topK int) (metrics.ProcSnapshot, error) {
+	if topK <= 0 {
+		topK = 20
+	}
+	if topK > 50 {
+		topK = 50
+	}
+	h.mu.RLock()
+	ac := h.conns[nodeID]
+	h.mu.RUnlock()
+	if ac == nil {
+		return metrics.ProcSnapshot{}, ErrOffline
+	}
+	reqHex, err := randomHex(8)
+	if err != nil {
+		return metrics.ProcSnapshot{}, err
+	}
+	reqID := "proc_" + reqHex
+	ch := make(chan metrics.ProcSnapshot, 1)
+	h.mu.Lock()
+	h.procWaiters[reqID] = ch
+	h.mu.Unlock()
+	defer func() {
+		h.mu.Lock()
+		delete(h.procWaiters, reqID)
+		h.mu.Unlock()
+	}()
+	if err := ac.writeEnvelope(ctx, "proc.snapshot", map[string]any{
+		"request_id": reqID,
+		"top_k":      topK,
+	}); err != nil {
+		return metrics.ProcSnapshot{}, err
+	}
+	timer := time.NewTimer(10 * time.Second)
+	defer timer.Stop()
+	select {
+	case snap := <-ch:
+		return snap, nil
+	case <-timer.C:
+		return metrics.ProcSnapshot{}, errors.New("agent process snapshot timeout")
+	case <-ctx.Done():
+		return metrics.ProcSnapshot{}, ctx.Err()
+	}
+}
+
 func (h *Hub) TriggerUninstall(ctx context.Context, nodeID int64) (Node, bool, error) {
 	node, err := h.svc.BeginUninstall(ctx, nodeID)
 	if err != nil {
@@ -879,7 +941,27 @@ func (h *Hub) HandleConnect(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	conn.SetReadLimit(512 * 1024)
-	ac := &agentConn{conn: conn, remoteIP: remoteHostIP(r)}
+	recordCtrl := func(nodeID int64, rxRaw, txRaw int64) {
+		ms := h.svc.Metrics()
+		if ms == nil {
+			return
+		}
+		nowTS := time.Now().UTC().Unix()
+		// From Backend perspective, rxRaw is ingress to Backend (egress from Agent).
+		_ = ms.RecordTrafficDelta(context.Background(), metrics.TrafficDelta{
+			NodeID:    0,
+			TS:        nowTS,
+			CtrlRawRx: rxRaw,
+			CtrlRawTx: txRaw,
+		})
+		_ = ms.RecordTrafficDelta(context.Background(), metrics.TrafficDelta{
+			NodeID:    nodeID,
+			TS:        nowTS,
+			CtrlRawRx: txRaw,
+			CtrlRawTx: rxRaw,
+		})
+	}
+	ac := &agentConn{nodeID: node.ID, conn: conn, remoteIP: remoteHostIP(r), onBytes: recordCtrl}
 
 	h.mu.Lock()
 	if prev := h.conns[node.ID]; prev != nil {
@@ -908,6 +990,7 @@ func (h *Hub) HandleConnect(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			return
 		}
+		recordCtrl(node.ID, int64(len(data)), 0)
 		var env Envelope
 		if err := json.Unmarshal(data, &env); err != nil || env.V != ProtocolVersion {
 			continue
@@ -944,6 +1027,16 @@ func (h *Hub) HandleConnect(w http.ResponseWriter, r *http.Request) {
 		case "probe.light_batch":
 			var batch LightBatchPayload
 			if json.Unmarshal(env.Payload, &batch) == nil && len(batch.Samples) > 0 {
+				if ms := h.svc.Metrics(); ms != nil {
+					// Account approximate light-probe wire bytes (default 64B payload + ~48B header per observation).
+					estBytes := int64(len(batch.Samples)) * 112
+					_ = ms.RecordTrafficDelta(r.Context(), metrics.TrafficDelta{
+						NodeID:  node.ID,
+						TS:      time.Now().UTC().Unix(),
+						ProbeRx: estBytes,
+						ProbeTx: estBytes,
+					})
+				}
 				if err := h.svc.RecordProbeLightBatch(r.Context(), batch.Samples); err == nil {
 					ticks := make([]PublicProbeLightTick, 0, len(batch.Samples))
 					for _, sm := range batch.Samples {
@@ -968,12 +1061,46 @@ func (h *Hub) HandleConnect(w http.ResponseWriter, r *http.Request) {
 		case "probe.report":
 			var rep ProbeReport
 			if json.Unmarshal(env.Payload, &rep) == nil {
+				if ms := h.svc.Metrics(); ms != nil && (rep.BytesSent > 0 || rep.BytesReceived > 0) {
+					_ = ms.RecordTrafficDelta(r.Context(), metrics.TrafficDelta{
+						NodeID:  node.ID,
+						TS:      time.Now().UTC().Unix(),
+						ProbeTx: rep.BytesSent,
+						ProbeRx: rep.BytesReceived,
+					})
+				}
 				if err := h.svc.RecordProbeReport(r.Context(), node.ID, rep); err == nil {
 					_ = ac.writeEnvelope(r.Context(), "probe.ack", map[string]any{
 						"attempt_id": rep.AttemptID,
 						"protocol":   rep.Protocol,
 						"direction":  rep.Direction,
 					})
+				}
+			}
+		case "proc.report":
+			var snap metrics.ProcSnapshot
+			if json.Unmarshal(env.Payload, &snap) == nil && len(snap.Entries) > 0 {
+				if ms := h.svc.Metrics(); ms != nil {
+					_ = ms.RecordProcSnapshot(r.Context(), node.ID, snap)
+				}
+			}
+		case "proc.snapshot.result":
+			var res struct {
+				RequestID string               `json:"request_id"`
+				Snapshot  metrics.ProcSnapshot `json:"snapshot"`
+			}
+			if json.Unmarshal(env.Payload, &res) == nil && res.RequestID != "" {
+				if ms := h.svc.Metrics(); ms != nil && len(res.Snapshot.Entries) > 0 {
+					_ = ms.RecordProcSnapshot(r.Context(), node.ID, res.Snapshot)
+				}
+				h.mu.RLock()
+				ch := h.procWaiters[res.RequestID]
+				h.mu.RUnlock()
+				if ch != nil {
+					select {
+					case ch <- res.Snapshot:
+					default:
+					}
 				}
 			}
 		case "diag.event":

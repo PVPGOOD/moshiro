@@ -78,8 +78,13 @@ func extractBearer(r *http.Request) string {
 }
 
 func encodeToolOutput(out any, format string) string {
-	if strings.EqualFold(strings.TrimSpace(format), "json") {
+	f := strings.ToLower(strings.TrimSpace(format))
+	if f == "json" {
 		encoded, _ := json.MarshalIndent(out, "", "  ")
+		return string(encoded)
+	}
+	if f == "compact" {
+		encoded, _ := json.Marshal(out)
 		return string(encoded)
 	}
 	// Default: compact JSONL. Slices/arrays emit one compact JSON object per line;

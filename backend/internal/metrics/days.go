@@ -118,6 +118,22 @@ func (s *Store) DeleteDay(ctx context.Context, day string) (DeleteDayResult, err
 		_ = tx.Rollback()
 		return DeleteDayResult{}, err
 	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM telemetry_minutely_chunks WHERE chunk_ts >= ? AND chunk_ts < ?`, startUnix, endUnix); err != nil {
+		_ = tx.Rollback()
+		return DeleteDayResult{}, err
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM proc_snapshot_hot WHERE ts >= ? AND ts < ?`, startUnix, endUnix); err != nil {
+		_ = tx.Rollback()
+		return DeleteDayResult{}, err
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM proc_snapshot_chunks WHERE chunk_ts >= ? AND chunk_ts < ?`, startUnix, endUnix); err != nil {
+		_ = tx.Rollback()
+		return DeleteDayResult{}, err
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM node_traffic_minutely WHERE bucket_ts >= ? AND bucket_ts < ?`, startUnix, endUnix); err != nil {
+		_ = tx.Rollback()
+		return DeleteDayResult{}, err
+	}
 	telN, err := execCount(`DELETE FROM node_telemetry_hourly WHERE bucket_ts >= ? AND bucket_ts < ?`)
 	if err != nil {
 		_ = tx.Rollback()

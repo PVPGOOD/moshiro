@@ -3,11 +3,12 @@ import { SubNavLayout, type SubNavGroup } from '../components'
 import { DiagSection } from './DiagSection'
 import { MetricsSection } from './MetricsSection'
 import { NodesSection } from './NodesSection'
+import { StorageSection } from './StorageSection'
 import { TasksSection } from './TasksSection'
 
-type Tab = 'nodes' | 'tasks' | 'diag' | 'metrics'
+type Tab = 'nodes' | 'tasks' | 'diag' | 'metrics' | 'storage'
 
-const VALID_TABS = new Set<Tab>(['nodes', 'tasks', 'diag', 'metrics'])
+const VALID_TABS = new Set<Tab>(['nodes', 'tasks', 'diag', 'metrics', 'storage'])
 
 const AGENT_NAV: readonly SubNavGroup<Tab>[] = [
   {
@@ -16,6 +17,7 @@ const AGENT_NAV: readonly SubNavGroup<Tab>[] = [
       { id: 'tasks', label: '互测任务' },
       { id: 'diag', label: '单测与诊断' },
       { id: 'metrics', label: '指标数据' },
+      { id: 'storage', label: '磁盘与存储' },
     ],
   },
 ]
@@ -51,7 +53,7 @@ export function AgentsPage() {
         activeId={tab}
         onSelect={selectTab}
       >
-        {tab === 'nodes' ? <NodesSection /> : tab === 'tasks' ? <TasksSection /> : tab === 'diag' ? <DiagSection /> : <MetricsSection />}
+        {tab === 'nodes' ? <NodesSection /> : tab === 'tasks' ? <TasksSection /> : tab === 'diag' ? <DiagSection /> : tab === 'metrics' ? <MetricsSection /> : <StorageSection />}
       </SubNavLayout>
     </>
   )

@@ -207,6 +207,103 @@ export type TrafficDayStat = {
   total_bytes: number
 }
 
+export type StorageCategoryEntry = {
+  code: string
+  label: string
+  bytes: number
+  percent: number
+}
+
+export type StorageFileEntry = {
+  path: string
+  category: string
+  category_label: string
+  managed_state: 'managed' | 'legacy' | 'unmanaged'
+  managed_label: string
+  source_code?: string
+  deletable: boolean
+  bytes: number
+  modified_at?: string
+}
+
+export type ASNSourceMeta = {
+  code: string
+  file: string
+  label: string
+  exists: boolean
+  bytes: number
+  updated_at?: string
+}
+
+export type StorageTableStat = {
+  name: string
+  rows: number
+  bytes: number
+  estimated?: boolean
+}
+
+export type StorageDBReport = {
+  label: string
+  path: string
+  db_bytes: number
+  wal_bytes: number
+  shm_bytes: number
+  total_bytes: number
+  page_size: number
+  page_count: number
+  freelist_count: number
+  reclaimable_bytes: number
+  auto_vacuum: number
+  journal_mode: string
+  tables: StorageTableStat[]
+}
+
+export type StoragePolicy = {
+  raw_retention_min: number
+  minutely_hot_hours: number
+  metrics_retention_days: number
+  proc_retention_days: number
+  probe_detail_days: number
+  rtt_samples_days: number
+  traffic_retention_days: number
+  codec: string
+  journal_size_limit_mb: number
+  disk_warn_percent: number
+  max_data_dir_mb: number
+  updated_at?: string
+}
+
+export type StorageOverview = {
+  data_dir: string
+  total_bytes: number
+  disk_total_bytes: number
+  disk_free_bytes: number
+  categories: StorageCategoryEntry[]
+  largest_files: StorageFileEntry[]
+  legacy_count: number
+  legacy_bytes: number
+  asn_sources: ASNSourceMeta[]
+  databases: StorageDBReport[]
+  policy: StoragePolicy
+}
+
+export type MigrateStepResult = {
+  id: string
+  target: string
+  description: string
+  needs_vacuum?: boolean
+  status: string
+  detail?: string
+}
+
+export type MigrateInspectReport = {
+  dry_run: boolean
+  before_bytes: number
+  after_bytes: number
+  reclaimed_bytes: number
+  steps: MigrateStepResult[]
+}
+
 export type MetricDaySummary = {
   day: string
   telemetry_count: number
@@ -884,6 +981,20 @@ export const api = {
     request<{ items: MetricDaySummary[] }>('admin/metrics/days', { signal }),
   metricDeleteDay: (day: string) =>
     request<MetricDeleteDayResponse>(`admin/metrics/days/${encodeURIComponent(day)}`, { method: 'DELETE' }),
+  storageOverview: (signal?: AbortSignal) =>
+    request<StorageOverview>('admin/storage/overview', { signal }),
+  storageMigrateInspect: (signal?: AbortSignal) =>
+    request<MigrateInspectReport>('admin/storage/migrate/inspect', { signal }),
+  storagePrune: (dry_run: boolean) =>
+    request<{ dry_run: boolean; traffic_rows: number; proc_hot_rows: number; proc_chunks: number; moshiro: Record<string, number> }>('admin/storage/prune', { method: 'POST', body: { dry_run } }),
+  storageCompact: (full_vacuum = false) =>
+    request<{ full_vacuum: boolean; metrics?: Record<string, unknown> }>('admin/storage/compact', { method: 'POST', body: { full_vacuum } }),
+  storageRefreshASN: (source = 'all') =>
+    request<{ source: string; results: Record<string, string>; error?: string }>('admin/storage/asn/refresh', { method: 'POST', body: { source }, timeoutMs: 180000 }),
+  storageDeleteFile: (path: string, dry_run = false) =>
+    request<{ dry_run: boolean; file: StorageFileEntry }>('admin/storage/file', { method: 'DELETE', body: { path, dry_run } }),
+  storageCleanLegacy: (dry_run = false) =>
+    request<{ dry_run: boolean; count: number; total_bytes: number; files: StorageFileEntry[] }>('admin/storage/legacy/clean', { method: 'POST', body: { dry_run } }),
   notifyGet: (signal?: AbortSignal) => request<NotifyConfigView>('admin/notify', { signal }),
   notifySave: (body: { enabled: boolean; provider: string; url: string; secret?: string; clear_secret?: boolean; events: string[] }) =>
     request<NotifyConfigView>('admin/notify', { method: 'PATCH', body }),

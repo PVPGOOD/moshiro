@@ -192,48 +192,36 @@ func (c *Console) buildMCPServer() *mcp.Server {
 		// 审计分析
 		mcp.Tool{
 			Name:        "audit_list",
-			Description: "按分类（sensitive / members / system）、IP、操作者与时间筛选审计记录",
+			Description: "按分类（sensitive / members / system）、IP、操作者、时间与噪音过滤筛选审计记录（突破 50 条分页限制）",
 			Scope:       apikey.ScopeAuditRead,
 			Group:       "audit",
 			GroupLabel:  "审计分析",
 			InputSchema: objSchema(map[string]any{
-				"category":    map[string]any{"type": "string", "description": "all / sensitive / members / system 或具体 action"},
-				"ip":          map[string]any{"type": "string", "description": "来源 IP 过滤"},
-				"actor":       map[string]any{"type": "string", "description": "操作者用户名过滤"},
-				"since_hours": map[string]any{"type": "number", "description": "仅返回最近 N 小时内记录"},
+				"category":      map[string]any{"type": "string", "description": "all / sensitive / members / system 或具体 action"},
+				"ip":            map[string]any{"type": "string", "description": "来源 IP 过滤"},
+				"actor":         map[string]any{"type": "string", "description": "操作者用户名过滤"},
+				"since_hours":   map[string]any{"type": "number", "description": "仅返回最近 N 小时内记录"},
+				"exclude_noise": map[string]any{"type": "boolean", "description": "可选：是否折叠只读 mcp_tool_called 噪音"},
+				"limit":         map[string]any{"type": "number", "description": "返回条数上限，默认 200，最大 1000"},
 			}),
 			Call: func(ctx context.Context, _ apikey.Key, args map[string]any) (any, error) {
-				page, err := c.audit.List(ctx, 0)
+				sinceHours := intArg(args, "since_hours", 0)
+				var fromTime time.Time
+				if sinceHours > 0 {
+					fromTime = time.Now().UTC().Add(-time.Duration(sinceHours) * time.Hour)
+				}
+				filtered, folded, err := c.queryAuditEvents(ctx, AuditQueryFilter{
+					FromTime:     fromTime,
+					Category:     strArg(args, "category", "all"),
+					IP:           strArg(args, "ip", ""),
+					Actor:        strArg(args, "actor", ""),
+					ExcludeNoise: boolArg(args, "exclude_noise"),
+					Limit:        intArg(args, "limit", 200),
+				})
 				if err != nil {
 					return nil, err
 				}
-				cat := strArg(args, "category", "all")
-				ipFilter := strings.TrimSpace(strArg(args, "ip", ""))
-				actorFilter := strings.TrimSpace(strArg(args, "actor", ""))
-				sinceHours := intArg(args, "since_hours", 0)
-				var cutoff time.Time
-				if sinceHours > 0 {
-					cutoff = time.Now().Add(-time.Duration(sinceHours) * time.Hour)
-				}
-				filtered := make([]auditEvent, 0, len(page.Events))
-				for _, ev := range page.Events {
-					if !matchAuditCategory(ev.Action, cat) {
-						continue
-					}
-					if ipFilter != "" && !strings.Contains(ev.IP, ipFilter) {
-						continue
-					}
-					if actorFilter != "" && !strings.Contains(ev.Actor, actorFilter) {
-						continue
-					}
-					if !cutoff.IsZero() {
-						if t, err := time.Parse(time.RFC3339Nano, ev.CreatedAt); err == nil && t.Before(cutoff) {
-							continue
-						}
-					}
-					filtered = append(filtered, ev)
-				}
-				return map[string]any{"count": len(filtered), "events": filtered}, nil
+				return map[string]any{"count": len(filtered), "folded_noise": folded, "events": filtered}, nil
 			},
 		},
 		mcp.Tool{
@@ -1434,6 +1422,7 @@ func (c *Console) buildMCPServer() *mcp.Server {
 			},
 		},
 	)
+	c.registerMCPOpsTools(srv)
 	return srv
 }
 

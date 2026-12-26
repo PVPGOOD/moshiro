@@ -5,6 +5,7 @@ package telemetry
 import (
 	"bufio"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"syscall"
@@ -211,4 +212,120 @@ func readOSName() string {
 		}
 	}
 	return "Linux"
+}
+
+func readCPUFreqMHz() float64 {
+	// Prefer cpufreq scaling_cur_freq (kHz) averaged across online cores.
+	matches, _ := filepath.Glob("/sys/devices/system/cpu/cpu[0-9]*/cpufreq/scaling_cur_freq")
+	if len(matches) > 0 {
+		var sum float64
+		var cnt int
+		for _, p := range matches {
+			b, err := os.ReadFile(p)
+			if err != nil {
+				continue
+			}
+			khz, err := strconv.ParseFloat(strings.TrimSpace(string(b)), 64)
+			if err == nil && khz > 0 {
+				sum += khz / 1000.0
+				cnt++
+			}
+		}
+		if cnt > 0 {
+			return sum / float64(cnt)
+		}
+	}
+	// Fallback: parse "cpu MHz" from /proc/cpuinfo.
+	f, err := os.Open("/proc/cpuinfo")
+	if err != nil {
+		return 0
+	}
+	defer f.Close()
+	var sum float64
+	var cnt int
+	sc := bufio.NewScanner(f)
+	for sc.Scan() {
+		line := strings.TrimSpace(sc.Text())
+		if !strings.HasPrefix(strings.ToLower(line), "cpu mhz") {
+			continue
+		}
+		idx := strings.IndexByte(line, ':')
+		if idx < 0 {
+			continue
+		}
+		mhz, err := strconv.ParseFloat(strings.TrimSpace(line[idx+1:]), 64)
+		if err == nil && mhz > 0 {
+			sum += mhz
+			cnt++
+		}
+	}
+	if cnt == 0 {
+		return 0
+	}
+	return sum / float64(cnt)
+}
+
+func procCPUTicksPerSec() float64 { return 100.0 } // Linux USER_HZ is typically 100
+
+func readRawProcesses() []rawProcSample {
+	entries, err := os.ReadDir("/proc")
+	if err != nil {
+		return nil
+	}
+	pageSize := uint64(os.Getpagesize())
+	out := make([]rawProcSample, 0, len(entries))
+	for _, e := range entries {
+		if !e.IsDir() {
+			continue
+		}
+		name := e.Name()
+		if len(name) == 0 || name[0] < '0' || name[0] > '9' {
+			continue
+		}
+		pid64, err := strconv.ParseInt(name, 10, 32)
+		if err != nil || pid64 <= 0 {
+			continue
+		}
+		dir := "/proc/" + name
+		statBytes, err := os.ReadFile(dir + "/stat")
+		if err != nil {
+			continue
+		}
+		statStr := string(statBytes)
+		lp := strings.IndexByte(statStr, '(')
+		rp := strings.LastIndexByte(statStr, ')')
+		if lp < 0 || rp <= lp+1 || rp+2 >= len(statStr) {
+			continue
+		}
+		comm := statStr[lp+1 : rp]
+		fields := strings.Fields(statStr[rp+2:])
+		if len(fields) < 22 {
+			continue
+		}
+		ppid, _ := strconv.ParseInt(fields[1], 10, 32)
+		utime, _ := strconv.ParseUint(fields[11], 10, 64)
+		stime, _ := strconv.ParseUint(fields[12], 10, 64)
+		rssPages, _ := strconv.ParseUint(fields[21], 10, 64)
+
+		var ioRead, ioWrite uint64
+		if ioBytes, err := os.ReadFile(dir + "/io"); err == nil {
+			for _, ln := range strings.Split(string(ioBytes), "\n") {
+				if strings.HasPrefix(ln, "read_bytes:") {
+					ioRead, _ = strconv.ParseUint(strings.TrimSpace(strings.TrimPrefix(ln, "read_bytes:")), 10, 64)
+				} else if strings.HasPrefix(ln, "write_bytes:") {
+					ioWrite, _ = strconv.ParseUint(strings.TrimSpace(strings.TrimPrefix(ln, "write_bytes:")), 10, 64)
+				}
+			}
+		}
+		out = append(out, rawProcSample{
+			pid:      int32(pid64),
+			ppid:     int32(ppid),
+			comm:     comm,
+			cpuTicks: utime + stime,
+			rssBytes: rssPages * pageSize,
+			ioRead:   ioRead,
+			ioWrite:  ioWrite,
+		})
+	}
+	return out
 }

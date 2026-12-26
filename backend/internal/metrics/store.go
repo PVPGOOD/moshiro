@@ -3,6 +3,7 @@ package metrics
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"sync"
@@ -25,6 +26,7 @@ CREATE TABLE IF NOT EXISTS node_telemetry_raw (
 	node_id INTEGER NOT NULL,
 	ts INTEGER NOT NULL,
 	cpu REAL NOT NULL DEFAULT 0,
+	cpu_freq REAL NOT NULL DEFAULT 0,
 	mem REAL NOT NULL DEFAULT 0,
 	disk REAL NOT NULL DEFAULT 0,
 	proc INTEGER NOT NULL DEFAULT 0,
@@ -41,6 +43,9 @@ CREATE TABLE IF NOT EXISTS node_telemetry_minutely (
 	cpu_sum REAL NOT NULL DEFAULT 0,
 	cpu_min REAL NOT NULL DEFAULT 0,
 	cpu_max REAL NOT NULL DEFAULT 0,
+	cpu_freq_sum REAL NOT NULL DEFAULT 0,
+	cpu_freq_min REAL NOT NULL DEFAULT 0,
+	cpu_freq_max REAL NOT NULL DEFAULT 0,
 	mem_sum REAL NOT NULL DEFAULT 0,
 	mem_min REAL NOT NULL DEFAULT 0,
 	mem_max REAL NOT NULL DEFAULT 0,
@@ -64,6 +69,9 @@ CREATE TABLE IF NOT EXISTS node_telemetry_hourly (
 	cpu_sum REAL NOT NULL DEFAULT 0,
 	cpu_min REAL NOT NULL DEFAULT 0,
 	cpu_max REAL NOT NULL DEFAULT 0,
+	cpu_freq_sum REAL NOT NULL DEFAULT 0,
+	cpu_freq_min REAL NOT NULL DEFAULT 0,
+	cpu_freq_max REAL NOT NULL DEFAULT 0,
 	mem_sum REAL NOT NULL DEFAULT 0,
 	mem_min REAL NOT NULL DEFAULT 0,
 	mem_max REAL NOT NULL DEFAULT 0,
@@ -79,6 +87,66 @@ CREATE TABLE IF NOT EXISTS node_telemetry_hourly (
 	PRIMARY KEY (node_id, bucket_ts)
 );
 CREATE INDEX IF NOT EXISTS idx_telemetry_hourly_ts ON node_telemetry_hourly(bucket_ts);
+
+CREATE TABLE IF NOT EXISTS telemetry_minutely_chunks (
+	node_id INTEGER NOT NULL,
+	chunk_ts INTEGER NOT NULL,
+	count INTEGER NOT NULL DEFAULT 0,
+	codec INTEGER NOT NULL DEFAULT 1,
+	raw_bytes INTEGER NOT NULL DEFAULT 0,
+	blob BLOB NOT NULL,
+	PRIMARY KEY (node_id, chunk_ts)
+) WITHOUT ROWID;
+
+CREATE TABLE IF NOT EXISTS proc_snapshot_hot (
+	node_id INTEGER NOT NULL,
+	ts INTEGER NOT NULL,
+	entries_json TEXT NOT NULL DEFAULT '[]',
+	PRIMARY KEY (node_id, ts)
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS idx_proc_snapshot_hot_ts ON proc_snapshot_hot(ts);
+
+CREATE TABLE IF NOT EXISTS proc_snapshot_chunks (
+	node_id INTEGER NOT NULL,
+	chunk_ts INTEGER NOT NULL,
+	count INTEGER NOT NULL DEFAULT 0,
+	codec INTEGER NOT NULL DEFAULT 1,
+	raw_bytes INTEGER NOT NULL DEFAULT 0,
+	blob BLOB NOT NULL,
+	PRIMARY KEY (node_id, chunk_ts)
+) WITHOUT ROWID;
+
+CREATE TABLE IF NOT EXISTS node_traffic_minutely (
+	node_id INTEGER NOT NULL,
+	bucket_ts INTEGER NOT NULL,
+	ctrl_raw_rx INTEGER NOT NULL DEFAULT 0,
+	ctrl_raw_tx INTEGER NOT NULL DEFAULT 0,
+	ctrl_wire_rx INTEGER NOT NULL DEFAULT 0,
+	ctrl_wire_tx INTEGER NOT NULL DEFAULT 0,
+	probe_rx INTEGER NOT NULL DEFAULT 0,
+	probe_tx INTEGER NOT NULL DEFAULT 0,
+	http_rx INTEGER NOT NULL DEFAULT 0,
+	http_tx INTEGER NOT NULL DEFAULT 0,
+	host_rx_delta INTEGER NOT NULL DEFAULT 0,
+	host_tx_delta INTEGER NOT NULL DEFAULT 0,
+	PRIMARY KEY (node_id, bucket_ts)
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS idx_node_traffic_minutely_ts ON node_traffic_minutely(bucket_ts);
+
+CREATE TABLE IF NOT EXISTS storage_policy (
+	id INTEGER PRIMARY KEY CHECK (id = 1),
+	policy_json TEXT NOT NULL DEFAULT '{}',
+	updated_at TEXT NOT NULL DEFAULT ''
+);
+
+CREATE TABLE IF NOT EXISTS traffic_quota (
+	node_id INTEGER PRIMARY KEY,
+	max_daily_mb INTEGER NOT NULL DEFAULT 0,
+	max_monthly_mb INTEGER NOT NULL DEFAULT 0,
+	warn_percent INTEGER NOT NULL DEFAULT 80,
+	action TEXT NOT NULL DEFAULT 'alert',
+	updated_at TEXT NOT NULL DEFAULT ''
+);
 
 CREATE TABLE IF NOT EXISTS probe_history (
 	id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -186,14 +254,19 @@ CREATE INDEX IF NOT EXISTS idx_diag_history_ts ON diag_history(ts);
 // Store manages the independent 90-day time-series SQLite database (data/metrics.db).
 type Store struct {
 	db     *sql.DB
+	path   string
 	cancel context.CancelFunc
 	wg     sync.WaitGroup
 }
 
 func Open(path string) (*Store, error) {
+	isNew := path == ":memory:"
 	if path != ":memory:" {
 		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 			return nil, err
+		}
+		if st, err := os.Stat(path); os.IsNotExist(err) || (err == nil && st.Size() == 0) {
+			isNew = true
 		}
 		f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o600)
 		if err != nil {
@@ -206,19 +279,140 @@ func Open(path string) (*Store, error) {
 		return nil, err
 	}
 	db.SetMaxOpenConns(1)
-	if _, err := db.Exec(`PRAGMA busy_timeout = 5000; PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL;` + schema); err != nil {
+	if isNew {
+		_, _ = db.Exec(`PRAGMA auto_vacuum = INCREMENTAL;`)
+	}
+	if _, err := db.Exec(`PRAGMA busy_timeout = 5000; PRAGMA journal_mode = WAL; PRAGMA journal_size_limit = 4194304; PRAGMA synchronous = NORMAL;` + schema); err != nil {
 		db.Close()
 		return nil, err
 	}
-	for _, col := range []string{"net_rx_sum", "net_rx_max", "net_tx_sum", "net_tx_max"} {
-		_, _ = db.Exec(`ALTER TABLE node_telemetry_hourly ADD COLUMN ` + col + ` REAL NOT NULL DEFAULT 0`)
+	for _, stmt := range []string{
+		`ALTER TABLE node_telemetry_raw ADD COLUMN cpu_freq REAL NOT NULL DEFAULT 0`,
+		`ALTER TABLE node_telemetry_minutely ADD COLUMN cpu_freq_sum REAL NOT NULL DEFAULT 0`,
+		`ALTER TABLE node_telemetry_minutely ADD COLUMN cpu_freq_min REAL NOT NULL DEFAULT 0`,
+		`ALTER TABLE node_telemetry_minutely ADD COLUMN cpu_freq_max REAL NOT NULL DEFAULT 0`,
+		`ALTER TABLE node_telemetry_hourly ADD COLUMN cpu_freq_sum REAL NOT NULL DEFAULT 0`,
+		`ALTER TABLE node_telemetry_hourly ADD COLUMN cpu_freq_min REAL NOT NULL DEFAULT 0`,
+		`ALTER TABLE node_telemetry_hourly ADD COLUMN cpu_freq_max REAL NOT NULL DEFAULT 0`,
+		`ALTER TABLE node_telemetry_hourly ADD COLUMN net_rx_sum REAL NOT NULL DEFAULT 0`,
+		`ALTER TABLE node_telemetry_hourly ADD COLUMN net_rx_max REAL NOT NULL DEFAULT 0`,
+		`ALTER TABLE node_telemetry_hourly ADD COLUMN net_tx_sum REAL NOT NULL DEFAULT 0`,
+		`ALTER TABLE node_telemetry_hourly ADD COLUMN net_tx_max REAL NOT NULL DEFAULT 0`,
+		`ALTER TABLE probe_history ADD COLUMN rtt_jitter_ms REAL NOT NULL DEFAULT 0`,
+	} {
+		_, _ = db.Exec(stmt)
 	}
-	_, _ = db.Exec(`ALTER TABLE probe_history ADD COLUMN rtt_jitter_ms REAL NOT NULL DEFAULT 0`)
 	ctx, cancel := context.WithCancel(context.Background())
-	s := &Store{db: db, cancel: cancel}
+	s := &Store{db: db, path: path, cancel: cancel}
 	s.wg.Add(1)
 	go s.pruneLoop(ctx)
 	return s, nil
+}
+
+// DB exposes the underlying handle for maintenance and storage inspection helpers.
+func (s *Store) DB() *sql.DB {
+	if s == nil {
+		return nil
+	}
+	return s.db
+}
+
+// Path returns the configured SQLite path.
+func (s *Store) Path() string {
+	if s == nil {
+		return ""
+	}
+	return s.path
+}
+
+// InspectStorage reports physical file usage, freelist pages, and per-table sizes for metrics.db.
+func (s *Store) InspectStorage(ctx context.Context) DBStorageReport {
+	if s == nil {
+		return DBStorageReport{Label: "metrics"}
+	}
+	return InspectDB(ctx, s.db, "metrics", s.path)
+}
+
+// GetStoragePolicy returns the persisted storage policy (falling back to defaults).
+func (s *Store) GetStoragePolicy(ctx context.Context) StoragePolicy {
+	def := DefaultStoragePolicy()
+	if s == nil {
+		return def
+	}
+	var raw, updatedAt string
+	if err := s.db.QueryRowContext(ctx, `SELECT policy_json, updated_at FROM storage_policy WHERE id = 1`).Scan(&raw, &updatedAt); err != nil {
+		return def
+	}
+	p := def
+	if json.Unmarshal([]byte(raw), &p) == nil {
+		p = clampStoragePolicy(p)
+	}
+	p.UpdatedAt = updatedAt
+	return p
+}
+
+// SetStoragePolicy validates, persists, and applies WAL journal size limits immediately.
+func (s *Store) SetStoragePolicy(ctx context.Context, next StoragePolicy) (StoragePolicy, error) {
+	p := clampStoragePolicy(next)
+	p.UpdatedAt = time.Now().UTC().Format(time.RFC3339)
+	if s == nil {
+		return p, nil
+	}
+	raw, err := json.Marshal(p)
+	if err != nil {
+		return p, err
+	}
+	if _, err := s.db.ExecContext(ctx, `
+		INSERT INTO storage_policy (id, policy_json, updated_at)
+		VALUES (1, ?, ?)
+		ON CONFLICT(id) DO UPDATE SET policy_json = excluded.policy_json, updated_at = excluded.updated_at
+	`, string(raw), p.UpdatedAt); err != nil {
+		return p, err
+	}
+	_, _ = s.db.ExecContext(ctx, `PRAGMA journal_size_limit = ?`, int64(p.JournalSizeLimitMB)*1024*1024)
+	return p, nil
+}
+
+// Compact seals cold minute telemetry/process rows, reclaims free pages, and truncates the WAL file.
+func (s *Store) Compact(ctx context.Context, fullVacuum bool) (map[string]any, error) {
+	if s == nil {
+		return map[string]any{}, nil
+	}
+	before := s.InspectStorage(ctx)
+	pol := s.GetStoragePolicy(ctx)
+	now := time.Now().UTC().Unix()
+	hotCut := now - int64(pol.MinutelyHotHours)*HourSeconds
+
+	telChunks, telRows, telErr := s.SealMinutelyTelemetry(ctx, hotCut)
+	procChunks, procRows, procErr := s.SealProcSnapshots(ctx, now-DaySeconds)
+	if fullVacuum {
+		_, _ = s.db.ExecContext(ctx, `PRAGMA auto_vacuum = INCREMENTAL`)
+		if _, err := s.db.ExecContext(ctx, `VACUUM`); err != nil {
+			return nil, err
+		}
+	} else {
+		_, _ = s.db.ExecContext(ctx, `PRAGMA incremental_vacuum(512)`)
+	}
+	_, _ = s.db.ExecContext(ctx, `PRAGMA wal_checkpoint(TRUNCATE)`)
+	_, _ = s.db.ExecContext(ctx, `PRAGMA optimize`)
+	after := s.InspectStorage(ctx)
+	res := map[string]any{
+		"telemetry_chunks_written": telChunks,
+		"telemetry_rows_sealed":    telRows,
+		"proc_chunks_written":      procChunks,
+		"proc_rows_sealed":         procRows,
+		"before_bytes":             before.TotalBytes,
+		"after_bytes":              after.TotalBytes,
+		"reclaimed_bytes":          before.TotalBytes - after.TotalBytes,
+		"full_vacuum":              fullVacuum,
+	}
+	if telErr != nil {
+		res["telemetry_seal_error"] = telErr.Error()
+	}
+	if procErr != nil {
+		res["proc_seal_error"] = procErr.Error()
+	}
+	return res, nil
 }
 
 func (s *Store) Close() error {
@@ -249,15 +443,31 @@ func (s *Store) pruneLoop(ctx context.Context) {
 
 func (s *Store) Prune(ctx context.Context, now time.Time) {
 	nowUnix := now.Unix()
-	cutoff := nowUnix - MaxWindowSec
-	_, _ = s.db.ExecContext(ctx, `DELETE FROM node_telemetry_raw WHERE ts < ?`, nowUnix-RawRetentionSec)
-	_, _ = s.db.ExecContext(ctx, `DELETE FROM node_telemetry_minutely WHERE bucket_ts < ?`, nowUnix-MinutelyRetentionSec)
+	pol := s.GetStoragePolicy(ctx)
+	rawSec := int64(pol.RawRetentionMin) * MinuteSeconds
+	hotMinSec := int64(pol.MinutelyHotHours) * HourSeconds
+	retentionSec := int64(pol.MetricsRetentionDays) * DaySeconds
+	procRetentionSec := int64(pol.ProcRetentionDays) * DaySeconds
+	cutoff := nowUnix - retentionSec
+
+	// Seal cold minutely telemetry & hot process snapshots into compressed BLOB chunks before deleting hot rows.
+	_, _, _ = s.SealMinutelyTelemetry(ctx, nowUnix-hotMinSec)
+	_, _, _ = s.SealProcSnapshots(ctx, nowUnix-DaySeconds)
+
+	_, _ = s.db.ExecContext(ctx, `DELETE FROM node_telemetry_raw WHERE ts < ?`, nowUnix-rawSec)
+	_, _ = s.db.ExecContext(ctx, `DELETE FROM node_telemetry_minutely WHERE bucket_ts < ?`, nowUnix-hotMinSec)
+	_, _ = s.db.ExecContext(ctx, `DELETE FROM telemetry_minutely_chunks WHERE chunk_ts < ?`, truncateDay(cutoff))
 	_, _ = s.db.ExecContext(ctx, `DELETE FROM node_telemetry_hourly WHERE bucket_ts < ?`, cutoff)
-	_, _ = s.db.ExecContext(ctx, `DELETE FROM probe_light_raw WHERE ts < ?`, nowUnix-RawRetentionSec)
+	_, _ = s.db.ExecContext(ctx, `DELETE FROM proc_snapshot_hot WHERE ts < ?`, nowUnix-procRetentionSec)
+	_, _ = s.db.ExecContext(ctx, `DELETE FROM proc_snapshot_chunks WHERE chunk_ts < ?`, truncateDay(nowUnix-procRetentionSec))
+	_, _ = s.db.ExecContext(ctx, `DELETE FROM node_traffic_minutely WHERE bucket_ts < ?`, cutoff)
+	_, _ = s.db.ExecContext(ctx, `DELETE FROM probe_light_raw WHERE ts < ?`, nowUnix-rawSec)
 	_, _ = s.db.ExecContext(ctx, `DELETE FROM probe_light_minutely WHERE bucket_ts < ?`, nowUnix-MinutelyRetentionSec)
 	_, _ = s.db.ExecContext(ctx, `DELETE FROM probe_light_hourly WHERE bucket_ts < ?`, cutoff)
 	_, _ = s.db.ExecContext(ctx, `DELETE FROM probe_history WHERE ts < ?`, cutoff)
 	_, _ = s.db.ExecContext(ctx, `DELETE FROM diag_history WHERE ts < ?`, cutoff)
+	_, _ = s.db.ExecContext(ctx, `PRAGMA incremental_vacuum(256)`)
+	_, _ = s.db.ExecContext(ctx, `PRAGMA wal_checkpoint(PASSIVE)`)
 }
 
 func truncateHour(ts int64) int64 {

@@ -186,6 +186,10 @@ func Middleware(store *Store, trusted []*net.IPNet, next http.Handler) http.Hand
 		logging.SetClient(r.Context(), ip, ua)
 		rec := &responseRecorder{ResponseWriter: w, status: http.StatusOK}
 		next.ServeHTTP(rec, r)
+		reqBytes := r.ContentLength
+		if reqBytes < 0 {
+			reqBytes = 0
+		}
 		normPath := NormalizePath(r.URL.Path)
 		store.Record(Event{
 			Ts:        start.Unix(),
@@ -195,10 +199,17 @@ func Middleware(store *Store, trusted []*net.IPNet, next http.Handler) http.Hand
 			Status:    rec.status,
 			LatencyMs: time.Since(start).Milliseconds(),
 			Bytes:     rec.bytes,
+			ReqBytes:  reqBytes,
 			IP:        ip,
 			Country:   country,
 			UA:        ua,
 			RequestID: w.Header().Get("X-Request-Id"),
 		})
+		store.mu.RLock()
+		obs := store.onBytes
+		store.mu.RUnlock()
+		if obs != nil {
+			obs(start.Unix(), reqBytes, rec.bytes)
+		}
 	})
 }

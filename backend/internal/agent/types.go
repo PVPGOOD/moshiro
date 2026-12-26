@@ -264,6 +264,7 @@ func protocolLabel(code string) string {
 type TelemetryTick struct {
 	TS               int64   `json:"ts"`
 	CPUPercent       float64 `json:"cpu"`
+	CPUFreqMHz       float64 `json:"cpu_freq_mhz,omitempty"`
 	MemPercent       float64 `json:"mem"`
 	DiskPercent      float64 `json:"disk"`
 	ProcessCount     int     `json:"proc,omitempty"`
@@ -286,6 +287,7 @@ type PublicTelemetryTick struct {
 type Telemetry struct {
 	CPUCores         int             `json:"cpu_cores"`
 	CPUPercent       float64         `json:"cpu_percent"`
+	CPUFreqMHz       float64         `json:"cpu_freq_mhz,omitempty"`
 	Load1            float64         `json:"load1,omitempty"`
 	MemTotalBytes    uint64          `json:"mem_total_bytes"`
 	MemUsedBytes     uint64          `json:"mem_used_bytes"`
@@ -498,6 +500,9 @@ type Node struct {
 	TelemetrySampleSec     int                     `json:"telemetry_sample_sec"`
 	TelemetryReportSec     int                     `json:"telemetry_report_sec"`
 	LightReportSec         int                     `json:"light_report_sec"`
+	CPUFreqEnabled         bool                    `json:"cpu_freq_enabled"`
+	ProcSampleSec          int                     `json:"proc_sample_sec"`
+	ProcTopK               int                     `json:"proc_top_k"`
 	MaxBandwidthMB         int                     `json:"max_bandwidth_mb"`
 	MaxConcurrency         int                     `json:"max_concurrency"`
 	AutoUpdate             bool                    `json:"auto_update"`
@@ -691,6 +696,9 @@ type EnrollResult struct {
 	TelemetrySampleSec     int      `json:"telemetry_sample_sec"`
 	TelemetryReportSec     int      `json:"telemetry_report_sec"`
 	LightReportSec         int      `json:"light_report_sec"`
+	CPUFreqEnabled         *bool    `json:"cpu_freq_enabled,omitempty"`
+	ProcSampleSec          int      `json:"proc_sample_sec,omitempty"`
+	ProcTopK               int      `json:"proc_top_k,omitempty"`
 	MaxBandwidthMB         int      `json:"max_bandwidth_mb"`
 	MaxConcurrency         int      `json:"max_concurrency"`
 	AutoUpdate             bool     `json:"auto_update"`

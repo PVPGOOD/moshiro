@@ -19,6 +19,7 @@ import (
 	"moshiro/backend/internal/console"
 	"moshiro/backend/internal/logging"
 	"moshiro/backend/internal/metrics"
+	"moshiro/backend/internal/migrate"
 	"moshiro/backend/internal/system"
 	"moshiro/backend/internal/traffic"
 	"moshiro/backend/internal/updater"
@@ -29,6 +30,12 @@ func main() {
 	slog.SetDefault(slog.New(slog.NewJSONHandler(os.Stderr, nil)))
 	if len(os.Args) >= 2 && os.Args[1] == "service" {
 		if err := handleServiceCommand(os.Args[2:]); err != nil {
+			fatal(err)
+		}
+		return
+	}
+	if len(os.Args) >= 2 && os.Args[1] == "migrate" {
+		if err := handleMigrateCommand(os.Args[2:]); err != nil {
 			fatal(err)
 		}
 		return
@@ -222,6 +229,35 @@ func runServer(listen, adminListen, webDir, adminWebDir, dbPath, trafficDBPath, 
 func fatal(err error) {
 	slog.Error("backend command failed", "error", err)
 	os.Exit(1)
+}
+
+func handleMigrateCommand(args []string) error {
+	fs := flag.NewFlagSet("migrate", flag.ContinueOnError)
+	dbPath := fs.String("db", "data/moshiro.db", "SQLite database file")
+	trafficDBPath := fs.String("traffic-db", "data/traffic.db", "SQLite database file for request traffic analytics")
+	metricsDBPath := fs.String("metrics-db", "data/metrics.db", "SQLite database file for time-series metrics")
+	backupDir := fs.String("backup-dir", "", "directory for pre-migration WAL-safe backups (default: <data>/backups)")
+	dryRun := fs.Bool("dry-run", false, "inspect pending migrations without modifying files")
+	backup := fs.Bool("backup", true, "create VACUUM INTO snapshots before mutating databases")
+	allowVacuum := fs.Bool("vacuum", false, "convert legacy auto_vacuum to INCREMENTAL and run VACUUM")
+	pruneLegacy := fs.Bool("prune-legacy", false, "prune unbounded legacy probe/diag detail rows per retention policy")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	rep, err := migrate.Run(context.Background(), migrate.Config{
+		DBPath:        *dbPath,
+		TrafficDBPath: *trafficDBPath,
+		MetricsDBPath: *metricsDBPath,
+		BackupDir:     *backupDir,
+		DryRun:        *dryRun,
+		Backup:        *backup,
+		AllowVacuum:   *allowVacuum,
+		PruneLegacy:   *pruneLegacy,
+	})
+	enc := json.NewEncoder(os.Stdout)
+	enc.SetIndent("", "  ")
+	_ = enc.Encode(rep)
+	return err
 }
 
 func buildAPIMux(management *console.Console) *http.ServeMux {

@@ -35,6 +35,9 @@ type Config struct {
 	TelemetrySampleSec     int      `json:"telemetry_sample_sec,omitempty"`
 	TelemetryReportSec     int      `json:"telemetry_report_sec,omitempty"`
 	LightReportSec         int      `json:"light_report_sec,omitempty"`
+	CPUFreqEnabled         *bool    `json:"cpu_freq_enabled,omitempty"`
+	ProcSampleSec          int      `json:"proc_sample_sec,omitempty"`
+	ProcTopK               int      `json:"proc_top_k,omitempty"`
 	MaxBandwidthMB         int      `json:"max_bandwidth_mb"`
 	MaxConcurrency         int      `json:"max_concurrency"`
 	AutoUpdate             bool     `json:"auto_update"`

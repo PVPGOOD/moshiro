@@ -12,6 +12,9 @@ func readHostUptimeSec() uint64            { return 0 }
 func readSelfRSS() uint64                  { return 0 }
 func readNetBytes() (uint64, uint64, bool) { return 0, 0, false }
 func readOSName() string                   { return "" }
+func readCPUFreqMHz() float64              { return 0 }
+func procCPUTicksPerSec() float64          { return 100 }
+func readRawProcesses() []rawProcSample    { return nil }
 
 func readDisk() (path string, total, used uint64) {
 	path = "/"
