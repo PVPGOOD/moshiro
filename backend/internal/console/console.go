@@ -126,6 +126,11 @@ func (c *Console) Close() error {
 	if c.schedCancel != nil {
 		c.schedCancel()
 	}
+	if c.agentHub != nil {
+		if db := c.agentHub.ASNDB(); db != nil {
+			db.Wait()
+		}
+	}
 	if c.updater != nil {
 		c.updater.Close()
 	}
