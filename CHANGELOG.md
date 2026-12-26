@@ -4,6 +4,35 @@
 
 ## [Unreleased]
 
+## [v0.7.13] - 2026-12-26
+
+> 本版本新增分钟级分块列式遥测与进程历史压缩、遗留数据一键迁移 CLI、Moshiro 自身流量计量、Workspace 文件与 IP/ASN 缓存治理、流量分钟聚合与审计噪声折叠，并全面扩展管理端存储页与 MCP 读写运维能力。
+
+### 新增
+
+- **分钟级分块列式遥测与进程历史压缩（`backend/internal/metrics`，PR #88）**：
+  - 实现 90 天分钟级分块列式压缩编解码（`codec.go` / `codec_telemetry.go` / `codec_proc.go`），采用 Delta/DoD + 定点数 + 字符串字典 + 稳态去重 + 标准库 `zlib`（预留 `CodecZstd`），配合内存预聚合、`auto_vacuum=INCREMENTAL` 与 `journal_size_limit=4MB` 控制磁盘膨胀。
+  - 新增 `telemetry_chunks.go`、`processes.go` 与 `storage.go`，支持按分钟/区间查询并支持紧凑列式返回；新增 `sim_test.go`（`//go:build sim`）用于 30/60 天写入保真与内存基准验证。
+- **跨平台 Agent CPU 频率与 Top-K 进程快照采集（`agent/internal/telemetry`，PR #88）**：
+  - 支持 Linux / Windows 下采集 CPU 频率（`MHz`）与 Top-K 进程快照（`CPU%`、`RSS`、磁盘 IO，预留网络字段），由后端经 `config.sync` 统一下发采样间隔与开关。
+- **遗留数据一键迁移库与 CLI（`backend/internal/migrate`，PR #88）**：
+  - 提供幂等迁移引擎与 `moshiro-backend migrate` 子命令，支持 `-dry-run`（严格只读 `mode=ro`）、`-backup=true`（`VACUUM INTO`）、`-vacuum` 与 `-prune-legacy`，降低生产升级风险。
+- **Moshiro 自身出入流量计量与配额（`backend/internal/metrics/accounting.go`，PR #88）**：
+  - 按 `node_id=0` 统计 Backend HTTP、WSS 原始控制面帧与探测数据面出入流量并支持配额读写。
+- **Workspace 文件与 IP/ASN 缓存治理（`backend/internal/asn/sources.go`、`backend/internal/console/storage_files.go`，PR #88）**：
+  - 统一识别 7 项托管 IP/ASN 缓存源及数据库、WAL/SHM、备份、`web-overlay/`、`web-staging/`、`.update-*`、日志等工作区文件，标注 `managed` / `legacy` / `unmanaged`，支持主动刷新、安全删除与遗留清理。
+- **流量分钟聚合与审计噪声折叠（`backend/internal/traffic/rollup.go`、`backend/internal/console/audit_query.go`，PR #88）**：
+  - 新增 `traffic_rollup_minutely`（`WITHOUT ROWID`）折叠 2xx 静态资源与健康检查噪音；审计查询支持噪声折叠并移除 `audit_list` 50 行硬上限，新增分级清理 `audit_prune` 与关联排查能力。
+- **MCP 读写运维工具扩展（`backend/internal/console/mcp_*.go`，PR #88）**：
+  - 复用既有管理端口 `/api/v1/mcp`（不新增监听端口），新增 3 组 Scope（`telemetry:read/write`、`accounting:read/write`、`storage:read/write`），覆盖遥测/进程历史、`format: "compact"` 列式输出、自身流量计量、磁盘与 Workspace 文件/ASN 缓存治理、流量聚合与联动审计排查（`security_investigate`、`security_suspicious_history`、`traffic_rollup_series`）。
+- **管理端「磁盘与存储」页面（`web/admin/src/agents/Storage*.tsx`，PR #88）**：
+  - 在「节点」下新增 `#storage` 选项卡，拆分为数据库体积与压缩、IP/ASN 缓存源与 Workspace 文件治理卡片，支持查看真实磁盘占比并执行刷新与清理。
+
+### 修复
+
+- **修复 `DeleteTelemetryRange` 事务内先读后写并显式传播错误（PR #88）**：避免删除已封存分钟数据时读取已被修改的分块导致残留。
+- **修复关闭 `Console` 时未等待 ASN 后台刷新退出（PR #88）**：为 `asn.DB` 增加 `sync.WaitGroup` 与 `Wait()`，并在 `Console.Close()` 中等待后台下载完成，避免 Windows 临时文件占用清理失败。
+
 ## [v0.7.12] - 2026-12-26
 
 ### 新增
