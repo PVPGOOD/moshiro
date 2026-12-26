@@ -154,48 +154,87 @@ func (s *Store) DeleteTelemetryRange(ctx context.Context, nodeID, fromTS, toTS i
 	if err != nil {
 		return 0, err
 	}
-	_, _ = tx.ExecContext(ctx, `DELETE FROM node_telemetry_raw WHERE node_id = ? AND ts >= ? AND ts <= ?`, nodeID, fromTS, toTS)
-	_, _ = tx.ExecContext(ctx, `DELETE FROM node_telemetry_minutely WHERE node_id = ? AND bucket_ts >= ? AND bucket_ts <= ?`, nodeID, fromTS, toTS)
-	_, _ = tx.ExecContext(ctx, `DELETE FROM node_telemetry_hourly WHERE node_id = ? AND bucket_ts >= ? AND bucket_ts <= ?`, nodeID, fromTS, toTS)
-
+	// Read existing chunk blobs before modifying rows inside the transaction, copying each blob defensively.
+	type chunkRow struct {
+		dayTS int64
+		blob  []byte
+	}
 	cRows, err := tx.QueryContext(ctx, `SELECT chunk_ts, blob FROM telemetry_minutely_chunks WHERE node_id = ? AND chunk_ts >= ? AND chunk_ts <= ?`, nodeID, truncateDay(fromTS), truncateDay(toTS))
-	if err == nil {
-		type upd struct {
-			day  int64
-			rows []MinuteRow
+	if err != nil {
+		_ = tx.Rollback()
+		return 0, err
+	}
+	var existing []chunkRow
+	for cRows.Next() {
+		var dayTS int64
+		var blob []byte
+		if err := cRows.Scan(&dayTS, &blob); err != nil {
+			cRows.Close()
+			_ = tx.Rollback()
+			return 0, err
 		}
-		var updates []upd
-		var deletes []int64
-		for cRows.Next() {
-			var dayTS int64
-			var blob []byte
-			if cRows.Scan(&dayTS, &blob) != nil {
-				continue
-			}
-			decoded, derr := DecodeTelemetryChunk(blob)
-			if derr != nil {
-				continue
-			}
-			kept := make([]MinuteRow, 0, len(decoded))
-			for _, r := range decoded {
-				if r.BucketTS < fromTS || r.BucketTS > toTS {
-					kept = append(kept, r)
-				}
-			}
-			if len(kept) == 0 {
-				deletes = append(deletes, dayTS)
-			} else if len(kept) != len(decoded) {
-				updates = append(updates, upd{day: dayTS, rows: kept})
-			}
-		}
+		cp := make([]byte, len(blob))
+		copy(cp, blob)
+		existing = append(existing, chunkRow{dayTS: dayTS, blob: cp})
+	}
+	if err := cRows.Err(); err != nil {
 		cRows.Close()
-		for _, dayTS := range deletes {
-			_, _ = tx.ExecContext(ctx, `DELETE FROM telemetry_minutely_chunks WHERE node_id = ? AND chunk_ts = ?`, nodeID, dayTS)
+		_ = tx.Rollback()
+		return 0, err
+	}
+	cRows.Close()
+
+	type upd struct {
+		day  int64
+		rows []MinuteRow
+	}
+	var updates []upd
+	var deletes []int64
+	for _, cr := range existing {
+		decoded, derr := DecodeTelemetryChunk(cr.blob)
+		if derr != nil {
+			_ = tx.Rollback()
+			return 0, derr
 		}
-		for _, u := range updates {
-			if blob, codec, cerr := EncodeTelemetryChunk(u.rows); cerr == nil {
-				_, _ = tx.ExecContext(ctx, `UPDATE telemetry_minutely_chunks SET count = ?, codec = ?, raw_bytes = ?, blob = ? WHERE node_id = ? AND chunk_ts = ?`, len(u.rows), codec, len(blob), blob, nodeID, u.day)
+		kept := make([]MinuteRow, 0, len(decoded))
+		for _, r := range decoded {
+			if r.BucketTS < fromTS || r.BucketTS > toTS {
+				kept = append(kept, r)
 			}
+		}
+		if len(kept) == 0 {
+			deletes = append(deletes, cr.dayTS)
+		} else if len(kept) != len(decoded) {
+			updates = append(updates, upd{day: cr.dayTS, rows: kept})
+		}
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM node_telemetry_raw WHERE node_id = ? AND ts >= ? AND ts <= ?`, nodeID, fromTS, toTS); err != nil {
+		_ = tx.Rollback()
+		return 0, err
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM node_telemetry_minutely WHERE node_id = ? AND bucket_ts >= ? AND bucket_ts <= ?`, nodeID, fromTS, toTS); err != nil {
+		_ = tx.Rollback()
+		return 0, err
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM node_telemetry_hourly WHERE node_id = ? AND bucket_ts >= ? AND bucket_ts <= ?`, nodeID, fromTS, toTS); err != nil {
+		_ = tx.Rollback()
+		return 0, err
+	}
+	for _, dayTS := range deletes {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM telemetry_minutely_chunks WHERE node_id = ? AND chunk_ts = ?`, nodeID, dayTS); err != nil {
+			_ = tx.Rollback()
+			return 0, err
+		}
+	}
+	for _, u := range updates {
+		blob, codec, cerr := EncodeTelemetryChunk(u.rows)
+		if cerr != nil {
+			_ = tx.Rollback()
+			return 0, cerr
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE telemetry_minutely_chunks SET count = ?, codec = ?, raw_bytes = ?, blob = ? WHERE node_id = ? AND chunk_ts = ?`, len(u.rows), codec, len(blob), blob, nodeID, u.day); err != nil {
+			_ = tx.Rollback()
+			return 0, err
 		}
 	}
 	if err := tx.Commit(); err != nil {
