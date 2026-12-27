@@ -1,0 +1,14 @@
+[Unit]
+Description=Moshiro Rootless Ops Helper Bridge
+After=local-fs.target
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/python3 /usr/local/sbin/moshiro-ops-socket.py
+RuntimeDirectory=moshiro-ops
+RuntimeDirectoryMode=0750
+Restart=on-failure
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target

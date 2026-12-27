@@ -20,6 +20,7 @@ import (
 	"moshiro-agent/internal/diag"
 	"moshiro-agent/internal/enroll"
 	"moshiro-agent/internal/localapi"
+	"moshiro-agent/internal/ops"
 	"moshiro-agent/internal/probe"
 	"moshiro-agent/internal/selfupdate"
 	"moshiro-agent/internal/telemetry"
@@ -176,6 +177,7 @@ type runtimeState struct {
 	probeSrv  *probe.Server
 	runner    *probe.Runner
 	collector *telemetry.Collector
+	opsRunner *ops.Runner
 	updater   *selfupdate.Updater
 	api       *localapi.Server
 }
@@ -506,9 +508,17 @@ func Run(ctx context.Context, cfg enroll.Config, api *localapi.Server, opts Opti
 		cliUpdateAPIBase: strings.TrimSpace(opts.UpdateAPIBase),
 		updateWakeCh:     make(chan struct{}, 1),
 		hbWakeCh:         make(chan struct{}, 1),
-		probeSrv:         probeSrv,
-		collector:        telemetry.NewCollector(),
-		api:              api,
+		probeSrv:  probeSrv,
+		collector: telemetry.NewCollector(),
+		opsRunner: ops.NewRunner(ops.Config{
+			AllowOpsPatch:    cfg.AllowOpsPatch,
+			AllowShellExec:   cfg.AllowShellExec,
+			AllowShellReboot: cfg.AllowShellReboot,
+			HelperPath:       cfg.OpsHelperPath,
+			HelperSocket:     cfg.OpsHelperSocket,
+			AllowedPackages:  cfg.OpsAllowedPackages,
+		}),
+		api: api,
 	}
 	rs.runner = probe.NewRunner(
 		ctx,
@@ -711,6 +721,33 @@ func (rs *runtimeState) connectOnce(ctx context.Context, endpoint string) (int, 
 
 	hbCtx, stopHB := context.WithCancel(ctx)
 	defer stopHB()
+	// Background lightweight change/security audit collector (auth counts, diff-only drift, kernel anomalies, daily pkg inventory).
+	go func() {
+		auditOn := true
+		rs.mu.RLock()
+		if rs.cfg.AuditCollectEnabled != nil {
+			auditOn = *rs.cfg.AuditCollectEnabled
+		}
+		rs.mu.RUnlock()
+		if !auditOn || rs.opsRunner == nil {
+			return
+		}
+		if batch := rs.opsRunner.AuditCollector().CollectBatch(hbCtx, true); !batch.Empty() {
+			_ = rs.send(hbCtx, "ops.audit_batch", batch)
+		}
+		t := time.NewTicker(60 * time.Second)
+		defer t.Stop()
+		for {
+			select {
+			case <-hbCtx.Done():
+				return
+			case <-t.C:
+				if batch := rs.opsRunner.AuditCollector().CollectBatch(hbCtx, false); !batch.Empty() {
+					_ = rs.send(hbCtx, "ops.audit_batch", batch)
+				}
+			}
+		}
+	}()
 	go func() {
 		sampleSec, reportSec := rs.telemetryIntervals()
 		batchSize := reportSec / sampleSec
@@ -923,6 +960,56 @@ func (rs *runtimeState) connectOnce(ctx context.Context, endpoint string) (int, 
 						"ts":         time.Now().UTC().Unix(),
 						"health":     h,
 					})
+				}()
+			}
+		case "ops.capabilities":
+			var req struct {
+				RequestID string `json:"request_id"`
+			}
+			if json.Unmarshal(env.Payload, &req) == nil && req.RequestID != "" {
+				go func() {
+					caps := rs.opsRunner.Capabilities(ctx)
+					_ = rs.send(ctx, "ops.capabilities.result", map[string]any{
+						"request_id":   req.RequestID,
+						"capabilities": caps,
+					})
+				}()
+			}
+		case "ops.pkg_check":
+			var req ops.PkgCheckRequest
+			if json.Unmarshal(env.Payload, &req) == nil && req.RequestID != "" {
+				go func() {
+					res := rs.opsRunner.CheckPackages(ctx, req)
+					_ = rs.send(ctx, "ops.pkg_check.result", res)
+				}()
+			}
+		case "ops.pkg_upgrade":
+			var req ops.PkgUpgradeRequest
+			if json.Unmarshal(env.Payload, &req) == nil && req.RequestID != "" {
+				go func() {
+					res := rs.opsRunner.UpgradePackages(ctx, req)
+					_ = rs.send(ctx, "ops.pkg_upgrade.result", res)
+					if !res.DryRun && res.OK {
+						if batch := rs.opsRunner.AuditCollector().CollectBatch(ctx, true); !batch.Empty() {
+							_ = rs.send(ctx, "ops.audit_batch", batch)
+						}
+					}
+				}()
+			}
+		case "shell.exec":
+			var req ops.ShellExecRequest
+			if json.Unmarshal(env.Payload, &req) == nil && req.RequestID != "" {
+				go func() {
+					res := rs.opsRunner.ExecShell(ctx, req)
+					_ = rs.send(ctx, "shell.exec.result", res)
+				}()
+			}
+		case "shell.reboot":
+			var req ops.RebootRequest
+			if json.Unmarshal(env.Payload, &req) == nil && req.RequestID != "" {
+				go func() {
+					res := rs.opsRunner.Reboot(ctx, req)
+					_ = rs.send(ctx, "shell.reboot.result", res)
 				}()
 			}
 		}

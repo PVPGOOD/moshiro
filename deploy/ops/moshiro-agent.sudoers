@@ -1,0 +1,4 @@
+# Minimal least-privilege sudoers entry for non-root moshiro-agent installs.
+# Replace <agent-user> with the actual non-root Linux username.
+# Install with: install -m 0440 -o root -g root moshiro-agent.sudoers /etc/sudoers.d/moshiro-agent
+<agent-user> ALL=(root) NOPASSWD: /usr/local/sbin/moshiro-ops-helper

@@ -47,6 +47,14 @@ type Config struct {
 	UpdatePinnedVersion    string   `json:"update_pinned_version,omitempty"`
 	UpdateDownloadBase     string   `json:"update_download_base,omitempty"`
 	Paused                 bool     `json:"paused"`
+	// Local-only opt-in controls (never overwritten by backend config.sync).
+	AllowOpsPatch       bool     `json:"allow_ops_patch,omitempty"`
+	AllowShellExec      bool     `json:"allow_shell_exec,omitempty"`
+	AllowShellReboot    bool     `json:"allow_shell_reboot,omitempty"`
+	OpsHelperPath       string   `json:"ops_helper_path,omitempty"`
+	OpsHelperSocket     string   `json:"ops_helper_socket,omitempty"`
+	OpsAllowedPackages  []string `json:"ops_allowed_packages,omitempty"`
+	AuditCollectEnabled *bool    `json:"audit_collect_enabled,omitempty"`
 }
 
 func Run(ctx context.Context, client *http.Client, backendURL, token, version, commit string) (Config, error) {

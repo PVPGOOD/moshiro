@@ -210,6 +210,75 @@ CREATE TABLE IF NOT EXISTS node_anomaly_events (
 CREATE INDEX IF NOT EXISTS idx_node_anomaly_node_ts ON node_anomaly_events(node_id, ts);
 CREATE INDEX IF NOT EXISTS idx_node_anomaly_ts ON node_anomaly_events(ts);
 
+CREATE TABLE IF NOT EXISTS node_ops_events (
+	id INTEGER PRIMARY KEY AUTOINCREMENT,
+	node_id INTEGER NOT NULL,
+	ts INTEGER NOT NULL,
+	actor_key TEXT NOT NULL DEFAULT '',
+	action TEXT NOT NULL,
+	target TEXT NOT NULL DEFAULT '',
+	dry_run INTEGER NOT NULL DEFAULT 0,
+	ok INTEGER NOT NULL DEFAULT 0,
+	exit_code INTEGER NOT NULL DEFAULT 0,
+	duration_ms INTEGER NOT NULL DEFAULT 0,
+	reboot_triggered INTEGER NOT NULL DEFAULT 0,
+	summary TEXT NOT NULL DEFAULT '',
+	detail_json TEXT NOT NULL DEFAULT '{}'
+);
+CREATE INDEX IF NOT EXISTS idx_node_ops_events_node_ts ON node_ops_events(node_id, ts);
+CREATE INDEX IF NOT EXISTS idx_node_ops_events_ts ON node_ops_events(ts);
+
+CREATE TABLE IF NOT EXISTS node_auth_minutely (
+	node_id INTEGER NOT NULL,
+	bucket_ts INTEGER NOT NULL,
+	ssh_failed INTEGER NOT NULL DEFAULT 0,
+	ssh_accepted INTEGER NOT NULL DEFAULT 0,
+	sudo_count INTEGER NOT NULL DEFAULT 0,
+	top_ips_json TEXT NOT NULL DEFAULT '{}',
+	top_users_json TEXT NOT NULL DEFAULT '{}',
+	PRIMARY KEY (node_id, bucket_ts)
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS idx_node_auth_minutely_ts ON node_auth_minutely(bucket_ts);
+
+CREATE TABLE IF NOT EXISTS node_drift_events (
+	id INTEGER PRIMARY KEY AUTOINCREMENT,
+	node_id INTEGER NOT NULL,
+	ts INTEGER NOT NULL,
+	kind TEXT NOT NULL,
+	subject TEXT NOT NULL,
+	action TEXT NOT NULL,
+	old_val TEXT NOT NULL DEFAULT '',
+	new_val TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS idx_node_drift_events_node_ts ON node_drift_events(node_id, ts);
+CREATE INDEX IF NOT EXISTS idx_node_drift_events_ts ON node_drift_events(ts);
+
+CREATE TABLE IF NOT EXISTS node_kernel_events (
+	id INTEGER PRIMARY KEY AUTOINCREMENT,
+	node_id INTEGER NOT NULL,
+	ts INTEGER NOT NULL,
+	kind TEXT NOT NULL,
+	severity TEXT NOT NULL DEFAULT 'warning',
+	message TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS idx_node_kernel_events_node_ts ON node_kernel_events(node_id, ts);
+CREATE INDEX IF NOT EXISTS idx_node_kernel_events_ts ON node_kernel_events(ts);
+
+CREATE TABLE IF NOT EXISTS node_pkg_inventory (
+	id INTEGER PRIMARY KEY AUTOINCREMENT,
+	node_id INTEGER NOT NULL,
+	ts INTEGER NOT NULL,
+	pkg_manager TEXT NOT NULL DEFAULT '',
+	distro_id TEXT NOT NULL DEFAULT '',
+	distro_version TEXT NOT NULL DEFAULT '',
+	reboot_required INTEGER NOT NULL DEFAULT 0,
+	reboot_packages_json TEXT NOT NULL DEFAULT '[]',
+	pending_security_count INTEGER NOT NULL DEFAULT 0,
+	versions_json TEXT NOT NULL DEFAULT '{}'
+);
+CREATE INDEX IF NOT EXISTS idx_node_pkg_inventory_node_ts ON node_pkg_inventory(node_id, ts);
+CREATE INDEX IF NOT EXISTS idx_node_pkg_inventory_ts ON node_pkg_inventory(ts);
+
 CREATE TABLE IF NOT EXISTS node_traffic_minutely (
 	node_id INTEGER NOT NULL,
 	bucket_ts INTEGER NOT NULL,
@@ -563,6 +632,11 @@ func (s *Store) Prune(ctx context.Context, now time.Time) {
 	_, _ = s.db.ExecContext(ctx, `DELETE FROM node_health_raw WHERE ts < ?`, nowUnix-rawSec)
 	_, _ = s.db.ExecContext(ctx, `DELETE FROM node_health_samples WHERE ts < ?`, cutoff)
 	_, _ = s.db.ExecContext(ctx, `DELETE FROM node_anomaly_events WHERE ts < ?`, cutoff)
+	_, _ = s.db.ExecContext(ctx, `DELETE FROM node_ops_events WHERE ts < ?`, cutoff)
+	_, _ = s.db.ExecContext(ctx, `DELETE FROM node_auth_minutely WHERE bucket_ts < ?`, cutoff)
+	_, _ = s.db.ExecContext(ctx, `DELETE FROM node_drift_events WHERE ts < ?`, cutoff)
+	_, _ = s.db.ExecContext(ctx, `DELETE FROM node_kernel_events WHERE ts < ?`, cutoff)
+	_, _ = s.db.ExecContext(ctx, `DELETE FROM node_pkg_inventory WHERE ts < ?`, cutoff)
 	_, _ = s.db.ExecContext(ctx, `DELETE FROM node_traffic_minutely WHERE bucket_ts < ?`, cutoff)
 	_, _ = s.db.ExecContext(ctx, `DELETE FROM probe_light_raw WHERE ts < ?`, nowUnix-rawSec)
 	_, _ = s.db.ExecContext(ctx, `DELETE FROM probe_light_minutely WHERE bucket_ts < ?`, nowUnix-MinutelyRetentionSec)
