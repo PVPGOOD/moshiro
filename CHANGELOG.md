@@ -4,6 +4,29 @@
 
 ## [Unreleased]
 
+## [v0.7.16] - 2026-12-27
+
+> 本版本新增跨发行版结构化包管理（`apt`/`apk`/`dnf`/`yum`/`zypper`/`pacman`/`opkg`）、受控 `shell_exec`/`shell_reboot`、rootless `moshiro-ops-helper` 模板与安装探测，以及 90 天分钟级再审计变更/安全/漂移/内核/包版本时间线（共新增 12 个 MCP 工具）。
+
+### 新增
+
+- **独立权限 Scope 与 Agent 本地 opt-in（`backend/internal/apikey`、`agent/internal/enroll`、`agent/internal/control`）**：
+  - 新增 `ops:read`、`ops:patch`、`shell:reboot`、`shell:exec`（高危 `shell:*` 默认不纳入 `all` 预设）。
+  - Agent 本地 `config.json` 新增 `allow_ops_patch`、`allow_shell_exec`、`allow_shell_reboot`、`ops_helper_path`、`ops_helper_socket`、`ops_allowed_packages` 与 `audit_collect_enabled`，不受服务端 `config.sync` 覆盖。
+- **跨发行版包管理与受控执行（`agent/internal/ops`、`backend/internal/agent/ops.go`、`install.go`）**：
+  - 内置 `apt` / `apk` / `dnf` / `yum` / `zypper` / `pacman` / `opkg` 适配（参数数组 `exec`、逻辑别名映射如 `openssh`、包名正则校验、`sshd -t` 防失联校验、默认 `dry_run=true`、`pacman` 禁止部分升级）。
+  - `shell_exec` 带超时（默认 30s / 上限 300s）与输出脱敏截断保护；`shell_reboot` 强制 `confirm=true` 并延迟重启以先返回响应。
+  - 安装脚本自动探测 `system`（root）/ `user`（non-root），提示是否需要 `moshiro-ops-helper`。
+- **90 天分钟级再审计存储与统一时间线（`backend/internal/metrics/ops_audit.go`、`backend/internal/console/mcp_remote_ops.go`）**：
+  - 新增 `node_ops_events`、`node_auth_minutely`、`node_drift_events`（端口/服务/配置文件 SHA-256 哈希仅存 diff）、`node_kernel_events` 与 `node_pkg_inventory` 五张表（保留 90 天并纳入 `Prune()`）。
+  - 新增 12 个 MCP 工具：`ops_capabilities`、`ops_pkg_check`、`ops_pkg_upgrade`、`ops_reboot_status`、`shell_reboot`、`shell_exec`、`ops_history`、`auth_audit_series`、`drift_history`、`kernel_events_history`、`pkg_inventory_history`、`node_audit_timeline`。
+- **Rootless Helper 模板（`deploy/ops/`）**：
+  - 提供零依赖 POSIX `sh` 版 `moshiro-ops-helper`、`moshiro-agent.sudoers` 示例、rootless 容器 Unix Socket 桥接（`moshiro-ops-socket.py` + `moshiro-ops-helper.service`）及说明文档。
+
+### 修复
+
+- **修复 `metrics.Store.Open()` 立即异步执行 `pruneLoop` 导致的测试竞态**：改为启动后延迟 15s 执行首次后台清理（后续保持每小时一次），消除 `TestSummarizeNodeDayAndListDeleteDays` 等测试偶发失败。
+
 ## [v0.7.15] - 2026-12-27
 
 > 本版本补齐健康/超售指标的 1s/3s 实时颗粒度（轻量 `/proc` 指标按秒采集、微基准沿用周期缓存），修复短窗口回退分钟粒度、强行覆盖步长导致误切「无数据」以及零值字段被 `omitempty` 丢弃的问题。

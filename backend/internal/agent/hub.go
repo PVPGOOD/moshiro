@@ -129,6 +129,7 @@ type Hub struct {
 	procWaiters      map[string]chan metrics.ProcSnapshot
 	hostWaiters      map[string]chan HostSnapshot
 	healthWaiters    map[string]chan HostHealth
+	opsWaiters       map[string]chan json.RawMessage
 	runningTasks     map[int64]bool
 	runningDiagTasks map[int64]bool
 
@@ -150,6 +151,7 @@ func NewHub(svc *Service, isUpdatePaused func() bool) *Hub {
 		procWaiters:      make(map[string]chan metrics.ProcSnapshot),
 		hostWaiters:      make(map[string]chan HostSnapshot),
 		healthWaiters:    make(map[string]chan HostHealth),
+		opsWaiters:       make(map[string]chan json.RawMessage),
 		runningTasks:     make(map[int64]bool),
 		runningDiagTasks: make(map[int64]bool),
 		displaySubs:      make(map[chan struct{}]struct{}),
@@ -1300,6 +1302,33 @@ func (h *Hub) HandleConnect(w http.ResponseWriter, r *http.Request) {
 						}
 					}
 				}
+			}
+		case "ops.audit_batch":
+			var batch OpsAuditBatch
+			if json.Unmarshal(env.Payload, &batch) == nil {
+				if ms := h.svc.Metrics(); ms != nil {
+					if len(batch.AuthMinutes) > 0 {
+						_ = ms.RecordAuthMinutes(r.Context(), node.ID, batch.AuthMinutes)
+					}
+					if len(batch.DriftEvents) > 0 {
+						_ = ms.RecordDriftEvents(r.Context(), node.ID, batch.DriftEvents)
+					}
+					if len(batch.KernelEvents) > 0 {
+						_ = ms.RecordKernelEvents(r.Context(), node.ID, batch.KernelEvents)
+					}
+					if batch.PkgInventory != nil {
+						inv := *batch.PkgInventory
+						inv.NodeID = node.ID
+						_ = ms.RecordPkgInventory(r.Context(), inv)
+					}
+				}
+			}
+		case "ops.capabilities.result", "ops.pkg_check.result", "ops.pkg_upgrade.result", "shell.exec.result", "shell.reboot.result":
+			var meta struct {
+				RequestID string `json:"request_id"`
+			}
+			if json.Unmarshal(env.Payload, &meta) == nil && meta.RequestID != "" {
+				h.deliverOpsResult(meta.RequestID, env.Payload)
 			}
 		}
 	}

@@ -223,4 +223,5 @@ func (c *Console) registerMCPOpsTools(srv *mcp.Server) {
 	c.registerMCPAccountingTools(srv)
 	c.registerMCPStorageTools(srv)
 	c.registerMCPAuditTrafficTools(srv)
+	c.registerMCPRemoteOpsTools(srv)
 }

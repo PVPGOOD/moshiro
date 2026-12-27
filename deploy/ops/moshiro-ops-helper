@@ -1,0 +1,206 @@
+#!/bin/sh
+# Minimal privileged ops helper for rootless moshiro-agent installs.
+# Strictly accepts allowlisted subcommands and validated package names (no arbitrary shell).
+set -eu
+
+ACTION="${1:-}"
+[ -n "$ACTION" ] || { echo '{"ok":false,"exit_code":-1,"error":"missing action"}'; exit 1; }
+shift || true
+
+SEC_ONLY=0
+DRY_RUN=0
+DELAY=5
+PKGS=""
+
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    --security-only) SEC_ONLY=1; shift ;;
+    --dry-run) DRY_RUN=1; shift ;;
+    --delay=*) DELAY="${1#--delay=}"; shift ;;
+    --) shift; PKGS="$*"; break ;;
+    *) echo '{"ok":false,"exit_code":-1,"error":"unexpected argument"}'; exit 1 ;;
+  esac
+done
+
+case "$DELAY" in
+  ''|*[!0-9]*) DELAY=5 ;;
+esac
+
+# Validate every package name strictly to prevent option injection or metacharacters.
+for p in $PKGS; do
+  if ! printf '%s\n' "$p" | grep -Eq '^[a-zA-Z0-9][a-zA-Z0-9.+:_-]{0,127}$'; then
+    printf '{"ok":false,"exit_code":-1,"error":"invalid package name: %s"}\n' "$p"
+    exit 1
+  fi
+done
+
+detect_pm() {
+  for bin in apt-get apk dnf yum zypper pacman opkg; do
+    if command -v "$bin" >/dev/null 2>&1; then
+      case "$bin" in
+        apt-get) echo apt ;;
+        *) echo "$bin" ;;
+      esac
+      return
+    fi
+  done
+  echo none
+}
+
+PM="$(detect_pm)"
+json_escape() {
+  printf '%s' "$1" | sed 's/\\/\\\\/g; s/"/\\"/g; s/\r//g' | awk '{printf "%s%s", (NR>1?"\\n":""), $0}'
+}
+
+reboot_req="false"
+[ -f /var/run/reboot-required ] && reboot_req="true"
+
+if [ "$ACTION" = "reboot" ]; then
+  if command -v systemd-run >/dev/null 2>&1; then
+    systemd-run --on-active="${DELAY}s" systemctl reboot >/dev/null 2>&1 || (sleep "$DELAY" && systemctl reboot) &
+  elif command -v shutdown >/dev/null 2>&1; then
+    (sleep "$DELAY" && shutdown -r now) >/dev/null 2>&1 &
+  else
+    (sleep "$DELAY" && reboot) >/dev/null 2>&1 &
+  fi
+  printf '{"ok":true,"scheduled":true,"delay_sec":%s,"message":"reboot scheduled in %ss"}\n' "$DELAY" "$DELAY"
+  exit 0
+fi
+
+OUT_FILE="$(mktemp)"
+ERR_FILE="$(mktemp)"
+trap 'rm -f "$OUT_FILE" "$ERR_FILE"' EXIT
+
+CODE=0
+case "$ACTION" in
+  pkg_check)
+    DRY_RUN=1
+    case "$PM" in
+      apt)
+        DEBIAN_FRONTEND=noninteractive apt-get update -qq >/dev/null 2>&1 || true
+        DEBIAN_FRONTEND=noninteractive LC_ALL=C apt-get -s upgrade >"$OUT_FILE" 2>"$ERR_FILE" || CODE=$?
+        ;;
+      apk)
+        apk update >/dev/null 2>&1 || true
+        apk version -l '<' >"$OUT_FILE" 2>"$ERR_FILE" || CODE=$?
+        ;;
+      dnf|yum)
+        if [ "$SEC_ONLY" = "1" ]; then
+          LC_ALL=C "$PM" check-update --security $PKGS >"$OUT_FILE" 2>"$ERR_FILE" || CODE=$?
+        else
+          LC_ALL=C "$PM" check-update $PKGS >"$OUT_FILE" 2>"$ERR_FILE" || CODE=$?
+        fi
+        [ "$CODE" = "100" ] && CODE=0
+        ;;
+      zypper)
+        zypper --non-interactive refresh >/dev/null 2>&1 || true
+        if [ "$SEC_ONLY" = "1" ]; then
+          zypper --non-interactive list-patches --category security >"$OUT_FILE" 2>"$ERR_FILE" || CODE=$?
+        else
+          zypper --non-interactive list-updates >"$OUT_FILE" 2>"$ERR_FILE" || CODE=$?
+        fi
+        ;;
+      pacman)
+        if command -v checkupdates >/dev/null 2>&1; then
+          checkupdates >"$OUT_FILE" 2>"$ERR_FILE" || CODE=$?
+          [ "$CODE" = "2" ] && CODE=0
+        else
+          echo "checkupdates not installed" >"$ERR_FILE"
+          CODE=1
+        fi
+        ;;
+      opkg)
+        opkg update >/dev/null 2>&1 || true
+        opkg list-upgradable >"$OUT_FILE" 2>"$ERR_FILE" || CODE=$?
+        ;;
+      *)
+        echo "unsupported package manager: $PM" >"$ERR_FILE"
+        CODE=1
+        ;;
+    esac
+    ;;
+  pkg_upgrade)
+    if [ "$DRY_RUN" = "1" ]; then
+      "$0" pkg_check $([ "$SEC_ONLY" = "1" ] && echo --security-only) $([ -n "$PKGS" ] && echo -- $PKGS)
+      exit $?
+    fi
+    case "$PM" in
+      apt)
+        DEBIAN_FRONTEND=noninteractive apt-get update -qq >/dev/null 2>&1 || true
+        if [ -n "$PKGS" ]; then
+          DEBIAN_FRONTEND=noninteractive LC_ALL=C apt-get install --only-upgrade -y -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold $PKGS >"$OUT_FILE" 2>"$ERR_FILE" || CODE=$?
+        elif [ "$SEC_ONLY" = "1" ] && command -v unattended-upgrade >/dev/null 2>&1; then
+          DEBIAN_FRONTEND=noninteractive LC_ALL=C unattended-upgrade -v >"$OUT_FILE" 2>"$ERR_FILE" || CODE=$?
+        else
+          DEBIAN_FRONTEND=noninteractive LC_ALL=C apt-get upgrade -y -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold >"$OUT_FILE" 2>"$ERR_FILE" || CODE=$?
+        fi
+        ;;
+      apk)
+        apk update >/dev/null 2>&1 || true
+        apk upgrade --no-cache $PKGS >"$OUT_FILE" 2>"$ERR_FILE" || CODE=$?
+        ;;
+      dnf|yum)
+        if [ "$SEC_ONLY" = "1" ] && [ -z "$PKGS" ]; then
+          LC_ALL=C "$PM" upgrade -y --security >"$OUT_FILE" 2>"$ERR_FILE" || CODE=$?
+        else
+          LC_ALL=C "$PM" upgrade -y $PKGS >"$OUT_FILE" 2>"$ERR_FILE" || CODE=$?
+        fi
+        ;;
+      zypper)
+        zypper --non-interactive refresh >/dev/null 2>&1 || true
+        if [ "$SEC_ONLY" = "1" ] && [ -z "$PKGS" ]; then
+          zypper --non-interactive patch --category security >"$OUT_FILE" 2>"$ERR_FILE" || CODE=$?
+        else
+          zypper --non-interactive update $PKGS >"$OUT_FILE" 2>"$ERR_FILE" || CODE=$?
+        fi
+        ;;
+      pacman)
+        if [ -n "$PKGS" ]; then
+          echo "partial upgrade disabled on pacman" >"$ERR_FILE"
+          CODE=1
+        else
+          pacman -Syu --noconfirm >"$OUT_FILE" 2>"$ERR_FILE" || CODE=$?
+        fi
+        ;;
+      opkg)
+        if [ -z "$PKGS" ]; then
+          echo "opkg requires explicit packages" >"$ERR_FILE"
+          CODE=1
+        else
+          opkg update >/dev/null 2>&1 || true
+          opkg upgrade $PKGS >"$OUT_FILE" 2>"$ERR_FILE" || CODE=$?
+        fi
+        ;;
+      *)
+        echo "unsupported package manager: $PM" >"$ERR_FILE"
+        CODE=1
+        ;;
+    esac
+    # Safety check before reloading sshd if openssh was targeted.
+    if [ "$CODE" = "0" ] && printf '%s\n' "$PKGS" | grep -Eq '(^| )openssh(-server)?( |$)'; then
+      if command -v sshd >/dev/null 2>&1; then
+        if ! sshd -t >/dev/null 2>>"$ERR_FILE"; then
+          CODE=1
+          echo "sshd -t failed; skipped reload" >>"$ERR_FILE"
+        elif command -v systemctl >/dev/null 2>&1; then
+          systemctl reload-or-restart ssh >/dev/null 2>&1 || systemctl reload-or-restart sshd >/dev/null 2>&1 || true
+        elif command -v rc-service >/dev/null 2>&1; then
+          rc-service sshd reload >/dev/null 2>&1 || true
+        fi
+      fi
+    fi
+    ;;
+  *)
+    echo '{"ok":false,"exit_code":-1,"error":"unsupported action"}'
+    exit 1
+    ;;
+esac
+
+[ -f /var/run/reboot-required ] && reboot_req="true"
+OUT_TAIL="$(tail -c 8192 "$OUT_FILE" 2>/dev/null || true)"
+ERR_TAIL="$(tail -c 4096 "$ERR_FILE" 2>/dev/null || true)"
+OK="false"
+[ "$CODE" = "0" ] && OK="true"
+printf '{"ok":%s,"pkg_manager":"%s","dry_run":%s,"exit_code":%s,"reboot_required":%s,"stdout_tail":"%s","stderr_tail":"%s"}\n' \
+  "$OK" "$PM" "$([ "$DRY_RUN" = "1" ] && echo true || echo false)" "$CODE" "$reboot_req" \
+  "$(json_escape "$OUT_TAIL")" "$(json_escape "$ERR_TAIL")"

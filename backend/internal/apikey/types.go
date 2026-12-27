@@ -16,6 +16,10 @@ const (
 	ScopeAccountingWrite = "accounting:write"
 	ScopeStorageRead     = "storage:read"
 	ScopeStorageWrite    = "storage:write"
+	ScopeOpsRead         = "ops:read"
+	ScopeOpsPatch        = "ops:patch"
+	ScopeShellReboot     = "shell:reboot"
+	ScopeShellExec       = "shell:exec"
 
 	PresetReadonly = "readonly"
 	PresetAll      = "all"
@@ -53,13 +57,20 @@ func ScopeOptions() []ScopeOption {
 		{Code: ScopeAccountingWrite, Label: "修改流量配额与重置统计", Group: "accounting", GroupLabel: "流量核算", ReadOnly: false},
 		{Code: ScopeStorageRead, Label: "查看磁盘占用与迁移检查", Group: "storage", GroupLabel: "存储与迁移", ReadOnly: true},
 		{Code: ScopeStorageWrite, Label: "执行清理、压缩与迁移", Group: "storage", GroupLabel: "存储与迁移", ReadOnly: false},
+		{Code: ScopeOpsRead, Label: "节点能力、补丁与审计时间线", Group: "node_ops", GroupLabel: "节点运维与审计", ReadOnly: true},
+		{Code: ScopeOpsPatch, Label: "执行受控软件包安全更新", Group: "node_ops", GroupLabel: "节点运维与审计", ReadOnly: false},
+		{Code: ScopeShellReboot, Label: "重启节点主机", Group: "node_ops", GroupLabel: "节点运维与审计", ReadOnly: false},
+		{Code: ScopeShellExec, Label: "执行任意 Shell 指令（高危）", Group: "node_ops", GroupLabel: "节点运维与审计", ReadOnly: false},
 	}
 }
 
 func PresetOptions() []PresetOption {
 	var readonly, all []string
 	for _, s := range ScopeOptions() {
-		all = append(all, s.Code)
+		// Keep high-risk shell scopes opt-in only (excluded from "all" preset unless explicitly checked).
+		if s.Code != ScopeShellExec && s.Code != ScopeShellReboot {
+			all = append(all, s.Code)
+		}
 		if s.ReadOnly {
 			readonly = append(readonly, s.Code)
 		}
