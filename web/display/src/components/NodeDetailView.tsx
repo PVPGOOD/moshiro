@@ -49,6 +49,13 @@ type LiveSample = {
   proc?: number
   rxBps: number
   txBps: number
+  cpuStealPct?: number
+  cpuSchedP99Us?: number
+  memLatNS?: number
+  diskAwaitMS?: number
+  diskUtilPct?: number
+  diskFsyncMS?: number
+  oversellScore?: number
 }
 
 type HealthSubTab = 'overview' | 'cpu' | 'memory' | 'disk'
@@ -166,6 +173,13 @@ export function NodeDetailView({
           proc: tk.proc,
           rxBps: tk.rx ?? 0,
           txBps: tk.tx ?? 0,
+          cpuStealPct: tk.cpu_steal_pct,
+          cpuSchedP99Us: tk.cpu_sched_p99_us,
+          memLatNS: tk.mem_lat_ns,
+          diskAwaitMS: tk.disk_await_ms,
+          diskUtilPct: tk.disk_util_pct,
+          diskFsyncMS: tk.disk_fsync_ms,
+          oversellScore: tk.oversell_score,
         })
       }
     } else {
@@ -179,6 +193,13 @@ export function NodeDetailView({
           proc: t.process_count,
           rxBps: t.net_rx_bytes_per_sec ?? 0,
           txBps: t.net_tx_bytes_per_sec ?? 0,
+          cpuStealPct: t.health?.cpu_steal_pct,
+          cpuSchedP99Us: t.health?.cpu_sched_p99_us,
+          memLatNS: t.health?.mem_lat_ns,
+          diskAwaitMS: t.health?.disk_await_ms,
+          diskUtilPct: t.health?.disk_util_pct,
+          diskFsyncMS: t.health?.disk_fsync_ms,
+          oversellScore: t.health?.oversell_score,
         })
       }
     }
@@ -219,9 +240,10 @@ export function NodeDetailView({
   // Blend persisted backend history with newly arrived SSE samples for short live windows (<= 30m).
   const isLiveTail = timeSelection.mode === 'recent' && timeSelection.windowSec <= 1800
 
-  const { activeRange, activeStepSec, series } = useMemo(() => {
+  const { activeRange, activeStepSec, activeHealthStepSec, series } = useMemo(() => {
     const backendPts = history?.points ?? []
     const backendStep = history?.step_sec ?? 60
+    const backendHealthStep = history?.health_step_sec ?? Math.max(backendStep, 60)
 
     const cpu: SeriesPoint[] = []
     const mem: SeriesPoint[] = []
@@ -236,15 +258,23 @@ export function NodeDetailView({
     const diskUtil: SeriesPoint[] = []
     const oversell: SeriesPoint[] = []
 
+    let lastHealthTS = 0
     for (const hp of history?.health ?? []) {
-      if (hp.cpu_steal_avg !== undefined) steal.push({ ts: hp.ts, avg: hp.cpu_steal_avg, max: hp.cpu_steal_max })
-      if (hp.cpu_sched_p99_us_avg !== undefined) sched.push({ ts: hp.ts, avg: Number((hp.cpu_sched_p99_us_avg / 1000).toFixed(2)), max: hp.cpu_sched_p99_us_max !== undefined ? Number((hp.cpu_sched_p99_us_max / 1000).toFixed(2)) : undefined })
+      if (hp.ts > lastHealthTS) lastHealthTS = hp.ts
+      steal.push({ ts: hp.ts, avg: hp.cpu_steal_avg ?? 0, max: hp.cpu_steal_max })
+      if (hp.cpu_sched_p99_us_avg !== undefined && hp.cpu_sched_p99_us_avg > 0) {
+        sched.push({
+          ts: hp.ts,
+          avg: Number((hp.cpu_sched_p99_us_avg / 1000).toFixed(2)),
+          max: hp.cpu_sched_p99_us_max !== undefined ? Number((hp.cpu_sched_p99_us_max / 1000).toFixed(2)) : undefined,
+        })
+      }
       if (hp.mem_lat_ns_avg !== undefined && hp.mem_lat_ns_avg > 0) memLat.push({ ts: hp.ts, avg: hp.mem_lat_ns_avg, max: hp.mem_lat_ns_max })
       if (hp.disk_fsync_ms_avg !== undefined || hp.disk_await_ms_avg !== undefined) {
         diskLat.push({ ts: hp.ts, avg: hp.disk_fsync_ms_avg ?? hp.disk_await_ms_avg ?? 0, max: hp.disk_fsync_ms_max ?? hp.disk_await_ms_max })
       }
-      if (hp.disk_await_ms_avg !== undefined) diskAwait.push({ ts: hp.ts, avg: hp.disk_await_ms_avg, max: hp.disk_await_ms_max })
-      if (hp.disk_util_pct_avg !== undefined) diskUtil.push({ ts: hp.ts, avg: hp.disk_util_pct_avg })
+      diskAwait.push({ ts: hp.ts, avg: hp.disk_await_ms_avg ?? 0, max: hp.disk_await_ms_max })
+      diskUtil.push({ ts: hp.ts, avg: hp.disk_util_pct_avg ?? 0 })
       oversell.push({ ts: hp.ts, avg: hp.oversell_score_avg, max: hp.oversell_score_max })
     }
 
@@ -267,43 +297,65 @@ export function NodeDetailView({
     }
 
     let range = resolvedRange
+    // Trust actual backend granularity so 60s/10s points are never falsely sliced into "无数据" gaps.
     let step = backendStep
+    let healthStep = backendHealthStep
 
     if (isLiveTail && timeSelection.mode === 'recent') {
       const latestLiveTS = liveSamples.length > 0 ? liveSamples[liveSamples.length - 1].ts : 0
-      const nowSec = Math.max(latestLiveTS, lastTS, Math.floor(Date.now() / 1000))
+      const nowSec = Math.max(latestLiveTS, lastTS, lastHealthTS, Math.floor(Date.now() / 1000))
       const fromTS = nowSec - timeSelection.windowSec
       range = { from: fromTS, to: nowSec }
-      if (timeSelection.windowSec <= 90) step = 1
-      else if (timeSelection.windowSec <= 300) step = 3
+      if (backendPts.length === 0 && liveSamples.length > 0) {
+        step = timeSelection.windowSec <= 90 ? 1 : 3
+      }
+      if ((history?.health?.length ?? 0) === 0 && liveSamples.some(s => s.oversellScore !== undefined)) {
+        healthStep = timeSelection.windowSec <= 90 ? 1 : 3
+      }
 
       // Append live SSE samples strictly newer than persisted backend points (or use them when backend is warming up).
       for (const s of liveSamples) {
-        if (s.ts < fromTS || s.ts <= lastTS) continue
-        if (s.cpu !== undefined) cpu.push({ ts: s.ts, avg: s.cpu })
-        if (s.mem !== undefined) mem.push({ ts: s.ts, avg: s.mem })
-        if (s.disk !== undefined) disk.push({ ts: s.ts, avg: s.disk })
-        net.push({ ts: s.ts, rxBps: s.rxBps, txBps: s.txBps })
-        if (s.proc !== undefined) proc.push({ ts: s.ts, avg: s.proc })
+        if (s.ts < fromTS) continue
+        if (s.ts > lastTS) {
+          if (s.cpu !== undefined) cpu.push({ ts: s.ts, avg: s.cpu })
+          if (s.mem !== undefined) mem.push({ ts: s.ts, avg: s.mem })
+          if (s.disk !== undefined) disk.push({ ts: s.ts, avg: s.disk })
+          net.push({ ts: s.ts, rxBps: s.rxBps, txBps: s.txBps })
+          if (s.proc !== undefined) proc.push({ ts: s.ts, avg: s.proc })
+        }
+        if (s.ts > lastHealthTS && (s.oversellScore !== undefined || s.cpuStealPct !== undefined || s.diskAwaitMS !== undefined)) {
+          if (s.cpuStealPct !== undefined) steal.push({ ts: s.ts, avg: s.cpuStealPct })
+          if (s.cpuSchedP99Us !== undefined && s.cpuSchedP99Us > 0) {
+            sched.push({ ts: s.ts, avg: Number((s.cpuSchedP99Us / 1000).toFixed(2)) })
+          }
+          if (s.memLatNS !== undefined && s.memLatNS > 0) memLat.push({ ts: s.ts, avg: s.memLatNS })
+          if (s.diskFsyncMS !== undefined || s.diskAwaitMS !== undefined) {
+            diskLat.push({ ts: s.ts, avg: s.diskFsyncMS ?? s.diskAwaitMS ?? 0 })
+          }
+          if (s.diskAwaitMS !== undefined) diskAwait.push({ ts: s.ts, avg: s.diskAwaitMS })
+          if (s.diskUtilPct !== undefined) diskUtil.push({ ts: s.ts, avg: s.diskUtilPct })
+          if (s.oversellScore !== undefined) oversell.push({ ts: s.ts, avg: s.oversellScore })
+        }
       }
     }
 
     return {
       activeRange: range,
       activeStepSec: step,
+      activeHealthStepSec: healthStep,
       series: {
         cpu: cpu.filter(p => p.ts >= range.from - step && p.ts <= range.to + 5),
         mem: mem.filter(p => p.ts >= range.from - step && p.ts <= range.to + 5),
         disk: disk.filter(p => p.ts >= range.from - step && p.ts <= range.to + 5),
         net: net.filter(p => p.ts >= range.from - step && p.ts <= range.to + 5),
         proc: proc.filter(p => p.ts >= range.from - step && p.ts <= range.to + 5),
-        steal: steal.filter(p => p.ts >= range.from - step && p.ts <= range.to + 5),
-        sched: sched.filter(p => p.ts >= range.from - step && p.ts <= range.to + 5),
-        memLat: memLat.filter(p => p.ts >= range.from - step && p.ts <= range.to + 5),
-        diskLat: diskLat.filter(p => p.ts >= range.from - step && p.ts <= range.to + 5),
-        diskAwait: diskAwait.filter(p => p.ts >= range.from - step && p.ts <= range.to + 5),
-        diskUtil: diskUtil.filter(p => p.ts >= range.from - step && p.ts <= range.to + 5),
-        oversell: oversell.filter(p => p.ts >= range.from - step && p.ts <= range.to + 5),
+        steal: steal.filter(p => p.ts >= range.from - healthStep && p.ts <= range.to + 5),
+        sched: sched.filter(p => p.ts >= range.from - healthStep && p.ts <= range.to + 5),
+        memLat: memLat.filter(p => p.ts >= range.from - healthStep && p.ts <= range.to + 5),
+        diskLat: diskLat.filter(p => p.ts >= range.from - healthStep && p.ts <= range.to + 5),
+        diskAwait: diskAwait.filter(p => p.ts >= range.from - healthStep && p.ts <= range.to + 5),
+        diskUtil: diskUtil.filter(p => p.ts >= range.from - healthStep && p.ts <= range.to + 5),
+        oversell: oversell.filter(p => p.ts >= range.from - healthStep && p.ts <= range.to + 5),
       },
     }
   }, [history, liveSamples, isLiveTail, timeSelection, resolvedRange])
@@ -508,24 +560,24 @@ export function NodeDetailView({
                       {healthTab === 'overview' && (
                         <div className="health-chart-grid">
                           <div className="health-chart-cell">
-                            <TelemetryChart title="超售与争抢评分" icon="radar" unit="" points={series.oversell} range={activeRange} stepSec={activeStepSec} color="#7a5311" fixedMax={100} />
+                            <TelemetryChart title="超售与争抢评分" icon="radar" unit="" points={series.oversell} range={activeRange} stepSec={activeHealthStepSec} color="#7a5311" fixedMax={100} />
                           </div>
                           <div className="health-chart-cell">
-                            <TelemetryChart title="CPU 调度唤醒 P99" icon="schedule" unit=" ms" points={series.sched} range={activeRange} stepSec={activeStepSec} color="#262626" />
+                            <TelemetryChart title="CPU 调度唤醒 P99" icon="schedule" unit=" ms" points={series.sched} range={activeRange} stepSec={activeHealthStepSec} color="#262626" />
                           </div>
                           <div className="health-chart-cell">
-                            <TelemetryChart title="内存随机访问延迟" icon="memory" unit=" ns" points={series.memLat} range={activeRange} stepSec={activeStepSec} color="#2d55a6" />
+                            <TelemetryChart title="内存随机访问延迟" icon="memory" unit=" ns" points={series.memLat} range={activeRange} stepSec={activeHealthStepSec} color="#2d55a6" />
                           </div>
                           <div className="health-chart-cell">
-                            <TelemetryChart title="磁盘 fsync / await" icon="storage" unit=" ms" points={series.diskLat} range={activeRange} stepSec={activeStepSec} color="#226344" />
+                            <TelemetryChart title="磁盘 fsync / await" icon="storage" unit=" ms" points={series.diskLat} range={activeRange} stepSec={activeHealthStepSec} color="#226344" />
                           </div>
                         </div>
                       )}
 
                       {healthTab === 'cpu' && (
                         <div className="health-chart-stack">
-                          <TelemetryChart title="CPU Steal 比例" icon="cpu" unit="%" points={series.steal} range={activeRange} stepSec={activeStepSec} color="#9e2a2b" />
-                          <TelemetryChart title="CPU 调度唤醒 P99 延迟" icon="schedule" unit=" ms" points={series.sched} range={activeRange} stepSec={activeStepSec} color="#262626" />
+                          <TelemetryChart title="CPU Steal 比例" icon="cpu" unit="%" points={series.steal} range={activeRange} stepSec={activeHealthStepSec} color="#9e2a2b" />
+                          <TelemetryChart title="CPU 调度唤醒 P99 延迟" icon="schedule" unit=" ms" points={series.sched} range={activeRange} stepSec={activeHealthStepSec} color="#262626" />
                           {t?.health?.cpu_model && (
                             <div className="health-detail-note mono">处理器：{t.health.cpu_model}</div>
                           )}
@@ -534,7 +586,7 @@ export function NodeDetailView({
 
                       {healthTab === 'memory' && (
                         <div className="health-chart-stack">
-                          <TelemetryChart title="内存随机访问延迟 (8 MiB 指针链)" icon="memory" unit=" ns" points={series.memLat} range={activeRange} stepSec={activeStepSec} color="#2d55a6" />
+                          <TelemetryChart title="内存随机访问延迟 (8 MiB 指针链)" icon="memory" unit=" ns" points={series.memLat} range={activeRange} stepSec={activeHealthStepSec} color="#2d55a6" />
                           {t?.health && (
                             <div className="health-summary-grid">
                               <div className="health-kv-card">
@@ -563,14 +615,14 @@ export function NodeDetailView({
                         <div className="health-chart-stack">
                           <div className="health-chart-grid">
                             <div className="health-chart-cell">
-                              <TelemetryChart title="磁盘 fsync 延迟" icon="storage" unit=" ms" points={series.diskLat} range={activeRange} stepSec={activeStepSec} color="#226344" />
+                              <TelemetryChart title="磁盘 fsync 延迟" icon="storage" unit=" ms" points={series.diskLat} range={activeRange} stepSec={activeHealthStepSec} color="#226344" />
                             </div>
                             <div className="health-chart-cell">
-                              <TelemetryChart title="队列平均等待 await" icon="schedule" unit=" ms" points={series.diskAwait} range={activeRange} stepSec={activeStepSec} color="#7a5311" />
+                              <TelemetryChart title="队列平均等待 await" icon="schedule" unit=" ms" points={series.diskAwait} range={activeRange} stepSec={activeHealthStepSec} color="#7a5311" />
                             </div>
                           </div>
                           <div className="health-chart-cell">
-                            <TelemetryChart title="磁盘繁忙度 util" icon="speed" unit="%" points={series.diskUtil} range={activeRange} stepSec={activeStepSec} color="#262626" fixedMax={100} />
+                            <TelemetryChart title="磁盘繁忙度 util" icon="speed" unit="%" points={series.diskUtil} range={activeRange} stepSec={activeHealthStepSec} color="#262626" fixedMax={100} />
                           </div>
                           {t?.health && (
                             <div className="health-summary-grid">
@@ -636,7 +688,7 @@ export function NodeDetailView({
                 selection={timeSelection}
                 onChange={onTimeSelectionChange}
                 activeDays={history?.active_days}
-                stepSec={activeStepSec}
+                stepSec={effectiveCat === 'health' ? activeHealthStepSec : activeStepSec}
                 showPeaks={effectiveCat === 'network'}
                 isLive={isLiveTail}
                 allowSeconds

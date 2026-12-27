@@ -277,17 +277,43 @@ type TelemetryTick struct {
 	ProcessCount     int     `json:"proc,omitempty"`
 	NetRxBytesPerSec uint64  `json:"rx"`
 	NetTxBytesPerSec uint64  `json:"tx"`
+	// Lightweight /proc health signals sampled every tick + carried-forward micro-bench values.
+	PSICPUSome10   float64 `json:"psi_cpu_some10,omitempty"`
+	PSIMemSome10   float64 `json:"psi_mem_some10,omitempty"`
+	PSIMemFull10   float64 `json:"psi_mem_full10,omitempty"`
+	PSIIOSome10    float64 `json:"psi_io_some10,omitempty"`
+	PSIIOFull10    float64 `json:"psi_io_full10,omitempty"`
+	MemSwapPct     float64 `json:"mem_swap_pct,omitempty"`
+	DiskReadBps    uint64  `json:"disk_read_bps,omitempty"`
+	DiskWriteBps   uint64  `json:"disk_write_bps,omitempty"`
+	DiskReadIOPS   float64 `json:"disk_read_iops,omitempty"`
+	DiskWriteIOPS  float64 `json:"disk_write_iops,omitempty"`
+	DiskAwaitMS    float64 `json:"disk_await_ms,omitempty"`
+	DiskUtilPct    float64 `json:"disk_util_pct,omitempty"`
+	CPUSchedP99    float64 `json:"cpu_sched_p99_us,omitempty"`
+	MemLatNS       float64 `json:"mem_lat_ns,omitempty"`
+	DiskReadLatMS  float64 `json:"disk_read_lat_ms,omitempty"`
+	DiskWriteLatMS float64 `json:"disk_write_lat_ms,omitempty"`
+	DiskFsyncMS    float64 `json:"disk_fsync_ms,omitempty"`
+	OversellScore  int     `json:"oversell_score,omitempty"`
 }
 
 // PublicTelemetryTick is the field-filtered 1-second tick streamed to visitors over SSE.
 type PublicTelemetryTick struct {
-	TS   int64    `json:"ts"`
-	CPU  *float64 `json:"cpu,omitempty"`
-	Mem  *float64 `json:"mem,omitempty"`
-	Disk *float64 `json:"disk,omitempty"`
-	Proc *int     `json:"proc,omitempty"`
-	Rx   *uint64  `json:"rx,omitempty"`
-	Tx   *uint64  `json:"tx,omitempty"`
+	TS            int64    `json:"ts"`
+	CPU           *float64 `json:"cpu,omitempty"`
+	Mem           *float64 `json:"mem,omitempty"`
+	Disk          *float64 `json:"disk,omitempty"`
+	Proc          *int     `json:"proc,omitempty"`
+	Rx            *uint64  `json:"rx,omitempty"`
+	Tx            *uint64  `json:"tx,omitempty"`
+	CPUStealPct   *float64 `json:"cpu_steal_pct,omitempty"`
+	CPUSchedP99   *float64 `json:"cpu_sched_p99_us,omitempty"`
+	MemLatNS      *float64 `json:"mem_lat_ns,omitempty"`
+	DiskAwaitMS   *float64 `json:"disk_await_ms,omitempty"`
+	DiskUtilPct   *float64 `json:"disk_util_pct,omitempty"`
+	DiskFsyncMS   *float64 `json:"disk_fsync_ms,omitempty"`
+	OversellScore *int     `json:"oversell_score,omitempty"`
 }
 
 // Telemetry holds host and agent runtime resource metrics reported on heartbeat.
@@ -580,6 +606,28 @@ func FilterPublicTelemetry(t *Telemetry, fields DisplayTelemetryFields) *PublicT
 			if fields.Network {
 				rx, tx := tk.NetRxBytesPerSec, tk.NetTxBytesPerSec
 				pt.Rx, pt.Tx = &rx, &tx
+			}
+			if fields.Health {
+				steal := tk.CPUStealPct
+				awaitMS := tk.DiskAwaitMS
+				util := tk.DiskUtilPct
+				score := tk.OversellScore
+				pt.CPUStealPct = &steal
+				pt.DiskAwaitMS = &awaitMS
+				pt.DiskUtilPct = &util
+				pt.OversellScore = &score
+				if tk.CPUSchedP99 > 0 {
+					v := tk.CPUSchedP99
+					pt.CPUSchedP99 = &v
+				}
+				if tk.MemLatNS > 0 {
+					v := tk.MemLatNS
+					pt.MemLatNS = &v
+				}
+				if tk.DiskFsyncMS > 0 {
+					v := tk.DiskFsyncMS
+					pt.DiskFsyncMS = &v
+				}
 			}
 			ticks = append(ticks, pt)
 		}

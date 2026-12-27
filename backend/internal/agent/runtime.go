@@ -78,6 +78,7 @@ func (s *Service) RecordHello(ctx context.Context, id int64, p HelloPayload) err
 			hs.OversellLevel = ev.Level
 			if s.metrics != nil {
 				_ = s.metrics.RecordHealthSample(ctx, hs)
+				_ = s.metrics.RecordHealthRawBatch(ctx, []metrics.HealthSample{hs})
 			}
 		}
 		if b, err := json.Marshal(p.Telemetry); err == nil {
@@ -206,13 +207,15 @@ func (s *Service) RecordHeartbeatPayload(ctx context.Context, id int64, p Heartb
 			if len(batch) > 10 {
 				batch = batch[len(batch)-10:]
 			}
-			p.Telemetry.RecentTicks = batch
 			if s.metrics != nil {
 				samples := make([]metrics.TelemetrySample, 0, len(batch))
-				for _, tk := range batch {
+				healthRaw := make([]metrics.HealthSample, 0, len(batch))
+				for i := range batch {
+					tk := &batch[i]
 					ts := tk.TS
 					if ts <= 0 {
 						ts = time.Now().UTC().Unix()
+						tk.TS = ts
 					}
 					samples = append(samples, metrics.TelemetrySample{
 						NodeID:           id,
@@ -230,8 +233,79 @@ func (s *Service) RecordHeartbeatPayload(ctx context.Context, id int64, p Heartb
 						NetRxBytesPerSec: tk.NetRxBytesPerSec,
 						NetTxBytesPerSec: tk.NetTxBytesPerSec,
 					})
+					hasHealthTick := tk.CPUStealPct > 0 || tk.CPUIOWaitPct > 0 ||
+						tk.PSICPUSome10 > 0 || tk.PSIMemSome10 > 0 || tk.PSIIOSome10 > 0 ||
+						tk.DiskReadBps > 0 || tk.DiskWriteBps > 0 || tk.DiskReadIOPS > 0 || tk.DiskWriteIOPS > 0 ||
+						tk.DiskAwaitMS > 0 || tk.DiskUtilPct > 0 ||
+						tk.CPUSchedP99 > 0 || tk.MemLatNS > 0 || tk.DiskFsyncMS > 0 ||
+						p.Telemetry.Health != nil
+					if hasHealthTick {
+						hs := metrics.HealthSample{
+							NodeID:         id,
+							TS:             ts,
+							CPUStealPct:    tk.CPUStealPct,
+							CPUIOWaitPct:   tk.CPUIOWaitPct,
+							CPUSchedP99:    tk.CPUSchedP99,
+							PSICPUSome10:   tk.PSICPUSome10,
+							PSIMemSome10:   tk.PSIMemSome10,
+							PSIMemFull10:   tk.PSIMemFull10,
+							PSIIOSome10:    tk.PSIIOSome10,
+							PSIIOFull10:    tk.PSIIOFull10,
+							MemLatNS:       tk.MemLatNS,
+							MemSwapPct:     tk.MemSwapPct,
+							DiskReadBps:    tk.DiskReadBps,
+							DiskWriteBps:   tk.DiskWriteBps,
+							DiskReadIOPS:   tk.DiskReadIOPS,
+							DiskWriteIOPS:  tk.DiskWriteIOPS,
+							DiskAwaitMS:    tk.DiskAwaitMS,
+							DiskUtilPct:    tk.DiskUtilPct,
+							DiskReadLatMS:  tk.DiskReadLatMS,
+							DiskWriteLatMS: tk.DiskWriteLatMS,
+							DiskFsyncMS:    tk.DiskFsyncMS,
+						}
+						// Carry forward latest snapshot health values when an older agent sends ticks without health fields.
+						if p.Telemetry.Health != nil && tk.CPUSchedP99 == 0 && tk.MemLatNS == 0 && tk.DiskFsyncMS == 0 &&
+							tk.PSICPUSome10 == 0 && tk.PSIMemSome10 == 0 && tk.PSIIOSome10 == 0 &&
+							tk.DiskReadBps == 0 && tk.DiskWriteBps == 0 && tk.DiskAwaitMS == 0 && tk.DiskUtilPct == 0 {
+							fb := p.Telemetry.Health.ToSample(id, ts)
+							hs.CPUSchedJitter = fb.CPUSchedJitter
+							hs.CPUSchedP99 = fb.CPUSchedP99
+							hs.PSICPUSome10 = fb.PSICPUSome10
+							hs.PSIMemSome10 = fb.PSIMemSome10
+							hs.PSIMemFull10 = fb.PSIMemFull10
+							hs.PSIIOSome10 = fb.PSIIOSome10
+							hs.PSIIOFull10 = fb.PSIIOFull10
+							hs.MemLatNS = fb.MemLatNS
+							hs.MemSwapPct = fb.MemSwapPct
+							hs.MemPgMajFaultPS = fb.MemPgMajFaultPS
+							hs.MemSwapInPS = fb.MemSwapInPS
+							hs.MemSwapOutPS = fb.MemSwapOutPS
+							hs.DiskReadBps = fb.DiskReadBps
+							hs.DiskWriteBps = fb.DiskWriteBps
+							hs.DiskReadIOPS = fb.DiskReadIOPS
+							hs.DiskWriteIOPS = fb.DiskWriteIOPS
+							hs.DiskAwaitMS = fb.DiskAwaitMS
+							hs.DiskUtilPct = fb.DiskUtilPct
+							hs.DiskReadLatMS = fb.DiskReadLatMS
+							hs.DiskWriteLatMS = fb.DiskWriteLatMS
+							hs.DiskFsyncMS = fb.DiskFsyncMS
+							tk.CPUSchedP99 = hs.CPUSchedP99
+							tk.MemLatNS = hs.MemLatNS
+							tk.DiskAwaitMS = hs.DiskAwaitMS
+							tk.DiskUtilPct = hs.DiskUtilPct
+							tk.DiskFsyncMS = hs.DiskFsyncMS
+						}
+						ev := metrics.EvaluateOversell(hs)
+						hs.OversellScore = ev.Score
+						hs.OversellLevel = ev.Level
+						tk.OversellScore = ev.Score
+						healthRaw = append(healthRaw, hs)
+					}
 				}
 				_ = s.metrics.RecordTelemetryBatch(ctx, samples)
+				if len(healthRaw) > 0 {
+					_ = s.metrics.RecordHealthRawBatch(ctx, healthRaw)
+				}
 				var hostRxSum, hostTxSum int64
 				for _, tk := range batch {
 					hostRxSum += int64(tk.NetRxBytesPerSec)
@@ -246,6 +320,7 @@ func (s *Service) RecordHeartbeatPayload(ctx context.Context, id int64, p Heartb
 					})
 				}
 			}
+			p.Telemetry.RecentTicks = batch
 		} else if s.metrics != nil {
 			_ = s.metrics.RecordTelemetry(ctx, metrics.TelemetrySample{
 				NodeID:           id,
@@ -268,6 +343,9 @@ func (s *Service) RecordHeartbeatPayload(ctx context.Context, id int64, p Heartb
 			hs.OversellLevel = ev.Level
 			if s.metrics != nil {
 				_ = s.metrics.RecordHealthSample(ctx, hs)
+				if len(p.TelemetryBatch) == 0 {
+					_ = s.metrics.RecordHealthRawBatch(ctx, []metrics.HealthSample{hs})
+				}
 			}
 		}
 		if b, err := json.Marshal(p.Telemetry); err == nil {

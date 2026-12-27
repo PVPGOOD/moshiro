@@ -66,6 +66,24 @@ type Tick struct {
 	ProcessCount     int     `json:"proc,omitempty"`
 	NetRxBytesPerSec uint64  `json:"rx"`
 	NetTxBytesPerSec uint64  `json:"tx"`
+	// Lightweight /proc health signals sampled every tick (zero disk writes) + carried-forward micro-bench values.
+	PSICPUSome10   float64 `json:"psi_cpu_some10,omitempty"`
+	PSIMemSome10   float64 `json:"psi_mem_some10,omitempty"`
+	PSIMemFull10   float64 `json:"psi_mem_full10,omitempty"`
+	PSIIOSome10    float64 `json:"psi_io_some10,omitempty"`
+	PSIIOFull10    float64 `json:"psi_io_full10,omitempty"`
+	MemSwapPct     float64 `json:"mem_swap_pct,omitempty"`
+	DiskReadBps    uint64  `json:"disk_read_bps,omitempty"`
+	DiskWriteBps   uint64  `json:"disk_write_bps,omitempty"`
+	DiskReadIOPS   float64 `json:"disk_read_iops,omitempty"`
+	DiskWriteIOPS  float64 `json:"disk_write_iops,omitempty"`
+	DiskAwaitMS    float64 `json:"disk_await_ms,omitempty"`
+	DiskUtilPct    float64 `json:"disk_util_pct,omitempty"`
+	CPUSchedP99    float64 `json:"cpu_sched_p99_us,omitempty"`
+	MemLatNS       float64 `json:"mem_lat_ns,omitempty"`
+	DiskReadLatMS  float64 `json:"disk_read_lat_ms,omitempty"`
+	DiskWriteLatMS float64 `json:"disk_write_lat_ms,omitempty"`
+	DiskFsyncMS    float64 `json:"disk_fsync_ms,omitempty"`
 }
 
 // Snapshot matches backend agent.Telemetry.
@@ -290,18 +308,113 @@ func (c *Collector) SetCPUFreqEnabled(enabled bool) {
 	c.mu.Unlock()
 }
 
-// CollectTick captures a lightweight 1-second sample using cached slow-changing OS fields.
+// sampleHealthProcLocked refreshes lightweight /proc health metrics (PSI, swap, vmstat, block diskstats) with zero disk writes.
+func (c *Collector) sampleHealthProcLocked() {
+	c.psiCPUSome10, c.psiMemSome10, c.psiMemFull10, c.psiIOSome10, c.psiIOFull10 = readPSI()
+	c.swapTotal, c.swapUsed = readSwapInfo()
+	c.swapPct = 0
+	if c.swapTotal > 0 {
+		c.swapPct = round1(float64(c.swapUsed) * 100.0 / float64(c.swapTotal))
+	}
+	if vm := readVMStat(); vm.valid {
+		if c.prevVM.valid {
+			dt := vm.at.Sub(c.prevVM.at).Seconds()
+			if dt >= 0.2 {
+				if vm.pgmajfault >= c.prevVM.pgmajfault {
+					c.pgMajFaultPS = round2(float64(vm.pgmajfault-c.prevVM.pgmajfault) / dt)
+				}
+				if vm.pswpin >= c.prevVM.pswpin {
+					c.swapInPS = round2(float64(vm.pswpin-c.prevVM.pswpin) / dt)
+				}
+				if vm.pswpout >= c.prevVM.pswpout {
+					c.swapOutPS = round2(float64(vm.pswpout-c.prevVM.pswpout) / dt)
+				}
+			}
+		}
+		c.prevVM = vm
+	}
+	if ds := readDiskStats(c.rootDev); ds.valid {
+		if c.prevDisk.valid {
+			dt := ds.at.Sub(c.prevDisk.at).Seconds()
+			if dt >= 0.2 {
+				dReads := uint64(0)
+				if ds.reads >= c.prevDisk.reads {
+					dReads = ds.reads - c.prevDisk.reads
+				}
+				dWrites := uint64(0)
+				if ds.writes >= c.prevDisk.writes {
+					dWrites = ds.writes - c.prevDisk.writes
+				}
+				if ds.readSec >= c.prevDisk.readSec {
+					c.diskReadBps = uint64(float64((ds.readSec-c.prevDisk.readSec)*512) / dt)
+				}
+				if ds.writeSec >= c.prevDisk.writeSec {
+					c.diskWriteBps = uint64(float64((ds.writeSec-c.prevDisk.writeSec)*512) / dt)
+				}
+				c.diskReadIOPS = round1(float64(dReads) / dt)
+				c.diskWriteIOPS = round1(float64(dWrites) / dt)
+				dOps := dReads + dWrites
+				dWaitMS := uint64(0)
+				if ds.readMS >= c.prevDisk.readMS {
+					dWaitMS += ds.readMS - c.prevDisk.readMS
+				}
+				if ds.writeMS >= c.prevDisk.writeMS {
+					dWaitMS += ds.writeMS - c.prevDisk.writeMS
+				}
+				if dOps > 0 {
+					c.diskAwaitMS = round2(float64(dWaitMS) / float64(dOps))
+				} else {
+					c.diskAwaitMS = 0
+				}
+				if ds.ioTimeMS >= c.prevDisk.ioTimeMS {
+					util := float64(ds.ioTimeMS-c.prevDisk.ioTimeMS) / (dt * 10.0)
+					if util > 100 {
+						util = 100
+					}
+					c.diskUtilPct = round1(util)
+				}
+			}
+		}
+		c.prevDisk = ds
+	}
+}
+
+func (c *Collector) populateTickHealthLocked(tk *Tick) {
+	tk.PSICPUSome10 = c.psiCPUSome10
+	tk.PSIMemSome10 = c.psiMemSome10
+	tk.PSIMemFull10 = c.psiMemFull10
+	tk.PSIIOSome10 = c.psiIOSome10
+	tk.PSIIOFull10 = c.psiIOFull10
+	tk.MemSwapPct = c.swapPct
+	tk.DiskReadBps = c.diskReadBps
+	tk.DiskWriteBps = c.diskWriteBps
+	tk.DiskReadIOPS = c.diskReadIOPS
+	tk.DiskWriteIOPS = c.diskWriteIOPS
+	tk.DiskAwaitMS = c.diskAwaitMS
+	tk.DiskUtilPct = c.diskUtilPct
+	if !c.lastBench.at.IsZero() {
+		tk.CPUSchedP99 = c.lastBench.schedP99Us
+		tk.MemLatNS = c.lastBench.memLatNS
+		tk.DiskReadLatMS = c.lastBench.diskReadLatMS
+		tk.DiskWriteLatMS = c.lastBench.diskWriteMS
+		tk.DiskFsyncMS = c.lastBench.diskFsyncMS
+	}
+}
+
+// CollectTick captures a lightweight 1-second sample using cached slow-changing OS fields
+// plus zero-write /proc health signals and carried-forward micro-benchmark latencies.
 func (c *Collector) CollectTick() Tick {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
 	now := time.Now()
 	cpuPct, memPct, _, _, rxBps, txBps, _, _ := c.sampleFastLocked(now)
+	c.sampleHealthProcLocked()
 	var freq float64
 	if c.cpuFreqOn {
 		freq = round1(readCPUFreqMHz())
 	}
-	return Tick{
+	tk := Tick{
 		TS:               now.UTC().Unix(),
 		CPUPercent:       cpuPct,
 		CPUUserPct:       c.cpuUserPct,
@@ -316,6 +429,8 @@ func (c *Collector) CollectTick() Tick {
 		NetRxBytesPerSec: rxBps,
 		NetTxBytesPerSec: txBps,
 	}
+	c.populateTickHealthLocked(&tk)
+	return tk
 }
 
 // LastDiskAwaitMS returns the latest observed block device await latency (ms).
@@ -326,7 +441,7 @@ func (c *Collector) LastDiskAwaitMS() float64 {
 	return v
 }
 
-// LastTickBreakdown copies the most recent CPU breakdown onto a Tick constructed from Collect().
+// LastTickBreakdown copies the most recent CPU breakdown and health signals onto a Tick constructed from Collect().
 func (c *Collector) LastTickBreakdown(tk *Tick) {
 	c.mu.Lock()
 	tk.CPUUserPct = c.cpuUserPct
@@ -334,6 +449,7 @@ func (c *Collector) LastTickBreakdown(tk *Tick) {
 	tk.CPUSoftIRQPct = c.cpuSoftIRQPct
 	tk.CPUIOWaitPct = c.cpuIOWaitPct
 	tk.CPUStealPct = c.cpuStealPct
+	c.populateTickHealthLocked(tk)
 	c.mu.Unlock()
 }
 
@@ -450,73 +566,7 @@ func (c *Collector) Collect() Snapshot {
 	}
 
 	// Refresh PSI, swap, vmstat, and block diskstats (all lightweight /proc reads, zero disk writes).
-	c.psiCPUSome10, c.psiMemSome10, c.psiMemFull10, c.psiIOSome10, c.psiIOFull10 = readPSI()
-	c.swapTotal, c.swapUsed = readSwapInfo()
-	c.swapPct = 0
-	if c.swapTotal > 0 {
-		c.swapPct = round1(float64(c.swapUsed) * 100.0 / float64(c.swapTotal))
-	}
-	if vm := readVMStat(); vm.valid {
-		if c.prevVM.valid {
-			dt := vm.at.Sub(c.prevVM.at).Seconds()
-			if dt >= 0.2 {
-				if vm.pgmajfault >= c.prevVM.pgmajfault {
-					c.pgMajFaultPS = round2(float64(vm.pgmajfault-c.prevVM.pgmajfault) / dt)
-				}
-				if vm.pswpin >= c.prevVM.pswpin {
-					c.swapInPS = round2(float64(vm.pswpin-c.prevVM.pswpin) / dt)
-				}
-				if vm.pswpout >= c.prevVM.pswpout {
-					c.swapOutPS = round2(float64(vm.pswpout-c.prevVM.pswpout) / dt)
-				}
-			}
-		}
-		c.prevVM = vm
-	}
-	if ds := readDiskStats(c.rootDev); ds.valid {
-		if c.prevDisk.valid {
-			dt := ds.at.Sub(c.prevDisk.at).Seconds()
-			if dt >= 0.2 {
-				dReads := uint64(0)
-				if ds.reads >= c.prevDisk.reads {
-					dReads = ds.reads - c.prevDisk.reads
-				}
-				dWrites := uint64(0)
-				if ds.writes >= c.prevDisk.writes {
-					dWrites = ds.writes - c.prevDisk.writes
-				}
-				if ds.readSec >= c.prevDisk.readSec {
-					c.diskReadBps = uint64(float64((ds.readSec-c.prevDisk.readSec)*512) / dt)
-				}
-				if ds.writeSec >= c.prevDisk.writeSec {
-					c.diskWriteBps = uint64(float64((ds.writeSec-c.prevDisk.writeSec)*512) / dt)
-				}
-				c.diskReadIOPS = round1(float64(dReads) / dt)
-				c.diskWriteIOPS = round1(float64(dWrites) / dt)
-				dOps := dReads + dWrites
-				dWaitMS := uint64(0)
-				if ds.readMS >= c.prevDisk.readMS {
-					dWaitMS += ds.readMS - c.prevDisk.readMS
-				}
-				if ds.writeMS >= c.prevDisk.writeMS {
-					dWaitMS += ds.writeMS - c.prevDisk.writeMS
-				}
-				if dOps > 0 {
-					c.diskAwaitMS = round2(float64(dWaitMS) / float64(dOps))
-				} else {
-					c.diskAwaitMS = 0
-				}
-				if ds.ioTimeMS >= c.prevDisk.ioTimeMS {
-					util := float64(ds.ioTimeMS-c.prevDisk.ioTimeMS) / (dt * 10.0)
-					if util > 100 {
-						util = 100
-					}
-					c.diskUtilPct = round1(util)
-				}
-			}
-		}
-		c.prevDisk = ds
-	}
+	c.sampleHealthProcLocked()
 	if c.healthProbeSec > 0 && (c.lastBench.at.IsZero() || now.Sub(c.lastBench.at) >= time.Duration(c.healthProbeSec)*time.Second) {
 		c.runMicroProbeLocked(now)
 	}

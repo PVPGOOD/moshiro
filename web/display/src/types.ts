@@ -14,6 +14,13 @@ export type PublicTelemetryTick = {
   proc?: number
   rx?: number
   tx?: number
+  cpu_steal_pct?: number
+  cpu_sched_p99_us?: number
+  mem_lat_ns?: number
+  disk_await_ms?: number
+  disk_util_pct?: number
+  disk_fsync_ms?: number
+  oversell_score?: number
 }
 
 export type PublicHostHealth = {
@@ -235,6 +242,7 @@ export type DiagHistoryResponse = {
   from: number
   to: number
   step_sec: number
+  health_step_sec?: number
   active_days?: string[]
   series: DiagBucket[]
   latest?: DiagDetailResult
@@ -328,6 +336,7 @@ export type NodeHistoryResponse = {
   to: number
   retention_days: number
   step_sec: number
+  health_step_sec?: number
   active_days?: string[]
   fields: { system: boolean; cpu: boolean; memory: boolean; disk: boolean; network: boolean; process: boolean; uptime: boolean; health?: boolean }
   points: TelemetryHistoryPoint[]
@@ -352,6 +361,7 @@ export type TaskHistoryResponse = {
   to: number
   retention_days: number
   step_sec: number
+  health_step_sec?: number
   active_days?: string[]
   series: ProbeSeriesBucket[]
   bulk_series?: ProbeSeriesBucket[]

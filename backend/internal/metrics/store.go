@@ -121,6 +121,36 @@ CREATE TABLE IF NOT EXISTS proc_snapshot_chunks (
 	PRIMARY KEY (node_id, chunk_ts)
 ) WITHOUT ROWID;
 
+CREATE TABLE IF NOT EXISTS node_health_raw (
+	node_id INTEGER NOT NULL,
+	ts INTEGER NOT NULL,
+	cpu_steal_pct REAL NOT NULL DEFAULT 0,
+	cpu_iowait_pct REAL NOT NULL DEFAULT 0,
+	cpu_sched_jitter_us REAL NOT NULL DEFAULT 0,
+	cpu_sched_p99_us REAL NOT NULL DEFAULT 0,
+	psi_cpu_some10 REAL NOT NULL DEFAULT 0,
+	psi_mem_some10 REAL NOT NULL DEFAULT 0,
+	psi_mem_full10 REAL NOT NULL DEFAULT 0,
+	psi_io_some10 REAL NOT NULL DEFAULT 0,
+	psi_io_full10 REAL NOT NULL DEFAULT 0,
+	mem_lat_ns REAL NOT NULL DEFAULT 0,
+	mem_swap_pct REAL NOT NULL DEFAULT 0,
+	mem_pgmajfault_ps REAL NOT NULL DEFAULT 0,
+	disk_read_bps INTEGER NOT NULL DEFAULT 0,
+	disk_write_bps INTEGER NOT NULL DEFAULT 0,
+	disk_read_iops REAL NOT NULL DEFAULT 0,
+	disk_write_iops REAL NOT NULL DEFAULT 0,
+	disk_await_ms REAL NOT NULL DEFAULT 0,
+	disk_util_pct REAL NOT NULL DEFAULT 0,
+	disk_read_lat_ms REAL NOT NULL DEFAULT 0,
+	disk_write_lat_ms REAL NOT NULL DEFAULT 0,
+	disk_fsync_ms REAL NOT NULL DEFAULT 0,
+	oversell_score INTEGER NOT NULL DEFAULT 0,
+	oversell_level TEXT NOT NULL DEFAULT 'normal',
+	PRIMARY KEY (node_id, ts)
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS idx_node_health_raw_ts ON node_health_raw(ts);
+
 CREATE TABLE IF NOT EXISTS node_health_samples (
 	node_id INTEGER NOT NULL,
 	ts INTEGER NOT NULL,
@@ -530,6 +560,7 @@ func (s *Store) Prune(ctx context.Context, now time.Time) {
 	_, _ = s.db.ExecContext(ctx, `DELETE FROM node_telemetry_hourly WHERE bucket_ts < ?`, cutoff)
 	_, _ = s.db.ExecContext(ctx, `DELETE FROM proc_snapshot_hot WHERE ts < ?`, nowUnix-procRetentionSec)
 	_, _ = s.db.ExecContext(ctx, `DELETE FROM proc_snapshot_chunks WHERE chunk_ts < ?`, truncateDay(nowUnix-procRetentionSec))
+	_, _ = s.db.ExecContext(ctx, `DELETE FROM node_health_raw WHERE ts < ?`, nowUnix-rawSec)
 	_, _ = s.db.ExecContext(ctx, `DELETE FROM node_health_samples WHERE ts < ?`, cutoff)
 	_, _ = s.db.ExecContext(ctx, `DELETE FROM node_anomaly_events WHERE ts < ?`, cutoff)
 	_, _ = s.db.ExecContext(ctx, `DELETE FROM node_traffic_minutely WHERE bucket_ts < ?`, cutoff)
