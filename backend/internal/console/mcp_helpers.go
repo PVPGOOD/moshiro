@@ -129,8 +129,18 @@ func (c *Console) resolveNodeID(ctx context.Context, args map[string]any) (int64
 
 func compactTelemetryResponse(pts []metrics.TelemetryPoint, cpu, freq, mem, disk, netF, proc bool) map[string]any {
 	cols := []string{"ts"}
+	includeBreakdown := false
 	if cpu {
+		for _, pt := range pts {
+			if pt.CPUUserAvg != nil || pt.CPUSysAvg != nil || pt.CPUSoftIRQAvg != nil || pt.CPUIOWaitAvg != nil || pt.CPUStealAvg != nil {
+				includeBreakdown = true
+				break
+			}
+		}
 		cols = append(cols, "cpu_avg", "cpu_min", "cpu_max")
+		if includeBreakdown {
+			cols = append(cols, "cpu_user_avg", "cpu_sys_avg", "cpu_softirq_avg", "cpu_iowait_avg", "cpu_steal_avg")
+		}
 	}
 	if freq {
 		cols = append(cols, "cpu_freq_avg_mhz", "cpu_freq_min_mhz", "cpu_freq_max_mhz")
@@ -165,6 +175,9 @@ func compactTelemetryResponse(pts []metrics.TelemetryPoint, cpu, freq, mem, disk
 		r = append(r, pt.TS)
 		if cpu {
 			r = append(r, val(pt.CPUAvg), val(pt.CPUMin), val(pt.CPUMax))
+			if includeBreakdown {
+				r = append(r, val(pt.CPUUserAvg), val(pt.CPUSysAvg), val(pt.CPUSoftIRQAvg), val(pt.CPUIOWaitAvg), val(pt.CPUStealAvg))
+			}
 		}
 		if freq {
 			r = append(r, val(pt.CPUFreqAvgMHz), val(pt.CPUFreqMinMHz), val(pt.CPUFreqMaxMHz))
@@ -182,6 +195,25 @@ func compactTelemetryResponse(pts []metrics.TelemetryPoint, cpu, freq, mem, disk
 			r = append(r, val(pt.ProcessAvg), ival(pt.ProcessMax))
 		}
 		rows = append(rows, r)
+	}
+	return map[string]any{"cols": cols, "rows": rows}
+}
+
+func compactHealthResponse(pts []metrics.HealthPoint) map[string]any {
+	cols := []string{
+		"ts", "score_avg", "score_max",
+		"steal_avg", "steal_max", "sched_p99_us_avg", "psi_cpu_some10",
+		"mem_lat_ns_avg", "psi_mem_some10",
+		"disk_read_bps", "disk_write_bps", "disk_await_ms", "disk_util_pct", "disk_fsync_ms", "psi_io_some10",
+	}
+	rows := make([][]any, 0, len(pts))
+	for _, p := range pts {
+		rows = append(rows, []any{
+			p.TS, p.OversellScoreAvg, p.OversellScoreMax,
+			p.CPUStealAvg, p.CPUStealMax, p.CPUSchedP99Avg, p.PSICPUSomeAvg,
+			p.MemLatNSAvg, p.PSIMemSomeAvg,
+			p.DiskReadBpsAvg, p.DiskWriteBpsAvg, p.DiskAwaitMSAvg, p.DiskUtilAvg, p.DiskFsyncMSAvg, p.PSIIOSomeAvg,
+		})
 	}
 	return map[string]any{"cols": cols, "rows": rows}
 }

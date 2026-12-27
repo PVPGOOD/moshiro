@@ -69,18 +69,16 @@ func (s *Service) RecordHello(ctx context.Context, id int64, p HelloPayload) err
 			p.Telemetry.PublicIPv6 = pubV6
 			p.Telemetry.HasIPv6 = true
 		}
-		if s.metrics != nil {
-			_ = s.metrics.RecordTelemetry(ctx, metrics.TelemetrySample{
-				NodeID:           id,
-				TS:               time.Now().UTC().Unix(),
-				CPUPercent:       p.Telemetry.CPUPercent,
-				CPUFreqMHz:       p.Telemetry.CPUFreqMHz,
-				MemPercent:       p.Telemetry.MemPercent,
-				DiskPercent:      p.Telemetry.DiskPercent,
-				ProcessCount:     p.Telemetry.ProcessCount,
-				NetRxBytesPerSec: p.Telemetry.NetRxBytesPerSec,
-				NetTxBytesPerSec: p.Telemetry.NetTxBytesPerSec,
-			})
+		if p.Telemetry.Health != nil {
+			nowUnix := time.Now().UTC().Unix()
+			hs := p.Telemetry.Health.ToSample(id, nowUnix)
+			ev := metrics.EvaluateOversell(hs)
+			p.Telemetry.Health.ApplyOversell(ev)
+			hs.OversellScore = ev.Score
+			hs.OversellLevel = ev.Level
+			if s.metrics != nil {
+				_ = s.metrics.RecordHealthSample(ctx, hs)
+			}
 		}
 		if b, err := json.Marshal(p.Telemetry); err == nil {
 			ver := strings.TrimSpace(p.Version)
@@ -220,6 +218,11 @@ func (s *Service) RecordHeartbeatPayload(ctx context.Context, id int64, p Heartb
 						NodeID:           id,
 						TS:               ts,
 						CPUPercent:       tk.CPUPercent,
+						CPUUserPct:       tk.CPUUserPct,
+						CPUSysPct:        tk.CPUSysPct,
+						CPUSoftIRQPct:    tk.CPUSoftIRQPct,
+						CPUIOWaitPct:     tk.CPUIOWaitPct,
+						CPUStealPct:      tk.CPUStealPct,
 						CPUFreqMHz:       tk.CPUFreqMHz,
 						MemPercent:       tk.MemPercent,
 						DiskPercent:      tk.DiskPercent,
@@ -255,6 +258,17 @@ func (s *Service) RecordHeartbeatPayload(ctx context.Context, id int64, p Heartb
 				NetRxBytesPerSec: p.Telemetry.NetRxBytesPerSec,
 				NetTxBytesPerSec: p.Telemetry.NetTxBytesPerSec,
 			})
+		}
+		if p.Telemetry.Health != nil {
+			nowUnix := time.Now().UTC().Unix()
+			hs := p.Telemetry.Health.ToSample(id, nowUnix)
+			ev := metrics.EvaluateOversell(hs)
+			p.Telemetry.Health.ApplyOversell(ev)
+			hs.OversellScore = ev.Score
+			hs.OversellLevel = ev.Level
+			if s.metrics != nil {
+				_ = s.metrics.RecordHealthSample(ctx, hs)
+			}
 		}
 		if b, err := json.Marshal(p.Telemetry); err == nil {
 			_, err = s.db.ExecContext(ctx, `

@@ -21,6 +21,9 @@ type ProcEntry struct {
 	PID        int32   `json:"pid"`
 	PPID       int32   `json:"ppid,omitempty"`
 	Comm       string  `json:"comm"`
+	Cmdline    string  `json:"cmdline,omitempty"`
+	State      string  `json:"state,omitempty"`
+	Threads    int     `json:"threads,omitempty"`
 	CPUPercent float64 `json:"cpu_percent"`
 	RSSBytes   uint64  `json:"rss_bytes"`
 	IOReadBps  uint64  `json:"io_read_bps,omitempty"`
@@ -39,6 +42,9 @@ type rawProcSample struct {
 	pid      int32
 	ppid     int32
 	comm     string
+	cmdline  string
+	state    string
+	threads  int
 	cpuTicks uint64 // OS-specific CPU time units (Linux jiffies / Windows 100ns)
 	rssBytes uint64
 	ioRead   uint64
@@ -49,6 +55,11 @@ type rawProcSample struct {
 type Tick struct {
 	TS               int64   `json:"ts"`
 	CPUPercent       float64 `json:"cpu"`
+	CPUUserPct       float64 `json:"cpu_user,omitempty"`
+	CPUSysPct        float64 `json:"cpu_sys,omitempty"`
+	CPUSoftIRQPct    float64 `json:"cpu_softirq,omitempty"`
+	CPUIOWaitPct     float64 `json:"cpu_iowait,omitempty"`
+	CPUStealPct      float64 `json:"cpu_steal,omitempty"`
 	CPUFreqMHz       float64 `json:"cpu_freq_mhz,omitempty"`
 	MemPercent       float64 `json:"mem"`
 	DiskPercent      float64 `json:"disk"`
@@ -59,40 +70,46 @@ type Tick struct {
 
 // Snapshot matches backend agent.Telemetry.
 type Snapshot struct {
-	CPUCores         int     `json:"cpu_cores"`
-	CPUPercent       float64 `json:"cpu_percent"`
-	CPUFreqMHz       float64 `json:"cpu_freq_mhz,omitempty"`
-	Load1            float64 `json:"load1,omitempty"`
-	MemTotalBytes    uint64  `json:"mem_total_bytes"`
-	MemUsedBytes     uint64  `json:"mem_used_bytes"`
-	MemPercent       float64 `json:"mem_percent"`
-	DiskTotalBytes   uint64  `json:"disk_total_bytes"`
-	DiskUsedBytes    uint64  `json:"disk_used_bytes"`
-	DiskPercent      float64 `json:"disk_percent"`
-	DiskPath         string  `json:"disk_path,omitempty"`
-	ProcessCount     int     `json:"process_count"`
-	HostUptimeSec    uint64  `json:"host_uptime_sec"`
-	HostBootTime     string  `json:"host_boot_time,omitempty"`
-	OSName           string  `json:"os_name,omitempty"`
-	NetRxBytesPerSec uint64  `json:"net_rx_bytes_per_sec"`
-	NetTxBytesPerSec uint64  `json:"net_tx_bytes_per_sec"`
-	NetRxTotalBytes  uint64  `json:"net_rx_total_bytes,omitempty"`
-	NetTxTotalBytes  uint64  `json:"net_tx_total_bytes,omitempty"`
-	AgentPID         int     `json:"agent_pid,omitempty"`
-	AgentRSSBytes    uint64  `json:"agent_rss_bytes,omitempty"`
-	AgentGoroutines  int     `json:"agent_goroutines,omitempty"`
-	AgentUptimeSec   uint64  `json:"agent_uptime_sec,omitempty"`
-	HasIPv4          bool    `json:"has_ipv4,omitempty"`
-	HasIPv6          bool    `json:"has_ipv6,omitempty"`
-	PublicIPv4       string  `json:"public_ipv4,omitempty"`
-	PublicIPv6       string  `json:"public_ipv6,omitempty"`
-	CollectedAt      string  `json:"collected_at,omitempty"`
+	CPUCores         int         `json:"cpu_cores"`
+	CPUPercent       float64     `json:"cpu_percent"`
+	CPUFreqMHz       float64     `json:"cpu_freq_mhz,omitempty"`
+	Load1            float64     `json:"load1,omitempty"`
+	MemTotalBytes    uint64      `json:"mem_total_bytes"`
+	MemUsedBytes     uint64      `json:"mem_used_bytes"`
+	MemPercent       float64     `json:"mem_percent"`
+	DiskTotalBytes   uint64      `json:"disk_total_bytes"`
+	DiskUsedBytes    uint64      `json:"disk_used_bytes"`
+	DiskPercent      float64     `json:"disk_percent"`
+	DiskPath         string      `json:"disk_path,omitempty"`
+	ProcessCount     int         `json:"process_count"`
+	HostUptimeSec    uint64      `json:"host_uptime_sec"`
+	HostBootTime     string      `json:"host_boot_time,omitempty"`
+	OSName           string      `json:"os_name,omitempty"`
+	NetRxBytesPerSec uint64      `json:"net_rx_bytes_per_sec"`
+	NetTxBytesPerSec uint64      `json:"net_tx_bytes_per_sec"`
+	NetRxTotalBytes  uint64      `json:"net_rx_total_bytes,omitempty"`
+	NetTxTotalBytes  uint64      `json:"net_tx_total_bytes,omitempty"`
+	AgentPID         int         `json:"agent_pid,omitempty"`
+	AgentRSSBytes    uint64      `json:"agent_rss_bytes,omitempty"`
+	AgentGoroutines  int         `json:"agent_goroutines,omitempty"`
+	AgentUptimeSec   uint64      `json:"agent_uptime_sec,omitempty"`
+	HasIPv4          bool        `json:"has_ipv4,omitempty"`
+	HasIPv6          bool        `json:"has_ipv6,omitempty"`
+	PublicIPv4       string      `json:"public_ipv4,omitempty"`
+	PublicIPv6       string      `json:"public_ipv6,omitempty"`
+	CollectedAt      string      `json:"collected_at,omitempty"`
+	Health           *HostHealth `json:"health,omitempty"`
 }
 
 type cpuSample struct {
-	idle  uint64
-	total uint64
-	valid bool
+	user    uint64
+	sys     uint64
+	softirq uint64
+	idle    uint64
+	iowait  uint64
+	steal   uint64
+	total   uint64
+	valid   bool
 }
 
 type netSample struct {
@@ -107,6 +124,7 @@ type Collector struct {
 	mu        sync.Mutex
 	startedAt time.Time
 	prevCPU   cpuSample
+	prevCPUAt time.Time
 	prevNet   netSample
 	pubIP     *publicIPCache
 
@@ -125,27 +143,73 @@ type Collector struct {
 	prevProcs   map[int32]rawProcSample
 	prevProcsAt time.Time
 	cpuFreqOn   bool
+
+	// Host health / oversell & I/O latency state
+	virtType       string
+	cpuModel       string
+	cpuBaseMHz     float64
+	rootDev        string
+	cpuStealPct    float64
+	cpuIOWaitPct   float64
+	cpuUserPct     float64
+	cpuSysPct      float64
+	cpuSoftIRQPct  float64
+	psiCPUSome10   float64
+	psiMemSome10   float64
+	psiMemFull10   float64
+	psiIOSome10    float64
+	psiIOFull10    float64
+	swapTotal      uint64
+	swapUsed       uint64
+	swapPct        float64
+	prevVM         rawVMStat
+	pgMajFaultPS   float64
+	swapInPS       float64
+	swapOutPS      float64
+	prevDisk       rawDiskStat
+	diskReadBps    uint64
+	diskWriteBps   uint64
+	diskReadIOPS   float64
+	diskWriteIOPS  float64
+	diskAwaitMS    float64
+	diskUtilPct    float64
+	lastBench      microBenchResult
+	healthProbeSec int
 }
 
 func NewCollector() *Collector {
+	cpuModel, cpuBaseMHz := readCPUStaticInfo()
 	c := &Collector{
-		startedAt: time.Now(),
-		pubIP:     newPublicIPCache(),
-		osName:    readOSName(),
-		cpuFreqOn: true,
+		startedAt:      time.Now(),
+		pubIP:          newPublicIPCache(),
+		osName:         readOSName(),
+		cpuFreqOn:      true,
+		virtType:       readVirtType(),
+		cpuModel:       cpuModel,
+		cpuBaseMHz:     cpuBaseMHz,
+		rootDev:        resolveRootBlockDev(),
+		healthProbeSec: 60,
 	}
 	if s, ok := readCPUSample(); ok {
 		c.prevCPU = s
+		c.prevCPUAt = time.Now()
 	}
 	if rx, tx, ok := readNetBytes(); ok {
 		c.prevNet = netSample{rx: rx, tx: tx, at: time.Now(), valid: true}
+	}
+	if vm := readVMStat(); vm.valid {
+		c.prevVM = vm
+	}
+	if ds := readDiskStats(c.rootDev); ds.valid {
+		c.prevDisk = ds
 	}
 	return c
 }
 
 func (c *Collector) sampleFastLocked(now time.Time) (cpuPct, memPct float64, memTotal, memUsed, rxBps, txBps, rxTotal, txTotal uint64) {
 	if cur, ok := readCPUSample(); ok {
-		if c.prevCPU.valid && cur.total > c.prevCPU.total {
+		dtCPU := now.Sub(c.prevCPUAt)
+		if c.prevCPU.valid && dtCPU >= 200*time.Millisecond && cur.total > c.prevCPU.total {
 			dTotal := cur.total - c.prevCPU.total
 			dIdle := uint64(0)
 			if cur.idle >= c.prevCPU.idle {
@@ -159,9 +223,28 @@ func (c *Collector) sampleFastLocked(now time.Time) (cpuPct, memPct float64, mem
 					busy = 100
 				}
 				cpuPct = round1(busy)
+				if cur.steal >= c.prevCPU.steal {
+					c.cpuStealPct = round2(float64(cur.steal-c.prevCPU.steal) * 100.0 / float64(dTotal))
+				}
+				if cur.iowait >= c.prevCPU.iowait {
+					c.cpuIOWaitPct = round2(float64(cur.iowait-c.prevCPU.iowait) * 100.0 / float64(dTotal))
+				}
+				if cur.user >= c.prevCPU.user {
+					c.cpuUserPct = round2(float64(cur.user-c.prevCPU.user) * 100.0 / float64(dTotal))
+				}
+				if cur.sys >= c.prevCPU.sys {
+					c.cpuSysPct = round2(float64(cur.sys-c.prevCPU.sys) * 100.0 / float64(dTotal))
+				}
+				if cur.softirq >= c.prevCPU.softirq {
+					c.cpuSoftIRQPct = round2(float64(cur.softirq-c.prevCPU.softirq) * 100.0 / float64(dTotal))
+				}
 			}
+			c.prevCPU = cur
+			c.prevCPUAt = now
+		} else if !c.prevCPU.valid {
+			c.prevCPU = cur
+			c.prevCPUAt = now
 		}
-		c.prevCPU = cur
 	}
 
 	if rx, tx, ok := readNetBytes(); ok {
@@ -221,6 +304,11 @@ func (c *Collector) CollectTick() Tick {
 	return Tick{
 		TS:               now.UTC().Unix(),
 		CPUPercent:       cpuPct,
+		CPUUserPct:       c.cpuUserPct,
+		CPUSysPct:        c.cpuSysPct,
+		CPUSoftIRQPct:    c.cpuSoftIRQPct,
+		CPUIOWaitPct:     c.cpuIOWaitPct,
+		CPUStealPct:      c.cpuStealPct,
 		CPUFreqMHz:       freq,
 		MemPercent:       memPct,
 		DiskPercent:      c.diskPct,
@@ -228,6 +316,25 @@ func (c *Collector) CollectTick() Tick {
 		NetRxBytesPerSec: rxBps,
 		NetTxBytesPerSec: txBps,
 	}
+}
+
+// LastDiskAwaitMS returns the latest observed block device await latency (ms).
+func (c *Collector) LastDiskAwaitMS() float64 {
+	c.mu.Lock()
+	v := c.diskAwaitMS
+	c.mu.Unlock()
+	return v
+}
+
+// LastTickBreakdown copies the most recent CPU breakdown onto a Tick constructed from Collect().
+func (c *Collector) LastTickBreakdown(tk *Tick) {
+	c.mu.Lock()
+	tk.CPUUserPct = c.cpuUserPct
+	tk.CPUSysPct = c.cpuSysPct
+	tk.CPUSoftIRQPct = c.cpuSoftIRQPct
+	tk.CPUIOWaitPct = c.cpuIOWaitPct
+	tk.CPUStealPct = c.cpuStealPct
+	c.mu.Unlock()
 }
 
 // CollectTopProcesses samples per-process CPU%, RSS, and IO rates, keeping the Top-K busiest entries.
@@ -261,6 +368,9 @@ func (c *Collector) CollectTopProcesses(topK int) ProcSnapshot {
 			PID:      p.pid,
 			PPID:     p.ppid,
 			Comm:     p.comm,
+			Cmdline:  p.cmdline,
+			State:    p.state,
+			Threads:  p.threads,
 			RSSBytes: p.rssBytes,
 		}
 		if prev, ok := c.prevProcs[p.pid]; ok && dt >= 0.2 {
@@ -338,6 +448,80 @@ func (c *Collector) Collect() Snapshot {
 	if c.cpuFreqOn {
 		freq = round1(readCPUFreqMHz())
 	}
+
+	// Refresh PSI, swap, vmstat, and block diskstats (all lightweight /proc reads, zero disk writes).
+	c.psiCPUSome10, c.psiMemSome10, c.psiMemFull10, c.psiIOSome10, c.psiIOFull10 = readPSI()
+	c.swapTotal, c.swapUsed = readSwapInfo()
+	c.swapPct = 0
+	if c.swapTotal > 0 {
+		c.swapPct = round1(float64(c.swapUsed) * 100.0 / float64(c.swapTotal))
+	}
+	if vm := readVMStat(); vm.valid {
+		if c.prevVM.valid {
+			dt := vm.at.Sub(c.prevVM.at).Seconds()
+			if dt >= 0.2 {
+				if vm.pgmajfault >= c.prevVM.pgmajfault {
+					c.pgMajFaultPS = round2(float64(vm.pgmajfault-c.prevVM.pgmajfault) / dt)
+				}
+				if vm.pswpin >= c.prevVM.pswpin {
+					c.swapInPS = round2(float64(vm.pswpin-c.prevVM.pswpin) / dt)
+				}
+				if vm.pswpout >= c.prevVM.pswpout {
+					c.swapOutPS = round2(float64(vm.pswpout-c.prevVM.pswpout) / dt)
+				}
+			}
+		}
+		c.prevVM = vm
+	}
+	if ds := readDiskStats(c.rootDev); ds.valid {
+		if c.prevDisk.valid {
+			dt := ds.at.Sub(c.prevDisk.at).Seconds()
+			if dt >= 0.2 {
+				dReads := uint64(0)
+				if ds.reads >= c.prevDisk.reads {
+					dReads = ds.reads - c.prevDisk.reads
+				}
+				dWrites := uint64(0)
+				if ds.writes >= c.prevDisk.writes {
+					dWrites = ds.writes - c.prevDisk.writes
+				}
+				if ds.readSec >= c.prevDisk.readSec {
+					c.diskReadBps = uint64(float64((ds.readSec-c.prevDisk.readSec)*512) / dt)
+				}
+				if ds.writeSec >= c.prevDisk.writeSec {
+					c.diskWriteBps = uint64(float64((ds.writeSec-c.prevDisk.writeSec)*512) / dt)
+				}
+				c.diskReadIOPS = round1(float64(dReads) / dt)
+				c.diskWriteIOPS = round1(float64(dWrites) / dt)
+				dOps := dReads + dWrites
+				dWaitMS := uint64(0)
+				if ds.readMS >= c.prevDisk.readMS {
+					dWaitMS += ds.readMS - c.prevDisk.readMS
+				}
+				if ds.writeMS >= c.prevDisk.writeMS {
+					dWaitMS += ds.writeMS - c.prevDisk.writeMS
+				}
+				if dOps > 0 {
+					c.diskAwaitMS = round2(float64(dWaitMS) / float64(dOps))
+				} else {
+					c.diskAwaitMS = 0
+				}
+				if ds.ioTimeMS >= c.prevDisk.ioTimeMS {
+					util := float64(ds.ioTimeMS-c.prevDisk.ioTimeMS) / (dt * 10.0)
+					if util > 100 {
+						util = 100
+					}
+					c.diskUtilPct = round1(util)
+				}
+			}
+		}
+		c.prevDisk = ds
+	}
+	if c.healthProbeSec > 0 && (c.lastBench.at.IsZero() || now.Sub(c.lastBench.at) >= time.Duration(c.healthProbeSec)*time.Second) {
+		c.runMicroProbeLocked(now)
+	}
+	health := c.buildHealthLocked(now)
+
 	return Snapshot{
 		CPUCores:         runtime.NumCPU(),
 		CPUPercent:       cpuPct,
@@ -367,6 +551,7 @@ func (c *Collector) Collect() Snapshot {
 		PublicIPv4:       pubV4,
 		PublicIPv6:       pubV6,
 		CollectedAt:      now.UTC().Format(time.RFC3339),
+		Health:           &health,
 	}
 }
 

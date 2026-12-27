@@ -20,8 +20,9 @@
 ```json
 {
   "status": "ok",
-  "version": "v0.3.0",
+  "version": "v0.7.13",
   "connected": true,
+  "probe_ready": true,
   "work_state": "idle"
 }
 ```
@@ -30,8 +31,9 @@
 ```json
 {
   "status": "degraded",
-  "version": "v0.3.0",
+  "version": "v0.7.13",
   "connected": false,
+  "probe_ready": false,
   "work_state": "idle"
 }
 ```
@@ -49,17 +51,23 @@
 {
   "node_id": 1,
   "name": "hk-edge-1",
-  "version": "v0.3.0",
-  "commit": "b4b3f3a",
+  "version": "v0.7.13",
+  "commit": "a9b35ab",
   "os": "linux",
   "arch": "amd64",
   "connected": true,
   "work_state": "idle",
   "probe_port": 19400,
   "probe_ready": true,
+  "tcp_ready": true,
+  "quic_ready": true,
+  "quic_alpn": "moshiro-quic",
+  "public_ipv4": "203.0.113.10",
+  "config_version": 3,
   "protocols": ["tcp", "quic"],
+  "update_state": "idle",
   "uptime_sec": 3620,
-  "last_heartbeat_at": "2026-12-24T08:30:00Z",
+  "last_heartbeat_at": "2026-12-26T08:30:00Z",
   "last_error": ""
 }
 ```
@@ -76,11 +84,18 @@
 ```json
 {
   "backend_url": "https://ops.example.com",
+  "config_version": 3,
   "probe_port": 19400,
   "protocols": ["tcp", "quic"],
   "heartbeat_sec": 15,
+  "telemetry_sample_sec": 5,
+  "telemetry_report_sec": 60,
+  "light_report_sec": 60,
   "max_bandwidth_mb": 100,
   "max_concurrency": 2,
+  "auto_update": true,
+  "update_check_interval_min": 60,
+  "update_channel": "stable",
   "paused": false
 }
 ```

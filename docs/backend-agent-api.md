@@ -10,12 +10,13 @@
 
 ---
 
-## 1. 一键安装脚本
+## 1. 一键安装与进度上报
 
 | 方法 | 路径 | 响应类型 |
 | --- | --- | --- |
 | `GET` | `/api/v1/agent/install/{token}` | `text/x-shellscript`（POSIX `sh`） |
 | `GET` | `/api/v1/agent/install/{token}.ps1` | `text/plain`（PowerShell） |
+| `POST` | `/api/v1/agent/install/{token}/status` | JSON（上报安装阶段、进度与错误，仅管理端口暴露） |
 
 令牌无效、已使用或过期时返回 `404`。
 
@@ -67,7 +68,7 @@
 
 ---
 
-## 3. WSS 控制面长连接（下一阶段接线）
+## 3. WSS 控制面长连接
 
 ### `GET /api/v1/agent/connect`
 
@@ -96,17 +97,21 @@
 | --- | --- | --- |
 | Agent → Backend | `agent.hello` | 上报 `version`、`commit`、`build_time`、`go_version`、`runtime_mode`、`os`、`arch`、`protocols`、`probe_port`、`tcp_ready`、`quic_ready`、`quic_alpn`、`public_ipv4`、`public_ipv6`、`config_applied_version` |
 | Agent → Backend | `agent.heartbeat` | 上报 `work_state`（`idle`/`probing`/`updating`/`paused`）、`probe_ready`、`tcp_ready`、`quic_ready`、`quic_alpn`、`quic_error`、`public_ipv4`、`public_ipv6`、`config_applied_version`、`last_error` 与主机遥测 |
-| Backend → Agent | `config.sync` | 下发带版本号的节点配置（`config_version`、`probe_port`、`protocols`、`heartbeat_sec`、`max_bandwidth_mb`、`max_concurrency`、`auto_update`、`update_check_interval_min`、`update_channel`、`update_pinned_version`、`update_download_base`、`update_paused`、`paused`） |
+| Agent → Backend | `agent.uninstalled` | 远程卸载前确认回执 |
+| Backend → Agent | `config.sync` | 下发带版本号的节点配置（`config_version`、`probe_port`、`protocols`、`heartbeat_sec`、`max_bandwidth_mb`、`max_concurrency`、`auto_update`、`update_check_interval_min`、`update_channel`、`update_pinned_version`、`update_download_base`、`update_paused`、`paused` 及遥测/进程采样配置） |
 | Agent → Backend | `config.ack` | 回执已生效的 `config_version`、热重载后的 `tcp_ready`/`quic_ready`/`quic_alpn` 及可能错误 |
 | Backend → Agent | `update.trigger` | 触发单节点或批量更新检查（可选 `force` 与 `target_version`） |
 | Agent → Backend | `update.status` | 上报更新状态机（`state`、`progress`、`target_version`、`message`） |
-| Backend → Agent | `probe.prepare` | 指示接收端准备探测会话（`attempt_id`、`task_token`、`protocols`、`duration_sec`、`max_bytes_mb`、`ttl_sec`） |
-| Agent → Backend | `probe.ready` | 接收端确认探测会话就绪（`attempt_id`、`probe_port`、`ready`） |
-| Backend → Agent | `probe.start` | 指示发送端发起双栈探测（`attempt_id`、`target_host`/`target_host_v4`/`target_host_v6`、`target_port`、`protocols`、`ip_family`、`max_bandwidth_mb`、`task_token`） |
+| Backend → Agent | `agent.uninstall` | 指示 Agent 执行无残留卸载并退出 |
+| Backend → Agent | `probe.trigger` | 指示发送端发起双栈探测（`attempt_id`、`target_host`/`target_host_v4`/`target_host_v6`、`target_port`、`protocols`、`ip_family`、`max_bandwidth_mb`、`task_token`） |
 | Agent → Backend | `probe.report` | 上报分方向分栈探测结果（含状态机、RTT 分位数、自适应早停与传输统计，按 `attempt_id + protocol + ip_family + direction` 幂等去重） |
 | Backend → Agent | `probe.ack` | 确认结果已落库（`attempt_id`） |
+| Agent → Backend | `probe.light_batch` | 批量上报轻量探测样本 |
+| Backend → Agent | `proc.snapshot` | 请求立即采集 Top-K 进程快照 |
+| Agent → Backend | `proc.report` / `proc.snapshot.result` | 上报周期/按需 Top-K 进程快照 |
 | Backend → Agent | `diag.run` | 触发单节点或对端诊断（`http`/`dns`/`dot`/`doh`/`pmtu`/`ping`/`trace`，支持 ICMP/UDP/TCP） |
-| Agent → Backend | `diag.result` | 回传结构化诊断结果（含逐跳 IP/rDNS/ASN/线路标签/ECMP/RTT 与 `as_path`） |
+| Agent → Backend | `diag.event` | 诊断执行期间逐跳/逐包实时流式事件 |
+| Agent → Backend | `diag.result` | 回传结构化诊断结果（含逐跳 IP/rDNS/ASN/线路标签/ECMP/RTT） |
 
 ### `probe.report` 载荷规范（TCP / QUIC 窗口）
 
@@ -143,4 +148,5 @@
 
 - **状态 `state`**：`pending` / `online` / `degraded` / `offline` / `updating` / `disabled`
 - **工作态 `work_state`**：`idle` / `probing` / `updating` / `paused`
-- **协议 `protocol`**：`tcp` / `quic` / `both`
+- **协议 `protocol`**：`tcp` / `tls` / `quic` / `tcp_quic` / `all`
+- **地址族 `ip_family`**：`auto` / `ipv4` / `ipv6` / `dual`

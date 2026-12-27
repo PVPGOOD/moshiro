@@ -53,6 +53,7 @@ type ConfigSyncPayload struct {
 	CPUFreqEnabled         *bool           `json:"cpu_freq_enabled,omitempty"`
 	ProcSampleSec          int             `json:"proc_sample_sec,omitempty"`
 	ProcTopK               int             `json:"proc_top_k,omitempty"`
+	HealthProbeSec         *int            `json:"health_probe_sec,omitempty"`
 	MaxBandwidthMB         int             `json:"max_bandwidth_mb"`
 	MaxConcurrency         int             `json:"max_concurrency"`
 	AutoUpdate             bool            `json:"auto_update"`
@@ -126,6 +127,8 @@ type Hub struct {
 	diagWaiters      map[string]chan DiagResult
 	diagEventSubs    map[string]chan DiagEvent
 	procWaiters      map[string]chan metrics.ProcSnapshot
+	hostWaiters      map[string]chan HostSnapshot
+	healthWaiters    map[string]chan HostHealth
 	runningTasks     map[int64]bool
 	runningDiagTasks map[int64]bool
 
@@ -145,6 +148,8 @@ func NewHub(svc *Service, isUpdatePaused func() bool) *Hub {
 		diagWaiters:      make(map[string]chan DiagResult),
 		diagEventSubs:    make(map[string]chan DiagEvent),
 		procWaiters:      make(map[string]chan metrics.ProcSnapshot),
+		hostWaiters:      make(map[string]chan HostSnapshot),
+		healthWaiters:    make(map[string]chan HostHealth),
 		runningTasks:     make(map[int64]bool),
 		runningDiagTasks: make(map[int64]bool),
 		displaySubs:      make(map[chan struct{}]struct{}),
@@ -353,6 +358,7 @@ func (h *Hub) buildNodeProbePlan(ctx context.Context, node Node) ([]PeerGrant, [
 func (h *Hub) configPayload(ctx context.Context, node Node) ConfigSyncPayload {
 	grants, schedules := h.buildNodeProbePlan(ctx, node)
 	cpuFreqOn := node.CPUFreqEnabled
+	hp := node.HealthProbeSec
 	return ConfigSyncPayload{
 		ConfigVersion:          node.ConfigVersion,
 		ProbePort:              node.ProbePort,
@@ -364,6 +370,7 @@ func (h *Hub) configPayload(ctx context.Context, node Node) ConfigSyncPayload {
 		CPUFreqEnabled:         &cpuFreqOn,
 		ProcSampleSec:          node.ProcSampleSec,
 		ProcTopK:               node.ProcTopK,
+		HealthProbeSec:         &hp,
 		MaxBandwidthMB:         node.MaxBandwidthMB,
 		MaxConcurrency:         node.MaxConcurrency,
 		AutoUpdate:             node.AutoUpdate,
@@ -897,6 +904,93 @@ func (h *Hub) RequestProcSnapshot(ctx context.Context, nodeID int64, topK int) (
 	}
 }
 
+// RequestHostSnapshot asks an online Agent to capture a complete point-in-time snapshot
+// (telemetry, oversell signals, latency metrics, and Top-K processes) for troubleshooting.
+func (h *Hub) RequestHostSnapshot(ctx context.Context, nodeID int64, topK int, runBench bool) (HostSnapshot, error) {
+	if topK <= 0 {
+		topK = 20
+	}
+	if topK > 50 {
+		topK = 50
+	}
+	h.mu.RLock()
+	ac := h.conns[nodeID]
+	h.mu.RUnlock()
+	if ac == nil {
+		return HostSnapshot{}, ErrOffline
+	}
+	reqHex, err := randomHex(8)
+	if err != nil {
+		return HostSnapshot{}, err
+	}
+	reqID := "host_" + reqHex
+	ch := make(chan HostSnapshot, 1)
+	h.mu.Lock()
+	h.hostWaiters[reqID] = ch
+	h.mu.Unlock()
+	defer func() {
+		h.mu.Lock()
+		delete(h.hostWaiters, reqID)
+		h.mu.Unlock()
+	}()
+	if err := ac.writeEnvelope(ctx, "host.snapshot", map[string]any{
+		"request_id": reqID,
+		"top_k":      topK,
+		"run_bench":  runBench,
+	}); err != nil {
+		return HostSnapshot{}, err
+	}
+	timer := time.NewTimer(15 * time.Second)
+	defer timer.Stop()
+	select {
+	case snap := <-ch:
+		return snap, nil
+	case <-timer.C:
+		return HostSnapshot{}, errors.New("agent host snapshot timeout")
+	case <-ctx.Done():
+		return HostSnapshot{}, ctx.Err()
+	}
+}
+
+// RequestHealthProbe triggers an immediate bounded oversell & latency micro-benchmark on an online Agent.
+func (h *Hub) RequestHealthProbe(ctx context.Context, nodeID int64) (HostHealth, error) {
+	h.mu.RLock()
+	ac := h.conns[nodeID]
+	h.mu.RUnlock()
+	if ac == nil {
+		return HostHealth{}, ErrOffline
+	}
+	reqHex, err := randomHex(8)
+	if err != nil {
+		return HostHealth{}, err
+	}
+	reqID := "hprb_" + reqHex
+	ch := make(chan HostHealth, 1)
+	h.mu.Lock()
+	h.healthWaiters[reqID] = ch
+	h.mu.Unlock()
+	defer func() {
+		h.mu.Lock()
+		delete(h.healthWaiters, reqID)
+		h.mu.Unlock()
+	}()
+	if err := ac.writeEnvelope(ctx, "health.probe", map[string]any{
+		"request_id": reqID,
+	}); err != nil {
+		return HostHealth{}, err
+	}
+	timer := time.NewTimer(15 * time.Second)
+	defer timer.Stop()
+	select {
+	case res := <-ch:
+		return res, nil
+	case <-timer.C:
+		return HostHealth{}, errors.New("agent health probe timeout")
+	case <-ctx.Done():
+		return HostHealth{}, ctx.Err()
+	}
+}
+
 func (h *Hub) TriggerUninstall(ctx context.Context, nodeID int64) (Node, bool, error) {
 	node, err := h.svc.BeginUninstall(ctx, nodeID)
 	if err != nil {
@@ -931,7 +1025,11 @@ func (h *Hub) HandleConnect(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "agent disabled", http.StatusForbidden)
 			return
 		}
-		http.Error(w, "unauthorized", http.StatusUnauthorized)
+		if errors.Is(err, ErrUnauthorized) {
+			http.Error(w, "unauthorized", http.StatusUnauthorized)
+			return
+		}
+		http.Error(w, "internal error", http.StatusInternalServerError)
 		return
 	}
 	conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{
@@ -1084,6 +1182,14 @@ func (h *Hub) HandleConnect(w http.ResponseWriter, r *http.Request) {
 					_ = ms.RecordProcSnapshot(r.Context(), node.ID, snap)
 				}
 			}
+		case "anomaly.event":
+			var ev metrics.AnomalyEvent
+			if json.Unmarshal(env.Payload, &ev) == nil && ev.Kind != "" {
+				ev.NodeID = node.ID
+				if ms := h.svc.Metrics(); ms != nil {
+					_, _ = ms.RecordAnomalyEvent(r.Context(), ev)
+				}
+			}
 		case "proc.snapshot.result":
 			var res struct {
 				RequestID string               `json:"request_id"`
@@ -1099,6 +1205,69 @@ func (h *Hub) HandleConnect(w http.ResponseWriter, r *http.Request) {
 				if ch != nil {
 					select {
 					case ch <- res.Snapshot:
+					default:
+					}
+				}
+			}
+		case "host.snapshot.result":
+			var res struct {
+				RequestID string       `json:"request_id"`
+				Snapshot  HostSnapshot `json:"snapshot"`
+			}
+			if json.Unmarshal(env.Payload, &res) == nil && res.RequestID != "" {
+				nowUnix := res.Snapshot.TS
+				if nowUnix <= 0 {
+					nowUnix = time.Now().UTC().Unix()
+					res.Snapshot.TS = nowUnix
+				}
+				if res.Snapshot.Telemetry.Health != nil {
+					hs := res.Snapshot.Telemetry.Health.ToSample(node.ID, nowUnix)
+					ev := metrics.EvaluateOversell(hs)
+					res.Snapshot.Telemetry.Health.ApplyOversell(ev)
+					hs.OversellScore = ev.Score
+					hs.OversellLevel = ev.Level
+					if ms := h.svc.Metrics(); ms != nil {
+						_ = ms.RecordHealthSample(r.Context(), hs)
+					}
+				}
+				if ms := h.svc.Metrics(); ms != nil && len(res.Snapshot.Processes.Entries) > 0 {
+					_ = ms.RecordProcSnapshot(r.Context(), node.ID, res.Snapshot.Processes)
+				}
+				h.mu.RLock()
+				ch := h.hostWaiters[res.RequestID]
+				h.mu.RUnlock()
+				if ch != nil {
+					select {
+					case ch <- res.Snapshot:
+					default:
+					}
+				}
+			}
+		case "health.probe.result":
+			var res struct {
+				RequestID string     `json:"request_id"`
+				TS        int64      `json:"ts"`
+				Health    HostHealth `json:"health"`
+			}
+			if json.Unmarshal(env.Payload, &res) == nil && res.RequestID != "" {
+				ts := res.TS
+				if ts <= 0 {
+					ts = time.Now().UTC().Unix()
+				}
+				hs := res.Health.ToSample(node.ID, ts)
+				ev := metrics.EvaluateOversell(hs)
+				res.Health.ApplyOversell(ev)
+				hs.OversellScore = ev.Score
+				hs.OversellLevel = ev.Level
+				if ms := h.svc.Metrics(); ms != nil {
+					_ = ms.RecordHealthSample(r.Context(), hs)
+				}
+				h.mu.RLock()
+				ch := h.healthWaiters[res.RequestID]
+				h.mu.RUnlock()
+				if ch != nil {
+					select {
+					case ch <- res.Health:
 					default:
 					}
 				}

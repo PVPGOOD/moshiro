@@ -38,6 +38,7 @@ type Config struct {
 	CPUFreqEnabled         *bool    `json:"cpu_freq_enabled,omitempty"`
 	ProcSampleSec          int      `json:"proc_sample_sec,omitempty"`
 	ProcTopK               int      `json:"proc_top_k,omitempty"`
+	HealthProbeSec         int      `json:"health_probe_sec,omitempty"`
 	MaxBandwidthMB         int      `json:"max_bandwidth_mb"`
 	MaxConcurrency         int      `json:"max_concurrency"`
 	AutoUpdate             bool     `json:"auto_update"`

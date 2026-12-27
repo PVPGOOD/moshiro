@@ -48,6 +48,7 @@
 | --- | --- | --- | --- |
 | `GET` | `/api/v1/agent/install/{token}` | 短令牌 | 返回 `sh` 一键安装与注册脚本 |
 | `GET` | `/api/v1/agent/install/{token}.ps1` | 短令牌 | 返回 PowerShell 安装与注册脚本 |
+| `POST` | `/api/v1/agent/install/{token}/status` | 安装上报令牌 | 上报安装阶段、进度与错误信息（仅管理端口暴露） |
 | `POST` | `/api/v1/agent/enroll` | 一次性令牌 | 兑换独立节点凭据 `msa_...` 与初始配置 |
 | `GET` | `/api/v1/agent/connect` | `Bearer msa_...` | 升级为 WSS 长连接 |
 
@@ -61,43 +62,36 @@
 | `POST` | `/api/v1/admin/agents/{id}/token` | `admin` + `StepUp` + `Sensitive` | 重新签发安装认领令牌（未接入或轮换凭据） |
 | `POST` | `/api/v1/admin/agents/{id}/update` | `admin` + `StepUp` + `Sensitive` | 触发指定在线节点检查并应用更新 |
 | `POST` | `/api/v1/admin/agents/update-all` | `admin` + `StepUp` + `Sensitive` | 批量向所有在线节点下发更新检查指令 |
+| `POST` | `/api/v1/admin/agents/{id}/uninstall` | `admin` + `StepUp` + `Sensitive` | 触发远程无残留卸载并吊销凭据（返回 `HTTP 410`） |
 | `DELETE` | `/api/v1/admin/agents/{id}` | `admin` + `StepUp` + `Sensitive` | 移除节点并立即吊销凭据、断开连接 |
-| `GET` | `/api/v1/admin/agent-tasks` | `admin` | 节点互测任务列表（源/目标节点、协议、周期、状态） |
-| `POST` | `/api/v1/admin/agent-tasks` | `admin` + `StepUp` + `Sensitive` | 创建节点互测任务（支持 `Agent A ↔ Agent B` 双向测量） |
-| `PATCH` | `/api/v1/admin/agent-tasks/{id}` | `admin` + `StepUp` + `Sensitive` | 修改或启停节点互测任务 |
-| `DELETE` | `/api/v1/admin/agent-tasks/{id}` | `admin` + `StepUp` + `Sensitive` | 删除节点互测任务 |
+| `GET` / `POST` / `PATCH` / `DELETE` | `/api/v1/admin/agent-tasks[/{id}]` | `admin`（写操作需 `StepUp` + `Sensitive`） | 节点互测任务 CRUD（另有 `/{id}/run` 立即触发） |
+| `GET` / `POST` / `PATCH` / `DELETE` | `/api/v1/admin/agent-diag-tasks[/{id}]` | `admin`（写操作需 `StepUp` + `Sensitive`） | 周期诊断任务 CRUD（另有 `/{id}/run`） |
+| `POST` | `/api/v1/admin/agent-diag/run`、`/stream` | `admin` | 单次即时诊断与实时 SSE 流式回传 |
 
 ## 4. WSS 长连接消息协议（`v: 1`）
 
-所有帧采用版本化 JSON：
-
-```json
-{
-  "v": 1,
-  "type": "agent.heartbeat",
-  "id": "msg_01...",
-  "ts": "2026-12-24T08:30:00Z",
-  "payload": {}
-}
-```
+完整帧格式与字段规范见 [Backend Agent 接口规范](backend-agent-api.md)。
 
 | 方向 | `type` | 用途 |
 | --- | --- | --- |
-| Agent → Backend | `agent.hello` | 连接握手，上报版本、Commit、OS/arch、运行方式、支持协议（`tcp`/`quic`） |
-| Agent → Backend | `agent.heartbeat` | 15s 心跳，附带工作态、探测端口就绪状态、CPU/内存/运行时长摘要 |
-| Backend → Agent | `config.sync` | 下发节点配置（心跳周期、探测端口、速率/并发上限、暂停开关、更新建议） |
-| Backend → Agent | `update.advisory` | 推送目标版本建议（受全局「暂停 Agent 更新」开关控制） |
-| Agent → Backend | `update.status` | 上报更新状态机进度（下载/校验/安装/回滚/失败） |
-| Backend → Agent | `probe.prepare` | 通知接收端准备独立探测会话（含任务令牌、允许对端 IP、超时与流量上限） |
-| Agent → Backend | `probe.ready` | 接收端确认就绪 |
-| Backend → Agent | `probe.start` | 通知发送端开始 TCP/QUIC 探测 |
-| Agent → Backend | `probe.report` | 上报分方向探测结果（按 `attempt_id` 幂等去重） |
-| Backend → Agent | `probe.ack` | 确认结果已落库 |
+| Agent → Backend | `agent.hello` | 连接握手，上报版本、Commit、OS/arch、运行方式、支持协议与探测就绪状态 |
+| Agent → Backend | `agent.heartbeat` | 周期心跳，附带工作态、探测端口状态与主机遥测（含 CPU 频率） |
+| Agent → Backend | `agent.uninstalled` | 卸载前确认回执 |
+| Backend → Agent | `config.sync` / `config.ack` | 下发与回执节点配置（探测端口、采样策略、更新策略与暂停开关） |
+| Backend → Agent | `update.trigger` / `update.status` | 下发更新检查指令并上报更新状态机进度 |
+| Backend → Agent | `agent.uninstall` | 下发远程无残留卸载指令 |
+| Backend → Agent | `probe.trigger` | 通知发送端发起双栈 TCP / TLS / QUIC 探测 |
+| Agent → Backend | `probe.report` / `probe.ack` | 上报分方向分栈探测结果（幂等去重）并确认落库 |
+| Agent → Backend | `probe.light_batch` | 批量上报轻量探测样本 |
+| Agent → Backend | `proc.report` / `proc.snapshot.result` | 上报周期/按需 Top-K 进程快照 |
+| Backend → Agent | `proc.snapshot` | 请求立即采集进程快照 |
+| Backend → Agent | `diag.run` | 触发即时或周期诊断（`http` / `dns` / `dot` / `doh` / `pmtu` / `ping` / `trace`） |
+| Agent → Backend | `diag.event` / `diag.result` | 实时流式诊断事件与最终结构化结果 |
 
 连接规则：
 - 每个节点仅保留一个有效 WSS 连接，新连接建立时踢掉旧连接。
 - 断线后指数退避 + 随机抖动重连（`1s → 2s → 4s → ... → 30s`）。
-- 禁用或删除节点时立即关闭活跃连接并拒绝后续握手。
+- 禁用或删除节点时立即关闭活跃连接并拒绝后续握手；卸载或收到 `410` / 连续两次 `401` 时自动执行无残留自清理退出（也支持 `moshiro-agent uninstall`）。
 
 ## 5. TCP 与 QUIC 窗口测量口径
 
@@ -120,8 +114,13 @@
 - **更新安全**：复用现有 `internal/update` 校验与回滚机制，校验 SHA-256 后替换，启动异常自动回滚，支持全局暂停开关。
 - **审计联动**：节点创建、签发令牌、禁用、删除、配置变更与凭据吊销均写入业务审计并可联动 Webhook 通知。
 
-## 7. 分期实施计划
+## 7. 当前模块结构
 
-1. **阶段 1（本轮）**：后端 `backend/internal/agent/` 节点注册、状态机、凭据哈希校验、一次性短令牌安装脚本与 `/api/v1/admin/agents` CRUD + 审计与单测。
-2. **阶段 2**：WSS 长连接中心（`github.com/coder/websocket`）、心跳/重连/工作态上报、`config.sync` 配置下发与 `update.advisory` 推送 + 管理端 `/agents` 页面（含一键安装引导弹窗）。
-3. **阶段 3**：TCP 与 QUIC 数据面探测引擎、任务编排（`probe.prepare/ready/start/report/ack`）、结果持久化与展示端链路视图。
+- `agent/cmd/agent/`：CLI 入口（连通性检测、认领注册、守护进程、`uninstall`）。
+- `agent/internal/enroll/`：一次性认领令牌兑换与 `0600` 配置持久化。
+- `agent/internal/control/`：WSS 控制面连接、退避重连、配置热重载与任务分发。
+- `agent/internal/probe/`：TCP / TLS / QUIC 数据面探测与自适应采样。
+- `agent/internal/diag/`：ICMP / Ping / Trace / DNS / DoT / DoH / HTTP / PMTU 即时诊断。
+- `agent/internal/telemetry/`：跨平台主机遥测、CPU 频率与 Top-K 进程快照采集。
+- `agent/internal/localapi/`：回环轻量只读 REST API（见 [agent-local-api.md](agent-local-api.md)）。
+- `agent/internal/selfupdate/`、`agent/internal/uninstall/`：镜像优先自更新、重启保护与无残留卸载。

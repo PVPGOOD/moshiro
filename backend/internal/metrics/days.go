@@ -12,6 +12,9 @@ import (
 type DaySummary struct {
 	Day            string `json:"day"`
 	TelemetryCount int64  `json:"telemetry_count"`
+	HealthCount    int64  `json:"health_count"`
+	AnomalyCount   int64  `json:"anomaly_count"`
+	ProcCount      int64  `json:"proc_count"`
 	ProbeCount     int64  `json:"probe_count"`
 	DiagCount      int64  `json:"diag_count"`
 	Total          int64  `json:"total"`
@@ -21,9 +24,23 @@ type DaySummary struct {
 type DeleteDayResult struct {
 	Day            string `json:"day"`
 	TelemetryCount int64  `json:"telemetry_count"`
+	HealthCount    int64  `json:"health_count"`
+	AnomalyCount   int64  `json:"anomaly_count"`
+	ProcCount      int64  `json:"proc_count"`
 	ProbeCount     int64  `json:"probe_count"`
 	DiagCount      int64  `json:"diag_count"`
 	Total          int64  `json:"total"`
+}
+
+// ParseDayWindow converts a YYYY-MM-DD calendar date into an inclusive [fromTS, toTS] Unix range.
+// tzOffsetMin shifts the calendar day boundary (e.g., 480 for UTC+8).
+func ParseDayWindow(day string, tzOffsetMin int) (fromTS, toTS int64, ok bool) {
+	startUTC, endUTC, valid := parseDayUTC(day)
+	if !valid {
+		return 0, 0, false
+	}
+	shift := int64(tzOffsetMin) * 60
+	return startUTC - shift, endUTC - shift - 1, true
 }
 
 func parseDayUTC(day string) (startUnix, endUnix int64, ok bool) {
@@ -71,6 +88,18 @@ func (s *Store) ListDays(ctx context.Context) ([]DaySummary, error) {
 	if err := scanCounts(`SELECT date(bucket_ts, 'unixepoch') AS d, COUNT(*) FROM node_telemetry_hourly GROUP BY d`, func(s *DaySummary, n int64) { s.TelemetryCount += n }); err != nil {
 		return nil, err
 	}
+	if err := scanCounts(`SELECT date(ts, 'unixepoch') AS d, COUNT(*) FROM node_health_samples GROUP BY d`, func(s *DaySummary, n int64) { s.HealthCount += n }); err != nil {
+		return nil, err
+	}
+	if err := scanCounts(`SELECT date(ts, 'unixepoch') AS d, COUNT(*) FROM node_anomaly_events GROUP BY d`, func(s *DaySummary, n int64) { s.AnomalyCount += n }); err != nil {
+		return nil, err
+	}
+	if err := scanCounts(`SELECT date(ts, 'unixepoch') AS d, COUNT(*) FROM proc_snapshot_hot GROUP BY d`, func(s *DaySummary, n int64) { s.ProcCount += n }); err != nil {
+		return nil, err
+	}
+	if err := scanCounts(`SELECT date(chunk_ts, 'unixepoch') AS d, SUM(count) FROM proc_snapshot_chunks GROUP BY d`, func(s *DaySummary, n int64) { s.ProcCount += n }); err != nil {
+		return nil, err
+	}
 	if err := scanCounts(`SELECT date(ts, 'unixepoch') AS d, COUNT(*) FROM probe_history GROUP BY d`, func(s *DaySummary, n int64) { s.ProbeCount += n }); err != nil {
 		return nil, err
 	}
@@ -82,7 +111,7 @@ func (s *Store) ListDays(ctx context.Context) ([]DaySummary, error) {
 	}
 	out := make([]DaySummary, 0, len(byDay))
 	for _, item := range byDay {
-		item.Total = item.TelemetryCount + item.ProbeCount + item.DiagCount
+		item.Total = item.TelemetryCount + item.HealthCount + item.AnomalyCount + item.ProcCount + item.ProbeCount + item.DiagCount
 		out = append(out, *item)
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Day > out[j].Day })
@@ -122,11 +151,24 @@ func (s *Store) DeleteDay(ctx context.Context, day string) (DeleteDayResult, err
 		_ = tx.Rollback()
 		return DeleteDayResult{}, err
 	}
-	if _, err := tx.ExecContext(ctx, `DELETE FROM proc_snapshot_hot WHERE ts >= ? AND ts < ?`, startUnix, endUnix); err != nil {
+	procHotN, err := execCount(`DELETE FROM proc_snapshot_hot WHERE ts >= ? AND ts < ?`)
+	if err != nil {
 		_ = tx.Rollback()
 		return DeleteDayResult{}, err
 	}
-	if _, err := tx.ExecContext(ctx, `DELETE FROM proc_snapshot_chunks WHERE chunk_ts >= ? AND chunk_ts < ?`, startUnix, endUnix); err != nil {
+	procChunkN, err := execCount(`DELETE FROM proc_snapshot_chunks WHERE chunk_ts >= ? AND chunk_ts < ?`)
+	if err != nil {
+		_ = tx.Rollback()
+		return DeleteDayResult{}, err
+	}
+	procN := procHotN + procChunkN
+	healthN, err := execCount(`DELETE FROM node_health_samples WHERE ts >= ? AND ts < ?`)
+	if err != nil {
+		_ = tx.Rollback()
+		return DeleteDayResult{}, err
+	}
+	anomalyN, err := execCount(`DELETE FROM node_anomaly_events WHERE ts >= ? AND ts < ?`)
+	if err != nil {
 		_ = tx.Rollback()
 		return DeleteDayResult{}, err
 	}
@@ -169,8 +211,11 @@ func (s *Store) DeleteDay(ctx context.Context, day string) (DeleteDayResult, err
 	return DeleteDayResult{
 		Day:            strings.TrimSpace(day),
 		TelemetryCount: telN,
+		HealthCount:    healthN,
+		AnomalyCount:   anomalyN,
+		ProcCount:      procN,
 		ProbeCount:     probeN,
 		DiagCount:      diagN,
-		Total:          telN + probeN + diagN,
+		Total:          telN + healthN + anomalyN + procN + probeN + diagN,
 	}, nil
 }

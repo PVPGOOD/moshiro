@@ -112,6 +112,7 @@ type PublicNodeHistory struct {
 	ActiveDays    []string                 `json:"active_days"`
 	Fields        DisplayTelemetryFields   `json:"fields"`
 	Points        []metrics.TelemetryPoint `json:"points"`
+	Health        []metrics.HealthPoint    `json:"health,omitempty"`
 }
 
 type PublicTaskHistory struct {
@@ -379,6 +380,10 @@ func (s *Service) GetPublicNodeHistory(ctx context.Context, name string, fromTS,
 		return PublicNodeHistory{}, err
 	}
 	days, _ := s.metrics.ActiveTelemetryDays(ctx, node.ID)
+	var healthPts []metrics.HealthPoint
+	if fields.Health && s.metrics != nil {
+		healthPts, _ = s.metrics.QueryHealthHistory(ctx, node.ID, from, to, int64(stepSec))
+	}
 	return PublicNodeHistory{
 		Name:          node.Name,
 		From:          from,
@@ -388,6 +393,7 @@ func (s *Service) GetPublicNodeHistory(ctx context.Context, name string, fromTS,
 		ActiveDays:    days,
 		Fields:        fields,
 		Points:        pts,
+		Health:        healthPts,
 	}, nil
 }
 

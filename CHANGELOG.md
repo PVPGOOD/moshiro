@@ -4,6 +4,37 @@
 
 ## [Unreleased]
 
+## [v0.7.14] - 2026-12-26
+
+> 本版本新增母鸡资源分配与超售评估、内存与磁盘读写/fsync 延迟指标、秒级 CPU 构成与尖峰/持续高负载/锯齿震荡异常抓拍（zlib 压缩 1s 回放切片保留 90 天），升级访客端「健康/超售」拆分排版与分层预取缓存，并补齐外部 AI 运维所需的 MCP 排查工具与文档收束。
+
+### 新增
+
+- **母鸡超售评估与内存/磁盘延迟采集（`agent/internal/telemetry`、`backend/internal/metrics`）**：
+  - Linux 侧零写入采集虚拟化类型、CPU 型号/基础频率、`cpu_steal_pct`、`cpu_iowait_pct`、PSI（CPU/内存/IO）、Swap/缺页速率与根块设备真实读写吞吐/IOPS/`disk_await_ms`/`disk_util_pct`。
+  - 跨平台轻量微基准探针（`health_probe_sec`，默认 60s，可设为 0 关闭）：CPU 调度唤醒抖动（中位数/P99）、8 MiB 指针链随机内存延迟、64 KiB 临时文件 4KB 读/写/`fsync` 延迟。
+  - 新增 `node_health_samples`（90 天保留）与单一真源超售评分 `EvaluateOversell`（`充裕` / `正常` / `轻微争抢` / `明显超售` 及依据列表），`agent_nodes` 迁移至 `user_version = 15`。
+- **秒级 CPU 构成、脱敏进程上下文与异常事件 90 天回放（`agent/internal/telemetry/anomaly.go`、`backend/internal/metrics/anomaly.go`、`telemetry_resolution.go`）**：
+  - 1s `Tick` 与 `node_telemetry_raw` 扩展 `user` / `sys` / `softirq` / `iowait` / `steal` 构成；Linux `ProcEntry` 补充脱敏 `cmdline`、`state` 与 `threads`。
+  - 内置 120s 环形缓冲区检测单次尖峰、`cpu_sustained_high`（`>=80%` 持续 `30s`）与 `cpu_oscillation`（30s 内 `0↔80` 锯齿起伏 `>=4` 次），触发时抓拍 Top-K 进程并将 1s `raw_ticks` 以 `zlib` 压缩写入 `node_anomaly_events.raw_ticks_blob`（保留 90 天）。
+  - 新增 `QueryTelemetryResolution` 支持 `step_sec < 60` 直查原始秒级表（超出 raw 保留期自动降级到分钟级），以及 `SummarizeNodeDay` 按自然日（含 `tz_offset_min`）聚合资源、超售分布、最卡顿 Top-10 分钟与 Top-15 进程。
+- **访客端分层预取缓存与「健康/超售」排版（`web/display/`、`web/admin/`）**：
+  - 新增 `historyCache.ts` 统一按区间预取并客户端即时切片，消除公网拖动采样窗口与切换标签时的重复等待。
+  - 节点卡片增加 CPU 实时迷你折线与对齐的 4 格快捷指标（`Steal` / `调度 P99` / `内存延迟` / `fsync`）；节点详情页「健康/超售」拆分为 `总览`（2×2 网格）/ `CPU 调度` / `内存延迟` / `磁盘 I/O`（含 `await` / `util` 趋势图与最近采样明细表）；管理端补充 `health` 访客展示开关。
+- **MCP 排查与对比工具（`backend/internal/console/mcp_telemetry.go`、`mcp_helpers.go`）**：
+  - 新增 `agents_host_snapshot`、`agents_health_probe`、`agents_health_history`（支持 `format=compact`）、`agents_days_list`、`agents_day_report`、`agents_anomalies_list`（支持 `include_ticks`）、`agents_root_cause`（自动对齐秒级 CPU 构成 / 90 天 `raw_ticks` 回放 / `self_activity` / 瞬时进程，默认 `compact` 列式返回）、`agents_compare_health` 与 `agents_node_baseline`。
+  - `agents_telemetry_history` 放开 `step_sec >= 1` 并支持 `day` 与 `tz_offset_min`；`agents_collect_policy_get/set` 补充 `health_probe_sec`。
+
+### 修复
+
+- **修复 Agent 启动首帧 CPU 100% 假尖峰**：`telemetry.Collector` 增加 `prevCPUAt >= 200ms` 最小计算间隔保护，且 `RecordHello` 不再向 `node_telemetry_raw` 写入未预热首帧，保留完整 1s 颗粒度。
+- **修复 `HandleConnect` 将内部 SQL 错误一律回 401**：仅 `ErrUnauthorized` 返回 `401`，其余错误返回 `500`，避免偶发异常误触发 Agent 自动卸载。
+- **修复 MCP 紧凑格式漏列与空切片序列化为 `null`**：`compactTelemetryResponse` 补充 CPU `user/sys/softirq/iowait/steal` 列；`agents_anomalies_list` 与 `agents_root_cause` 空切片统一返回 `[]`。
+
+### 文档
+
+- 收束 `README.md`、`docs/architecture.md`、`docs/backend.md`、`docs/agent.md`、`docs/backend-agent-api.md` 与 `docs/agent-local-api.md` 中过时的早期说明，与当前实现对齐。
+
 ## [v0.7.13] - 2026-12-26
 
 > 本版本新增分钟级分块列式遥测与进程历史压缩、遗留数据一键迁移 CLI、Moshiro 自身流量计量、Workspace 文件与 IP/ASN 缓存治理、流量分钟聚合与审计噪声折叠，并全面扩展管理端存储页与 MCP 读写运维能力。

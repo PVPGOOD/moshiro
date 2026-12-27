@@ -10,6 +10,11 @@ type TelemetrySample struct {
 	NodeID           int64
 	TS               int64
 	CPUPercent       float64
+	CPUUserPct       float64
+	CPUSysPct        float64
+	CPUSoftIRQPct    float64
+	CPUIOWaitPct     float64
+	CPUStealPct      float64
 	CPUFreqMHz       float64
 	MemPercent       float64
 	DiskPercent      float64
@@ -24,6 +29,11 @@ type TelemetryPoint struct {
 	CPUAvg        *float64 `json:"cpu_avg,omitempty"`
 	CPUMin        *float64 `json:"cpu_min,omitempty"`
 	CPUMax        *float64 `json:"cpu_max,omitempty"`
+	CPUUserAvg    *float64 `json:"cpu_user_avg,omitempty"`
+	CPUSysAvg     *float64 `json:"cpu_sys_avg,omitempty"`
+	CPUSoftIRQAvg *float64 `json:"cpu_softirq_avg,omitempty"`
+	CPUIOWaitAvg  *float64 `json:"cpu_iowait_avg,omitempty"`
+	CPUStealAvg   *float64 `json:"cpu_steal_avg,omitempty"`
 	CPUFreqAvgMHz *float64 `json:"cpu_freq_avg_mhz,omitempty"`
 	CPUFreqMinMHz *float64 `json:"cpu_freq_min_mhz,omitempty"`
 	CPUFreqMaxMHz *float64 `json:"cpu_freq_max_mhz,omitempty"`
@@ -105,8 +115,8 @@ func (s *Store) RecordTelemetryBatch(ctx context.Context, samples []TelemetrySam
 	}
 	rawStmt, err := txDB.PrepareContext(ctx, `
 		INSERT OR REPLACE INTO node_telemetry_raw (
-			node_id, ts, cpu, cpu_freq, mem, disk, proc, net_rx, net_tx
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+			node_id, ts, cpu, cpu_user, cpu_sys, cpu_softirq, cpu_iowait, cpu_steal, cpu_freq, mem, disk, proc, net_rx, net_tx
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 	`)
 	if err != nil {
 		_ = txDB.Rollback()
@@ -114,7 +124,7 @@ func (s *Store) RecordTelemetryBatch(ctx context.Context, samples []TelemetrySam
 	}
 	defer rawStmt.Close()
 	for _, sm := range validRaw {
-		if _, err := rawStmt.ExecContext(ctx, sm.NodeID, sm.TS, sm.CPUPercent, sm.CPUFreqMHz, sm.MemPercent, sm.DiskPercent, sm.ProcessCount, float64(sm.NetRxBytesPerSec), float64(sm.NetTxBytesPerSec)); err != nil {
+		if _, err := rawStmt.ExecContext(ctx, sm.NodeID, sm.TS, sm.CPUPercent, sm.CPUUserPct, sm.CPUSysPct, sm.CPUSoftIRQPct, sm.CPUIOWaitPct, sm.CPUStealPct, sm.CPUFreqMHz, sm.MemPercent, sm.DiskPercent, sm.ProcessCount, float64(sm.NetRxBytesPerSec), float64(sm.NetTxBytesPerSec)); err != nil {
 			_ = txDB.Rollback()
 			return err
 		}

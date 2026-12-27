@@ -453,6 +453,7 @@ export type DisplayTelemetryFields = {
   network: boolean
   process: boolean
   uptime: boolean
+  health: boolean
 }
 
 export type AgentNode = {

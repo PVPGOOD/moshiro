@@ -82,6 +82,7 @@ type ConfigSyncPayload struct {
 	CPUFreqEnabled         *bool             `json:"cpu_freq_enabled,omitempty"`
 	ProcSampleSec          int               `json:"proc_sample_sec,omitempty"`
 	ProcTopK               int               `json:"proc_top_k,omitempty"`
+	HealthProbeSec         *int              `json:"health_probe_sec,omitempty"`
 	MaxBandwidthMB         int               `json:"max_bandwidth_mb"`
 	MaxConcurrency         int               `json:"max_concurrency"`
 	AutoUpdate             bool              `json:"auto_update"`
@@ -310,6 +311,13 @@ func (rs *runtimeState) applyConfig(ctx context.Context, next ConfigSyncPayload)
 	}
 	if next.ProcTopK >= 0 {
 		rs.cfg.ProcTopK = next.ProcTopK
+	}
+	if next.HealthProbeSec != nil {
+		v := *next.HealthProbeSec
+		rs.cfg.HealthProbeSec = v
+		if rs.collector != nil {
+			rs.collector.SetHealthProbeSec(v)
+		}
 	}
 	if next.MaxBandwidthMB > 0 {
 		rs.cfg.MaxBandwidthMB = next.MaxBandwidthMB
@@ -713,6 +721,22 @@ func (rs *runtimeState) connectOnce(ctx context.Context, endpoint string) (int, 
 		defer ticker.Stop()
 
 		var lastProcAt time.Time
+		detector := telemetry.NewAnomalyDetector()
+		checkAnomaly := func(tk telemetry.Tick) {
+			if kind, sev, reason, peak, ok := detector.Evaluate(time.Now(), tk, rs.collector.LastDiskAwaitMS()); ok {
+				ticks := detector.RecentTicks(120)
+				go func() {
+					rs.mu.RLock()
+					topK := rs.cfg.ProcTopK
+					rs.mu.RUnlock()
+					if topK < 10 {
+						topK = 10
+					}
+					ev := rs.collector.BuildAnomalyEvent(tk, kind, sev, reason, peak, topK, ticks)
+					_ = rs.send(hbCtx, "anomaly.event", ev)
+				}()
+			}
+		}
 		batch := make([]telemetry.Tick, 0, batchSize)
 		for {
 			select {
@@ -732,7 +756,9 @@ func (rs *runtimeState) connectOnce(ctx context.Context, endpoint string) (int, 
 			case <-ticker.C:
 			}
 			if len(batch) < batchSize-1 {
-				batch = append(batch, rs.collector.CollectTick())
+				tk := rs.collector.CollectTick()
+				batch = append(batch, tk)
+				checkAnomaly(tk)
 				continue
 			}
 
@@ -741,7 +767,7 @@ func (rs *runtimeState) connectOnce(ctx context.Context, endpoint string) (int, 
 			rs.mu.RUnlock()
 			tel := rs.collector.Collect()
 			tsNow := time.Now().UTC().Unix()
-			batch = append(batch, telemetry.Tick{
+			tkNow := telemetry.Tick{
 				TS:               tsNow,
 				CPUPercent:       tel.CPUPercent,
 				CPUFreqMHz:       tel.CPUFreqMHz,
@@ -750,7 +776,10 @@ func (rs *runtimeState) connectOnce(ctx context.Context, endpoint string) (int, 
 				ProcessCount:     tel.ProcessCount,
 				NetRxBytesPerSec: tel.NetRxBytesPerSec,
 				NetTxBytesPerSec: tel.NetTxBytesPerSec,
-			})
+			}
+			rs.collector.LastTickBreakdown(&tkNow)
+			batch = append(batch, tkNow)
+			checkAnomaly(tkNow)
 			pst := rs.probeSrv.Status()
 			ws := rs.currentWorkState()
 			if err := rs.send(hbCtx, "agent.heartbeat", HeartbeatPayload{
@@ -860,6 +889,39 @@ func (rs *runtimeState) connectOnce(ctx context.Context, endpoint string) (int, 
 					_ = rs.send(ctx, "proc.snapshot.result", map[string]any{
 						"request_id": req.RequestID,
 						"snapshot":   snap,
+					})
+				}()
+			}
+		case "host.snapshot":
+			var req struct {
+				RequestID string `json:"request_id"`
+				TopK      int    `json:"top_k"`
+				RunBench  bool   `json:"run_bench"`
+			}
+			if json.Unmarshal(env.Payload, &req) == nil {
+				go func() {
+					topK := req.TopK
+					if topK <= 0 {
+						topK = 20
+					}
+					snap := rs.collector.CollectHostSnapshot(topK, req.RunBench)
+					_ = rs.send(ctx, "host.snapshot.result", map[string]any{
+						"request_id": req.RequestID,
+						"snapshot":   snap,
+					})
+				}()
+			}
+		case "health.probe":
+			var req struct {
+				RequestID string `json:"request_id"`
+			}
+			if json.Unmarshal(env.Payload, &req) == nil {
+				go func() {
+					h := rs.collector.RunMicroProbe()
+					_ = rs.send(ctx, "health.probe.result", map[string]any{
+						"request_id": req.RequestID,
+						"ts":         time.Now().UTC().Unix(),
+						"health":     h,
 					})
 				}()
 			}

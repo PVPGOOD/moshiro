@@ -25,18 +25,30 @@ func readCPUSample() (cpuSample, bool) {
 	if len(fields) < 5 || fields[0] != "cpu" {
 		return cpuSample{}, false
 	}
-	var total, idle uint64
+	var total, user, sys, softirq, idle, iowait, steal uint64
 	for i, raw := range fields[1:] {
 		v, err := strconv.ParseUint(raw, 10, 64)
 		if err != nil {
 			continue
 		}
 		total += v
-		if i == 3 || i == 4 { // idle + iowait
+		switch i {
+		case 0, 1: // user + nice
+			user += v
+		case 2: // system
+			sys = v
+		case 3: // idle
 			idle += v
+		case 4: // iowait
+			idle += v
+			iowait = v
+		case 6: // softirq
+			softirq = v
+		case 7: // steal
+			steal = v
 		}
 	}
-	return cpuSample{idle: idle, total: total, valid: total > 0}, total > 0
+	return cpuSample{user: user, sys: sys, softirq: softirq, idle: idle, iowait: iowait, steal: steal, total: total, valid: total > 0}, total > 0
 }
 
 func readLoad1() float64 {
@@ -302,10 +314,18 @@ func readRawProcesses() []rawProcSample {
 		if len(fields) < 22 {
 			continue
 		}
+		state := fields[0]
 		ppid, _ := strconv.ParseInt(fields[1], 10, 32)
 		utime, _ := strconv.ParseUint(fields[11], 10, 64)
 		stime, _ := strconv.ParseUint(fields[12], 10, 64)
+		threads, _ := strconv.Atoi(fields[17])
 		rssPages, _ := strconv.ParseUint(fields[21], 10, 64)
+
+		var cmdline string
+		if cb, err := os.ReadFile(dir + "/cmdline"); err == nil && len(cb) > 0 {
+			rawCmd := strings.ReplaceAll(string(cb), "\x00", " ")
+			cmdline = SanitizeCmdline(rawCmd)
+		}
 
 		var ioRead, ioWrite uint64
 		if ioBytes, err := os.ReadFile(dir + "/io"); err == nil {
@@ -321,6 +341,9 @@ func readRawProcesses() []rawProcSample {
 			pid:      int32(pid64),
 			ppid:     int32(ppid),
 			comm:     comm,
+			cmdline:  cmdline,
+			state:    state,
+			threads:  threads,
 			cpuTicks: utime + stime,
 			rssBytes: rssPages * pageSize,
 			ioRead:   ioRead,

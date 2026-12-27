@@ -1,5 +1,7 @@
 package agent
 
+import "moshiro/backend/internal/metrics"
+
 const (
 	StatePending  = "pending"
 	StateOnline   = "online"
@@ -264,6 +266,11 @@ func protocolLabel(code string) string {
 type TelemetryTick struct {
 	TS               int64   `json:"ts"`
 	CPUPercent       float64 `json:"cpu"`
+	CPUUserPct       float64 `json:"cpu_user,omitempty"`
+	CPUSysPct        float64 `json:"cpu_sys,omitempty"`
+	CPUSoftIRQPct    float64 `json:"cpu_softirq,omitempty"`
+	CPUIOWaitPct     float64 `json:"cpu_iowait,omitempty"`
+	CPUStealPct      float64 `json:"cpu_steal,omitempty"`
 	CPUFreqMHz       float64 `json:"cpu_freq_mhz,omitempty"`
 	MemPercent       float64 `json:"mem"`
 	DiskPercent      float64 `json:"disk"`
@@ -314,6 +321,96 @@ type Telemetry struct {
 	PublicIPv6       string          `json:"public_ipv6,omitempty"`
 	CollectedAt      string          `json:"collected_at,omitempty"`
 	RecentTicks      []TelemetryTick `json:"recent_ticks,omitempty"`
+	Health           *HostHealth     `json:"health,omitempty"`
+}
+
+// HostHealth mirrors agent telemetry.HostHealth plus backend-computed oversell assessment.
+type HostHealth struct {
+	VirtType        string   `json:"virt_type,omitempty"`
+	CPUModel        string   `json:"cpu_model,omitempty"`
+	CPUBaseMHz      float64  `json:"cpu_base_mhz,omitempty"`
+	CPUStealPct     float64  `json:"cpu_steal_pct,omitempty"`
+	CPUIOWaitPct    float64  `json:"cpu_iowait_pct,omitempty"`
+	CPUSchedJitter  float64  `json:"cpu_sched_jitter_us,omitempty"`
+	CPUSchedP99     float64  `json:"cpu_sched_p99_us,omitempty"`
+	PSICPUSome10    float64  `json:"psi_cpu_some10,omitempty"`
+	PSIMemSome10    float64  `json:"psi_mem_some10,omitempty"`
+	PSIMemFull10    float64  `json:"psi_mem_full10,omitempty"`
+	PSIIOSome10     float64  `json:"psi_io_some10,omitempty"`
+	PSIIOFull10     float64  `json:"psi_io_full10,omitempty"`
+	MemLatNS        float64  `json:"mem_lat_ns,omitempty"`
+	MemSwapTotal    uint64   `json:"mem_swap_total_bytes,omitempty"`
+	MemSwapUsed     uint64   `json:"mem_swap_used_bytes,omitempty"`
+	MemSwapPct      float64  `json:"mem_swap_pct,omitempty"`
+	MemPgMajFaultPS float64  `json:"mem_pgmajfault_ps,omitempty"`
+	MemSwapInPS     float64  `json:"mem_swap_in_ps,omitempty"`
+	MemSwapOutPS    float64  `json:"mem_swap_out_ps,omitempty"`
+	DiskReadBps     uint64   `json:"disk_read_bps,omitempty"`
+	DiskWriteBps    uint64   `json:"disk_write_bps,omitempty"`
+	DiskReadIOPS    float64  `json:"disk_read_iops,omitempty"`
+	DiskWriteIOPS   float64  `json:"disk_write_iops,omitempty"`
+	DiskAwaitMS     float64  `json:"disk_await_ms,omitempty"`
+	DiskUtilPct     float64  `json:"disk_util_pct,omitempty"`
+	DiskReadLatMS   float64  `json:"disk_read_lat_ms,omitempty"`
+	DiskWriteLatMS  float64  `json:"disk_write_lat_ms,omitempty"`
+	DiskFsyncMS     float64  `json:"disk_fsync_ms,omitempty"`
+	BenchAt         string   `json:"bench_at,omitempty"`
+	OversellScore   int      `json:"oversell_score"`
+	OversellLevel   string   `json:"oversell_level,omitempty"`
+	OversellLabel   string   `json:"oversell_label,omitempty"`
+	OversellTone    string   `json:"oversell_tone,omitempty"`
+	OversellReasons []string `json:"oversell_reasons,omitempty"`
+}
+
+func (h *HostHealth) ToSample(nodeID, ts int64) metrics.HealthSample {
+	if h == nil {
+		return metrics.HealthSample{}
+	}
+	return metrics.HealthSample{
+		NodeID:          nodeID,
+		TS:              ts,
+		CPUStealPct:     h.CPUStealPct,
+		CPUIOWaitPct:    h.CPUIOWaitPct,
+		CPUSchedJitter:  h.CPUSchedJitter,
+		CPUSchedP99:     h.CPUSchedP99,
+		PSICPUSome10:    h.PSICPUSome10,
+		PSIMemSome10:    h.PSIMemSome10,
+		PSIMemFull10:    h.PSIMemFull10,
+		PSIIOSome10:     h.PSIIOSome10,
+		PSIIOFull10:     h.PSIIOFull10,
+		MemLatNS:        h.MemLatNS,
+		MemSwapPct:      h.MemSwapPct,
+		MemPgMajFaultPS: h.MemPgMajFaultPS,
+		MemSwapInPS:     h.MemSwapInPS,
+		MemSwapOutPS:    h.MemSwapOutPS,
+		DiskReadBps:     h.DiskReadBps,
+		DiskWriteBps:    h.DiskWriteBps,
+		DiskReadIOPS:    h.DiskReadIOPS,
+		DiskWriteIOPS:   h.DiskWriteIOPS,
+		DiskAwaitMS:     h.DiskAwaitMS,
+		DiskUtilPct:     h.DiskUtilPct,
+		DiskReadLatMS:   h.DiskReadLatMS,
+		DiskWriteLatMS:  h.DiskWriteLatMS,
+		DiskFsyncMS:     h.DiskFsyncMS,
+	}
+}
+
+func (h *HostHealth) ApplyOversell(ev metrics.OversellAssessment) {
+	if h == nil {
+		return
+	}
+	h.OversellScore = ev.Score
+	h.OversellLevel = ev.Level
+	h.OversellLabel = ev.Label
+	h.OversellTone = ev.Tone
+	h.OversellReasons = ev.Reasons
+}
+
+// HostSnapshot bundles real-time telemetry, oversell assessment, and Top-K processes from an online Agent.
+type HostSnapshot struct {
+	TS        int64                `json:"ts"`
+	Telemetry Telemetry            `json:"telemetry"`
+	Processes metrics.ProcSnapshot `json:"processes"`
 }
 
 // QUICHealthSummary aggregates recent 24h QUIC / HTTP/3 probe and PMTU observations for a node.
@@ -337,6 +434,7 @@ type DisplayTelemetryFields struct {
 	Network bool `json:"network"`
 	Process bool `json:"process"`
 	Uptime  bool `json:"uptime"`
+	Health  bool `json:"health"`
 }
 
 func DefaultDisplayTelemetryFields() DisplayTelemetryFields {
@@ -348,6 +446,7 @@ func DefaultDisplayTelemetryFields() DisplayTelemetryFields {
 		Network: true,
 		Process: false,
 		Uptime:  true,
+		Health:  true,
 	}
 }
 
@@ -375,16 +474,21 @@ type PublicTelemetry struct {
 	AgentUptimeSec   *uint64               `json:"agent_uptime_sec,omitempty"`
 	CollectedAt      string                `json:"collected_at,omitempty"`
 	RecentTicks      []PublicTelemetryTick `json:"recent_ticks,omitempty"`
+	Health           *HostHealth           `json:"health,omitempty"`
 }
 
 func FilterPublicTelemetry(t *Telemetry, fields DisplayTelemetryFields) *PublicTelemetry {
 	if t == nil {
 		return nil
 	}
-	if !fields.CPU && !fields.Memory && !fields.Disk && !fields.Network && !fields.Process && !fields.Uptime {
+	if !fields.CPU && !fields.Memory && !fields.Disk && !fields.Network && !fields.Process && !fields.Uptime && !fields.Health {
 		return nil
 	}
 	out := &PublicTelemetry{CollectedAt: t.CollectedAt}
+	if fields.Health && t.Health != nil {
+		h := *t.Health
+		out.Health = &h
+	}
 	if fields.CPU {
 		cores := t.CPUCores
 		pct := t.CPUPercent
@@ -503,6 +607,7 @@ type Node struct {
 	CPUFreqEnabled         bool                    `json:"cpu_freq_enabled"`
 	ProcSampleSec          int                     `json:"proc_sample_sec"`
 	ProcTopK               int                     `json:"proc_top_k"`
+	HealthProbeSec         int                     `json:"health_probe_sec"`
 	MaxBandwidthMB         int                     `json:"max_bandwidth_mb"`
 	MaxConcurrency         int                     `json:"max_concurrency"`
 	AutoUpdate             bool                    `json:"auto_update"`
@@ -699,6 +804,7 @@ type EnrollResult struct {
 	CPUFreqEnabled         *bool    `json:"cpu_freq_enabled,omitempty"`
 	ProcSampleSec          int      `json:"proc_sample_sec,omitempty"`
 	ProcTopK               int      `json:"proc_top_k,omitempty"`
+	HealthProbeSec         *int     `json:"health_probe_sec,omitempty"`
 	MaxBandwidthMB         int      `json:"max_bandwidth_mb"`
 	MaxConcurrency         int      `json:"max_concurrency"`
 	AutoUpdate             bool     `json:"auto_update"`

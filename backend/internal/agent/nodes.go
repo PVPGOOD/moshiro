@@ -110,7 +110,7 @@ func scanNode(scanner interface{ Scan(dest ...any) error }, now time.Time) (Node
 	var autoUpdate, paused, disabled, probeReady, tcpReady, quicReady, cpuFreqOn int
 	err := scanner.Scan(
 		&n.ID, &n.Name, &n.Region, &n.ProbeHost, &n.ProbeHostV4, &n.ProbeHostV6, &n.ProbePort, &protocolsJSON,
-		&n.HeartbeatSec, &n.TelemetrySampleSec, &n.TelemetryReportSec, &n.LightReportSec, &cpuFreqOn, &n.ProcSampleSec, &n.ProcTopK, &n.MaxBandwidthMB, &n.MaxConcurrency,
+		&n.HeartbeatSec, &n.TelemetrySampleSec, &n.TelemetryReportSec, &n.LightReportSec, &cpuFreqOn, &n.ProcSampleSec, &n.ProcTopK, &n.HealthProbeSec, &n.MaxBandwidthMB, &n.MaxConcurrency,
 		&autoUpdate, &n.UpdateCheckIntervalMin, &n.UpdateChannel, &n.UpdatePinnedVersion, &n.UpdateDownloadBase,
 		&paused, &disabled, &probeReady, &tcpReady, &quicReady, &n.QUICALPN, &n.QUICError,
 		&n.PublicIPv4, &n.PublicIPv6,
@@ -132,6 +132,9 @@ func scanNode(scanner interface{ Scan(dest ...any) error }, now time.Time) (Node
 	}
 	if n.ProcTopK <= 0 {
 		n.ProcTopK = 10
+	}
+	if n.HealthProbeSec < 0 {
+		n.HealthProbeSec = 60
 	}
 	n.AutoUpdate = autoUpdate != 0
 	n.UpdateCheckIntervalMin = clampUpdateInterval(n.UpdateCheckIntervalMin)
@@ -171,7 +174,7 @@ func scanNode(scanner interface{ Scan(dest ...any) error }, now time.Time) (Node
 
 const selectNodeCols = `
 	id, name, region, probe_host, probe_host_v4, probe_host_v6, probe_port, protocols_json,
-	heartbeat_sec, telemetry_sample_sec, telemetry_report_sec, light_report_sec, cpu_freq_enabled, proc_sample_sec, proc_top_k, max_bandwidth_mb, max_concurrency,
+	heartbeat_sec, telemetry_sample_sec, telemetry_report_sec, light_report_sec, cpu_freq_enabled, proc_sample_sec, proc_top_k, health_probe_sec, max_bandwidth_mb, max_concurrency,
 	auto_update, update_check_interval_min, update_channel, update_pinned_version, update_download_base,
 	paused, disabled, probe_ready, tcp_ready, quic_ready, quic_alpn, quic_error,
 	public_ipv4, public_ipv6,
@@ -278,13 +281,13 @@ func (s *Service) CreateNode(ctx context.Context, origin string, input CreateNod
 	res, err := s.db.ExecContext(ctx, `
 		INSERT INTO agent_nodes (
 			name, region, probe_host, probe_host_v4, probe_host_v6, probe_port, protocols_json,
-			heartbeat_sec, telemetry_sample_sec, telemetry_report_sec, light_report_sec, cpu_freq_enabled, proc_sample_sec, proc_top_k, max_bandwidth_mb, max_concurrency,
+			heartbeat_sec, telemetry_sample_sec, telemetry_report_sec, light_report_sec, cpu_freq_enabled, proc_sample_sec, proc_top_k, health_probe_sec, max_bandwidth_mb, max_concurrency,
 			auto_update, update_check_interval_min, update_channel, update_pinned_version, update_download_base,
 			config_version, display_fields_json, enroll_token_hash, enroll_token_prefix, enroll_expires_at,
 			install_step, install_progress, install_message, install_error, install_updated_at, install_deadline_at,
 			install_report_hash, install_report_expires_at,
 			created_at, updated_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 60, 10, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, 0, '等待执行安装脚本', '', ?, ?, ?, ?, ?, ?)
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 60, 10, 60, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, 0, '等待执行安装脚本', '', ?, ?, ?, ?, ?, ?)
 	`, name, strings.TrimSpace(input.Region), strings.TrimSpace(input.ProbeHost),
 		strings.TrimSpace(input.ProbeHostV4), strings.TrimSpace(input.ProbeHostV6), port, string(protocolsJSON),
 		hb, telSample, telReport, lightReport, bw, conc, autoUpdate, updInterval, updChannel, updPinned, updBase,
@@ -439,6 +442,7 @@ type UpdateNodeInput struct {
 	CPUFreqEnabled         *bool                   `json:"cpu_freq_enabled,omitempty"`
 	ProcSampleSec          *int                    `json:"proc_sample_sec,omitempty"`
 	ProcTopK               *int                    `json:"proc_top_k,omitempty"`
+	HealthProbeSec         *int                    `json:"health_probe_sec,omitempty"`
 	MaxBandwidthMB         *int                    `json:"max_bandwidth_mb,omitempty"`
 	MaxConcurrency         *int                    `json:"max_concurrency,omitempty"`
 	AutoUpdate             *bool                   `json:"auto_update,omitempty"`
@@ -527,6 +531,17 @@ func (s *Service) UpdateNode(ctx context.Context, id int64, input UpdateNodeInpu
 			procTopK = 50
 		}
 	}
+	healthProbeSec := cur.HealthProbeSec
+	if input.HealthProbeSec != nil {
+		healthProbeSec = *input.HealthProbeSec
+		if healthProbeSec < 0 {
+			healthProbeSec = 0
+		} else if healthProbeSec > 0 && healthProbeSec < 30 {
+			healthProbeSec = 30
+		} else if healthProbeSec > 3600 {
+			healthProbeSec = 3600
+		}
+	}
 
 	protocols := cur.Protocols
 	if len(input.Protocols) > 0 {
@@ -583,12 +598,12 @@ func (s *Service) UpdateNode(ctx context.Context, id int64, input UpdateNodeInpu
 	_, err = s.db.ExecContext(ctx, `
 		UPDATE agent_nodes SET
 			name = ?, region = ?, probe_host = ?, probe_host_v4 = ?, probe_host_v6 = ?, probe_port = ?, protocols_json = ?,
-			heartbeat_sec = ?, telemetry_sample_sec = ?, telemetry_report_sec = ?, light_report_sec = ?, cpu_freq_enabled = ?, proc_sample_sec = ?, proc_top_k = ?, max_bandwidth_mb = ?, max_concurrency = ?,
+			heartbeat_sec = ?, telemetry_sample_sec = ?, telemetry_report_sec = ?, light_report_sec = ?, cpu_freq_enabled = ?, proc_sample_sec = ?, proc_top_k = ?, health_probe_sec = ?, max_bandwidth_mb = ?, max_concurrency = ?,
 			auto_update = ?, update_check_interval_min = ?, update_channel = ?, update_pinned_version = ?, update_download_base = ?,
 			config_version = ?, config_sync_error = '',
 			paused = ?, disabled = ?, display_fields_json = ?, updated_at = ?
 		WHERE id = ?
-	`, name, region, host, hostV4, hostV6, port, string(protocolsJSON), hb, telSample, telReport, lightReport, boolToInt(cpuFreqOn), procSampleSec, procTopK, bw, conc,
+	`, name, region, host, hostV4, hostV6, port, string(protocolsJSON), hb, telSample, telReport, lightReport, boolToInt(cpuFreqOn), procSampleSec, procTopK, healthProbeSec, bw, conc,
 		autoInt, updInterval, updChannel, updPinned, updBase,
 		nextConfigVersion, pausedInt, disabledInt, displayFieldsJSON, nowStr, id)
 	if err != nil {
@@ -777,14 +792,14 @@ func (s *Service) Enroll(ctx context.Context, origin string, input EnrollInput) 
 	wantHash := hashToken(trimmed)
 	var id int64
 	var name, storedHash, expiresAt, protocolsJSON, updChannel, updPinned, updBase string
-	var port, hb, telSample, telReport, lightReport, cpuFreqOn, procSampleSec, procTopK, bw, conc, autoUpdate, updInterval, configVer, paused, disabled int
+	var port, hb, telSample, telReport, lightReport, cpuFreqOn, procSampleSec, procTopK, healthProbeSec, bw, conc, autoUpdate, updInterval, configVer, paused, disabled int
 	err := s.db.QueryRowContext(ctx, `
 		SELECT id, name, enroll_token_hash, enroll_expires_at, probe_port, protocols_json,
-		       heartbeat_sec, telemetry_sample_sec, telemetry_report_sec, light_report_sec, cpu_freq_enabled, proc_sample_sec, proc_top_k, max_bandwidth_mb, max_concurrency,
+		       heartbeat_sec, telemetry_sample_sec, telemetry_report_sec, light_report_sec, cpu_freq_enabled, proc_sample_sec, proc_top_k, health_probe_sec, max_bandwidth_mb, max_concurrency,
 		       auto_update, update_check_interval_min, update_channel, update_pinned_version, update_download_base,
 		       config_version, paused, disabled
 		FROM agent_nodes WHERE enroll_token_hash = ?
-	`, wantHash).Scan(&id, &name, &storedHash, &expiresAt, &port, &protocolsJSON, &hb, &telSample, &telReport, &lightReport, &cpuFreqOn, &procSampleSec, &procTopK, &bw, &conc,
+	`, wantHash).Scan(&id, &name, &storedHash, &expiresAt, &port, &protocolsJSON, &hb, &telSample, &telReport, &lightReport, &cpuFreqOn, &procSampleSec, &procTopK, &healthProbeSec, &bw, &conc,
 		&autoUpdate, &updInterval, &updChannel, &updPinned, &updBase, &configVer, &paused, &disabled)
 	if errors.Is(err, sql.ErrNoRows) {
 		return EnrollResult{}, ErrInvalidToken
@@ -824,6 +839,7 @@ func (s *Service) Enroll(ctx context.Context, origin string, input EnrollInput) 
 	protocols := sanitizeProtocols(rawProtos)
 	telSample, telReport, lightReport = clampFreqDefaults(telSample, telReport, lightReport)
 	cpuFreqBool := cpuFreqOn != 0
+	hp := healthProbeSec
 	return EnrollResult{
 		BackendURL:             strings.TrimRight(strings.TrimSpace(origin), "/"),
 		NodeID:                 id,
@@ -839,6 +855,7 @@ func (s *Service) Enroll(ctx context.Context, origin string, input EnrollInput) 
 		CPUFreqEnabled:         &cpuFreqBool,
 		ProcSampleSec:          procSampleSec,
 		ProcTopK:               procTopK,
+		HealthProbeSec:         &hp,
 		MaxBandwidthMB:         bw,
 		MaxConcurrency:         conc,
 		AutoUpdate:             autoUpdate != 0,

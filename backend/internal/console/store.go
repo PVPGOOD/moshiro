@@ -557,5 +557,34 @@ func migrateStore(db *sql.DB) error {
 			return err
 		}
 	}
+	if version < 15 {
+		rows, err := tx.Query(`PRAGMA table_info(agent_nodes)`)
+		if err != nil {
+			return err
+		}
+		hasCol := false
+		for rows.Next() {
+			var cid int
+			var name, ctype string
+			var notnull, pk int
+			var dflt sql.NullString
+			if err := rows.Scan(&cid, &name, &ctype, &notnull, &dflt, &pk); err != nil {
+				rows.Close()
+				return err
+			}
+			if name == "health_probe_sec" {
+				hasCol = true
+			}
+		}
+		rows.Close()
+		if !hasCol {
+			if _, err := tx.Exec(`ALTER TABLE agent_nodes ADD COLUMN health_probe_sec INTEGER NOT NULL DEFAULT 60`); err != nil {
+				return err
+			}
+		}
+		if _, err := tx.Exec(`PRAGMA user_version = 15;`); err != nil {
+			return err
+		}
+	}
 	return tx.Commit()
 }

@@ -16,6 +16,71 @@ export type PublicTelemetryTick = {
   tx?: number
 }
 
+export type PublicHostHealth = {
+  virt_type?: string
+  cpu_model?: string
+  cpu_base_mhz?: number
+  cpu_steal_pct?: number
+  cpu_iowait_pct?: number
+  cpu_sched_jitter_us?: number
+  cpu_sched_p99_us?: number
+  psi_cpu_some10?: number
+  psi_mem_some10?: number
+  psi_mem_full10?: number
+  psi_io_some10?: number
+  psi_io_full10?: number
+  mem_lat_ns?: number
+  mem_swap_total_bytes?: number
+  mem_swap_used_bytes?: number
+  mem_swap_pct?: number
+  mem_pgmajfault_ps?: number
+  mem_swap_in_ps?: number
+  mem_swap_out_ps?: number
+  disk_read_bps?: number
+  disk_write_bps?: number
+  disk_read_iops?: number
+  disk_write_iops?: number
+  disk_await_ms?: number
+  disk_util_pct?: number
+  disk_read_lat_ms?: number
+  disk_write_lat_ms?: number
+  disk_fsync_ms?: number
+  bench_at?: string
+  oversell_score: number
+  oversell_level?: string
+  oversell_label?: string
+  oversell_tone?: string
+  oversell_reasons?: string[]
+}
+
+export type HealthHistoryPoint = {
+  ts: number
+  samples: number
+  cpu_steal_avg?: number
+  cpu_steal_max?: number
+  cpu_iowait_avg?: number
+  cpu_sched_p99_us_avg?: number
+  cpu_sched_p99_us_max?: number
+  psi_cpu_some10_avg?: number
+  psi_mem_some10_avg?: number
+  psi_io_some10_avg?: number
+  mem_lat_ns_avg?: number
+  mem_lat_ns_max?: number
+  disk_read_bps_avg?: number
+  disk_write_bps_avg?: number
+  disk_read_iops_avg?: number
+  disk_write_iops_avg?: number
+  disk_await_ms_avg?: number
+  disk_await_ms_max?: number
+  disk_util_pct_avg?: number
+  disk_read_lat_ms_avg?: number
+  disk_write_lat_ms_avg?: number
+  disk_fsync_ms_avg?: number
+  disk_fsync_ms_max?: number
+  oversell_score_avg: number
+  oversell_score_max: number
+}
+
 export type PublicTelemetry = {
   cpu_cores?: number
   cpu_percent?: number
@@ -38,6 +103,7 @@ export type PublicTelemetry = {
   agent_uptime_sec?: number
   collected_at?: string
   recent_ticks?: PublicTelemetryTick[]
+  health?: PublicHostHealth
 }
 
 export type PublicNode = {
@@ -263,8 +329,9 @@ export type NodeHistoryResponse = {
   retention_days: number
   step_sec: number
   active_days?: string[]
-  fields: { system: boolean; cpu: boolean; memory: boolean; disk: boolean; network: boolean; process: boolean; uptime: boolean }
+  fields: { system: boolean; cpu: boolean; memory: boolean; disk: boolean; network: boolean; process: boolean; uptime: boolean; health?: boolean }
   points: TelemetryHistoryPoint[]
+  health?: HealthHistoryPoint[]
 }
 
 export type PublicProbeLightTick = {
@@ -297,5 +364,5 @@ export type TaskHistoryResponse = {
   recent: PublicProbeRun[]
 }
 
-export type NodeMetricCategory = 'cpu' | 'memory' | 'disk' | 'network' | 'process'
+export type NodeMetricCategory = 'cpu' | 'memory' | 'disk' | 'network' | 'process' | 'health'
 export type Selection = { kind: 'node'; name: string } | { kind: 'task'; id: number } | { kind: 'diag'; id: number } | null

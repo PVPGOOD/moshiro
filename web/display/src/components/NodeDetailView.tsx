@@ -51,6 +51,15 @@ type LiveSample = {
   txBps: number
 }
 
+type HealthSubTab = 'overview' | 'cpu' | 'memory' | 'disk'
+
+const HEALTH_SUB_TABS: readonly { id: HealthSubTab; label: string }[] = [
+  { id: 'overview', label: '总览' },
+  { id: 'cpu', label: 'CPU 调度' },
+  { id: 'memory', label: '内存延迟' },
+  { id: 'disk', label: '磁盘 I/O' },
+]
+
 export function NodeDetailView({
   node,
   history,
@@ -67,12 +76,14 @@ export function NodeDetailView({
   onOpenDiag,
 }: Props) {
   const [liveSamples, setLiveSamples] = useState<LiveSample[]>([])
+  const [healthTab, setHealthTab] = useState<HealthSubTab>('overview')
   const t = node.telemetry
   const [liveUptimeSec, setLiveUptimeSec] = useState<number | undefined>(t?.host_uptime_sec)
   const lastSyncRef = useRef<number>(0)
 
   const categories = useMemo<CategoryEntry[]>(() => {
-    const f = history?.fields ?? { cpu: true, memory: true, disk: true, network: true, process: false }
+    const f = history?.fields ?? { cpu: true, memory: true, disk: true, network: true, process: false, health: true }
+    const h = t?.health
     const out: CategoryEntry[] = []
     if (f.cpu) {
       out.push({
@@ -122,8 +133,17 @@ export function NodeDetailView({
         sub: t?.agent_rss_bytes ? `Agent ${formatBytes(t.agent_rss_bytes)}` : '系统进程数',
       })
     }
+    if (f.health !== false && (h || (history?.health && history.health.length > 0))) {
+      out.push({
+        id: 'health',
+        label: '健康/超售',
+        icon: 'radar',
+        value: h?.oversell_label ?? '—',
+        sub: h ? `评分 ${h.oversell_score} · Steal ${(h.cpu_steal_pct ?? 0).toFixed(1)}%` : '母鸡争抢与延迟',
+      })
+    }
     return out
-  }, [history?.fields, t])
+  }, [history?.fields, history?.health, t])
 
   const effectiveCat: NodeMetricCategory = categories.some(c => c.id === category) ? category : (categories[0]?.id ?? 'cpu')
 
@@ -208,6 +228,25 @@ export function NodeDetailView({
     const disk: SeriesPoint[] = []
     const net: NetRatePoint[] = []
     const proc: SeriesPoint[] = []
+    const steal: SeriesPoint[] = []
+    const sched: SeriesPoint[] = []
+    const memLat: SeriesPoint[] = []
+    const diskLat: SeriesPoint[] = []
+    const diskAwait: SeriesPoint[] = []
+    const diskUtil: SeriesPoint[] = []
+    const oversell: SeriesPoint[] = []
+
+    for (const hp of history?.health ?? []) {
+      if (hp.cpu_steal_avg !== undefined) steal.push({ ts: hp.ts, avg: hp.cpu_steal_avg, max: hp.cpu_steal_max })
+      if (hp.cpu_sched_p99_us_avg !== undefined) sched.push({ ts: hp.ts, avg: Number((hp.cpu_sched_p99_us_avg / 1000).toFixed(2)), max: hp.cpu_sched_p99_us_max !== undefined ? Number((hp.cpu_sched_p99_us_max / 1000).toFixed(2)) : undefined })
+      if (hp.mem_lat_ns_avg !== undefined && hp.mem_lat_ns_avg > 0) memLat.push({ ts: hp.ts, avg: hp.mem_lat_ns_avg, max: hp.mem_lat_ns_max })
+      if (hp.disk_fsync_ms_avg !== undefined || hp.disk_await_ms_avg !== undefined) {
+        diskLat.push({ ts: hp.ts, avg: hp.disk_fsync_ms_avg ?? hp.disk_await_ms_avg ?? 0, max: hp.disk_fsync_ms_max ?? hp.disk_await_ms_max })
+      }
+      if (hp.disk_await_ms_avg !== undefined) diskAwait.push({ ts: hp.ts, avg: hp.disk_await_ms_avg, max: hp.disk_await_ms_max })
+      if (hp.disk_util_pct_avg !== undefined) diskUtil.push({ ts: hp.ts, avg: hp.disk_util_pct_avg })
+      oversell.push({ ts: hp.ts, avg: hp.oversell_score_avg, max: hp.oversell_score_max })
+    }
 
     let lastTS = 0
     for (const p of backendPts) {
@@ -258,6 +297,13 @@ export function NodeDetailView({
         disk: disk.filter(p => p.ts >= range.from - step && p.ts <= range.to + 5),
         net: net.filter(p => p.ts >= range.from - step && p.ts <= range.to + 5),
         proc: proc.filter(p => p.ts >= range.from - step && p.ts <= range.to + 5),
+        steal: steal.filter(p => p.ts >= range.from - step && p.ts <= range.to + 5),
+        sched: sched.filter(p => p.ts >= range.from - step && p.ts <= range.to + 5),
+        memLat: memLat.filter(p => p.ts >= range.from - step && p.ts <= range.to + 5),
+        diskLat: diskLat.filter(p => p.ts >= range.from - step && p.ts <= range.to + 5),
+        diskAwait: diskAwait.filter(p => p.ts >= range.from - step && p.ts <= range.to + 5),
+        diskUtil: diskUtil.filter(p => p.ts >= range.from - step && p.ts <= range.to + 5),
+        oversell: oversell.filter(p => p.ts >= range.from - step && p.ts <= range.to + 5),
       },
     }
   }, [history, liveSamples, isLiveTail, timeSelection, resolvedRange])
@@ -363,13 +409,223 @@ export function NodeDetailView({
                     <TelemetryChart title="内存 (RAM) 占用" icon="memory" unit="%" points={series.mem} range={activeRange} stepSec={activeStepSec} color="#2d55a6" fixedMax={100} />
                   )}
                   {effectiveCat === 'disk' && (
-                    <TelemetryChart title="存储 (磁盘) 占用" icon="storage" unit="%" points={series.disk} range={activeRange} stepSec={activeStepSec} color="#226344" fixedMax={100} />
+                    <div className="health-chart-stack">
+                      <TelemetryChart title="存储 (磁盘) 占用" icon="storage" unit="%" points={series.disk} range={activeRange} stepSec={activeStepSec} color="#226344" fixedMax={100} />
+                      {t?.health && (
+                        <div className="health-summary-grid">
+                          <div className="health-kv-card">
+                            <span className="kv-label">读写吞吐</span>
+                            <strong className="mono">R {formatBytesRate(t.health.disk_read_bps ?? 0)} / W {formatBytesRate(t.health.disk_write_bps ?? 0)}</strong>
+                          </div>
+                          <div className="health-kv-card">
+                            <span className="kv-label">IOPS</span>
+                            <strong className="mono">R {(t.health.disk_read_iops ?? 0).toFixed(0)} / W {(t.health.disk_write_iops ?? 0).toFixed(0)}</strong>
+                          </div>
+                          <div className="health-kv-card">
+                            <span className="kv-label">队列 await / 繁忙度</span>
+                            <strong className="mono">{(t.health.disk_await_ms ?? 0).toFixed(2)} ms · {(t.health.disk_util_pct ?? 0).toFixed(1)}%</strong>
+                          </div>
+                          <div className="health-kv-card">
+                            <span className="kv-label">4KB 读 / 写 / fsync</span>
+                            <strong className="mono">{(t.health.disk_read_lat_ms ?? 0).toFixed(2)} / {(t.health.disk_write_lat_ms ?? 0).toFixed(2)} / {(t.health.disk_fsync_ms ?? 0).toFixed(2)} ms</strong>
+                          </div>
+                        </div>
+                      )}
+                    </div>
                   )}
                   {effectiveCat === 'network' && (
                     <NetTrafficChart points={series.net} range={activeRange} stepSec={activeStepSec} showPeakBands={timeSelection.mode === 'history' || timeSelection.windowSec >= 21600} />
                   )}
                   {effectiveCat === 'process' && (
                     <TelemetryChart title="系统进程数" icon="layers" unit="" points={series.proc} range={activeRange} stepSec={activeStepSec} color="#7a5311" />
+                  )}
+                  {effectiveCat === 'health' && (
+                    <div className="health-panel-body">
+                      {t?.health && (
+                        <div className="health-summary-grid">
+                          <div className="health-kv-card is-highlight">
+                            <span className="kv-label">母鸡超售评估</span>
+                            <span className="health-kv-value">
+                              <span className="badge" data-tone={t.health.oversell_tone || 'neutral'}>{t.health.oversell_label || '正常'}</span>
+                              <strong className="mono">{t.health.oversell_score} / 100</strong>
+                            </span>
+                            <span className="meter-sub">
+                              {t.health.oversell_reasons && t.health.oversell_reasons.length > 0
+                                ? t.health.oversell_reasons.join(' · ')
+                                : '当前未见明显宿主机争抢'}
+                            </span>
+                          </div>
+                          <div className="health-kv-card">
+                            <span className="kv-label">CPU 调度与抢占</span>
+                            <strong className="mono">{(t.health.cpu_steal_pct ?? 0).toFixed(2)}% Steal</strong>
+                            <span className="meter-sub mono">
+                              P99 {t.health.cpu_sched_p99_us ? `${(t.health.cpu_sched_p99_us / 1000).toFixed(2)} ms` : '—'} · PSI {(t.health.psi_cpu_some10 ?? 0).toFixed(1)}%
+                            </span>
+                          </div>
+                          <div className="health-kv-card">
+                            <span className="kv-label">内存访问延迟</span>
+                            <strong className="mono">{t.health.mem_lat_ns && t.health.mem_lat_ns > 0 ? `${Math.round(t.health.mem_lat_ns)} ns` : '—'}</strong>
+                            <span className="meter-sub mono">
+                              Swap {(t.health.mem_swap_pct ?? 0).toFixed(1)}% · PSI {(t.health.psi_mem_some10 ?? 0).toFixed(1)}%
+                            </span>
+                          </div>
+                          <div className="health-kv-card">
+                            <span className="kv-label">磁盘 I/O 延迟</span>
+                            <strong className="mono">{t.health.disk_fsync_ms && t.health.disk_fsync_ms > 0 ? `${t.health.disk_fsync_ms.toFixed(2)} ms` : '—'} fsync</strong>
+                            <span className="meter-sub mono">
+                              await {(t.health.disk_await_ms ?? 0).toFixed(2)} ms · PSI {(t.health.psi_io_some10 ?? 0).toFixed(1)}%
+                            </span>
+                          </div>
+                        </div>
+                      )}
+
+                      <div className="health-subbar">
+                        <div className="health-subtabs" role="tablist" aria-label="健康维度">
+                          {HEALTH_SUB_TABS.map(tab => {
+                            const active = healthTab === tab.id
+                            return (
+                              <button
+                                key={tab.id}
+                                type="button"
+                                role="tab"
+                                aria-selected={active}
+                                className={active ? 'health-subtab is-active' : 'health-subtab'}
+                                onClick={() => setHealthTab(tab.id)}
+                              >
+                                {tab.label}
+                              </button>
+                            )
+                          })}
+                        </div>
+                        {t?.health && (
+                          <span className="health-env-meta mono">
+                            {t.health.virt_type || '未知虚拟化'}
+                            {t.health.cpu_base_mhz ? ` · ${Math.round(t.health.cpu_base_mhz)} MHz` : ''}
+                          </span>
+                        )}
+                      </div>
+
+                      {healthTab === 'overview' && (
+                        <div className="health-chart-grid">
+                          <div className="health-chart-cell">
+                            <TelemetryChart title="超售与争抢评分" icon="radar" unit="" points={series.oversell} range={activeRange} stepSec={activeStepSec} color="#7a5311" fixedMax={100} />
+                          </div>
+                          <div className="health-chart-cell">
+                            <TelemetryChart title="CPU 调度唤醒 P99" icon="schedule" unit=" ms" points={series.sched} range={activeRange} stepSec={activeStepSec} color="#262626" />
+                          </div>
+                          <div className="health-chart-cell">
+                            <TelemetryChart title="内存随机访问延迟" icon="memory" unit=" ns" points={series.memLat} range={activeRange} stepSec={activeStepSec} color="#2d55a6" />
+                          </div>
+                          <div className="health-chart-cell">
+                            <TelemetryChart title="磁盘 fsync / await" icon="storage" unit=" ms" points={series.diskLat} range={activeRange} stepSec={activeStepSec} color="#226344" />
+                          </div>
+                        </div>
+                      )}
+
+                      {healthTab === 'cpu' && (
+                        <div className="health-chart-stack">
+                          <TelemetryChart title="CPU Steal 比例" icon="cpu" unit="%" points={series.steal} range={activeRange} stepSec={activeStepSec} color="#9e2a2b" />
+                          <TelemetryChart title="CPU 调度唤醒 P99 延迟" icon="schedule" unit=" ms" points={series.sched} range={activeRange} stepSec={activeStepSec} color="#262626" />
+                          {t?.health?.cpu_model && (
+                            <div className="health-detail-note mono">处理器：{t.health.cpu_model}</div>
+                          )}
+                        </div>
+                      )}
+
+                      {healthTab === 'memory' && (
+                        <div className="health-chart-stack">
+                          <TelemetryChart title="内存随机访问延迟 (8 MiB 指针链)" icon="memory" unit=" ns" points={series.memLat} range={activeRange} stepSec={activeStepSec} color="#2d55a6" />
+                          {t?.health && (
+                            <div className="health-summary-grid">
+                              <div className="health-kv-card">
+                                <span className="kv-label">Swap 占用</span>
+                                <strong className="mono">{(t.health.mem_swap_pct ?? 0).toFixed(1)}%</strong>
+                                <span className="meter-sub mono">{formatBytes(t.health.mem_swap_used_bytes)} / {formatBytes(t.health.mem_swap_total_bytes)}</span>
+                              </div>
+                              <div className="health-kv-card">
+                                <span className="kv-label">换入 / 换出</span>
+                                <strong className="mono">{(t.health.mem_swap_in_ps ?? 0).toFixed(1)} / {(t.health.mem_swap_out_ps ?? 0).toFixed(1)} p/s</strong>
+                              </div>
+                              <div className="health-kv-card">
+                                <span className="kv-label">主缺页率</span>
+                                <strong className="mono">{(t.health.mem_pgmajfault_ps ?? 0).toFixed(1)} /s</strong>
+                              </div>
+                              <div className="health-kv-card">
+                                <span className="kv-label">内存 PSI (some / full)</span>
+                                <strong className="mono">{(t.health.psi_mem_some10 ?? 0).toFixed(1)}% / {(t.health.psi_mem_full10 ?? 0).toFixed(1)}%</strong>
+                              </div>
+                            </div>
+                          )}
+                        </div>
+                      )}
+
+                      {healthTab === 'disk' && (
+                        <div className="health-chart-stack">
+                          <div className="health-chart-grid">
+                            <div className="health-chart-cell">
+                              <TelemetryChart title="磁盘 fsync 延迟" icon="storage" unit=" ms" points={series.diskLat} range={activeRange} stepSec={activeStepSec} color="#226344" />
+                            </div>
+                            <div className="health-chart-cell">
+                              <TelemetryChart title="队列平均等待 await" icon="schedule" unit=" ms" points={series.diskAwait} range={activeRange} stepSec={activeStepSec} color="#7a5311" />
+                            </div>
+                          </div>
+                          <div className="health-chart-cell">
+                            <TelemetryChart title="磁盘繁忙度 util" icon="speed" unit="%" points={series.diskUtil} range={activeRange} stepSec={activeStepSec} color="#262626" fixedMax={100} />
+                          </div>
+                          {t?.health && (
+                            <div className="health-summary-grid">
+                              <div className="health-kv-card">
+                                <span className="kv-label">读写吞吐</span>
+                                <strong className="mono">R {formatBytesRate(t.health.disk_read_bps ?? 0)} / W {formatBytesRate(t.health.disk_write_bps ?? 0)}</strong>
+                              </div>
+                              <div className="health-kv-card">
+                                <span className="kv-label">IOPS</span>
+                                <strong className="mono">R {(t.health.disk_read_iops ?? 0).toFixed(0)} / W {(t.health.disk_write_iops ?? 0).toFixed(0)}</strong>
+                              </div>
+                              <div className="health-kv-card">
+                                <span className="kv-label">队列 await / 繁忙度</span>
+                                <strong className="mono">{(t.health.disk_await_ms ?? 0).toFixed(2)} ms · {(t.health.disk_util_pct ?? 0).toFixed(1)}%</strong>
+                              </div>
+                              <div className="health-kv-card">
+                                <span className="kv-label">4KB 读 / 写 / fsync</span>
+                                <strong className="mono">{(t.health.disk_read_lat_ms ?? 0).toFixed(2)} / {(t.health.disk_write_lat_ms ?? 0).toFixed(2)} / {(t.health.disk_fsync_ms ?? 0).toFixed(2)} ms</strong>
+                              </div>
+                            </div>
+                          )}
+                          {(history?.health?.length ?? 0) > 0 && (
+                            <div className="health-table-wrap">
+                              <table className="health-data-table mono">
+                                <thead>
+                                  <tr>
+                                    <th>时间</th>
+                                    <th>读 / 写</th>
+                                    <th>IOPS</th>
+                                    <th>await</th>
+                                    <th>繁忙度</th>
+                                    <th>4KB 读 / 写 / fsync</th>
+                                  </tr>
+                                </thead>
+                                <tbody>
+                                  {[...(history?.health ?? [])]
+                                    .slice(-10)
+                                    .reverse()
+                                    .map(row => (
+                                      <tr key={row.ts}>
+                                        <td>{new Date(row.ts * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })}</td>
+                                        <td>{formatBytesRate(row.disk_read_bps_avg ?? 0)} / {formatBytesRate(row.disk_write_bps_avg ?? 0)}</td>
+                                        <td>{(row.disk_read_iops_avg ?? 0).toFixed(0)} / {(row.disk_write_iops_avg ?? 0).toFixed(0)}</td>
+                                        <td>{(row.disk_await_ms_avg ?? 0).toFixed(2)} ms</td>
+                                        <td>{(row.disk_util_pct_avg ?? 0).toFixed(1)}%</td>
+                                        <td>{(row.disk_read_lat_ms_avg ?? 0).toFixed(2)} / {(row.disk_write_lat_ms_avg ?? 0).toFixed(2)} / {(row.disk_fsync_ms_avg ?? 0).toFixed(2)} ms</td>
+                                      </tr>
+                                    ))}
+                                </tbody>
+                              </table>
+                            </div>
+                          )}
+                        </div>
+                      )}
+                    </div>
                   )}
                 </>
               )}

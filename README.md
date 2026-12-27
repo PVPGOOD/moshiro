@@ -1,6 +1,14 @@
 # Moshiro
 
-Go 编写的双向 UDP/TCP 网络质量测量项目。
+Go 编写的双向 TCP / TLS / QUIC 网络质量测量与节点运维项目。
+
+## 主要能力
+
+- **双向测量与即时诊断**：支持 `Agent A ↔ Agent B` 双栈（IPv4 / IPv6）探测与周期任务，覆盖 TCP、TLS 与 QUIC（建连/握手耗时、RTT 分位数、拥塞窗口、丢包率与重传），以及实时流式 `ping` / `trace` / `dns` / `dot` / `doh` / `http` / `pmtu` 诊断。
+- **节点运维与遥测存储**：一次性认领令牌一键接入（Linux / Windows / OpenWrt）、WSS 长连接控制面（`permessage-deflate`）、主动/被动无残留卸载；90 天分钟级分块列式压缩遥测与 Top-K 进程历史，内置 `moshiro-backend migrate` 遗留数据一键迁移子命令。
+- **IP / ASN 富化**：集成 GeoLite2、Merged-IP、DB-IP City Lite、RIPE IPmap、`bgp.tools` 与 RIPEstat 多源融合查询。
+- **双端隔离与 MCP 运维**：独立访客端（`web/display/`）与管理端（`web/admin/`），Backend 支持 `-listen` / `-admin-listen` 双端口隔离监听；内置 `/api/v1/mcp` 读写运维工具与独立 API Key Scope 授权。
+- **自更新与回滚**：原生发行包与容器镜像（Docker Compose / Podman Quadlet）均支持更新检查、镜像源切换、备份与启动保护自动回滚。
 
 ## 原生运行
 
@@ -10,20 +18,18 @@ Backend 前往 [Releases](https://github.com/PVPGOOD/moshiro/releases) 下载对
 - **Windows**：[amd64](https://github.com/PVPGOOD/moshiro/releases/latest/download/moshiro-windows-amd64.zip) | [arm64](https://github.com/PVPGOOD/moshiro/releases/latest/download/moshiro-windows-arm64.zip)
 - **macOS**：暂未提供预构建发行包，可使用 Go 从源码运行
 
-解压后启动 Backend：
-
-首次启动会在运行日志打印认领码 `claim_code`。
+解压后启动 Backend（首次启动会在运行日志打印认领码 `claim_code`，访问管理端 `/setup` 完成初始化）：
 
 ```sh
-./moshiro-backend -web-dir web/display
-# Windows: .\moshiro-backend.exe -web-dir web/display
+./moshiro-backend -listen 127.0.0.1:8080 -admin-listen 127.0.0.1:8081 -web-dir web/display -admin-web-dir web/admin
+# Windows: .\moshiro-backend.exe -listen 127.0.0.1:8080 -admin-listen 127.0.0.1:8081 -web-dir web/display -admin-web-dir web/admin
 ```
 
-管理站单独托管 `web/admin/` 并代理 `/api/v1/admin/` 与 `/api/v1/auth/`，访问管理端进入 `/setup` 完成初始化。Agent 后续支持在 Backend 管理端生成一键部署链接接入。
+Agent 在管理端「节点」页面预登记后生成一键安装命令接入。
 
 ## 容器运行
 
-提供多架构镜像（Docker Compose / Podman Quadlet），镜像地址与部署步骤见 [容器与部署说明](docs/deploy.md)。
+提供多架构镜像（Docker Compose / Podman Quadlet），镜像地址、双端口隔离与自动更新说明见 [容器与部署说明](docs/deploy.md)。
 
 ```sh
 # Docker Compose
@@ -45,11 +51,11 @@ npm --prefix web/admin ci && npm --prefix web/admin run dev       # http://127.0
 go run ./agent/cmd/agent -backend http://127.0.0.1:8080
 ```
 
-相关文档：[项目框架设计](docs/architecture.md) · [Backend 设计](docs/backend.md) · [开发与 Git 约定](AGENTS.md)
+相关文档：[项目框架设计](docs/architecture.md) · [Backend 设计](docs/backend.md) · [Agent 设计](docs/agent.md) · [容器与部署](docs/deploy.md) · [开发与 Git 约定](AGENTS.md) · [变更日志](CHANGELOG.md)
 
 ## 说明
 
-本项目处于早期开发阶段，Agent 长连接与实际 UDP/TCP 测量能力按文档逐步完善。部署至公网时请使用 HTTPS 并保留默认安全 Cookie 设置。
+部署至公网时请使用 HTTPS 并保留默认安全 Cookie 设置（`-secure-cookies=true`）。
 
 ## 贡献者
 

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { formatBytesRate } from '../charts'
 import { formatBootTime, formatBytes, formatOSLabel, formatUptimeFull, meterTone } from '../format'
 import { DisplayIcon } from '../Icon'
@@ -6,18 +6,56 @@ import { OsIcon } from '../OsIcon'
 import type { PublicNode } from '../types'
 import { AnimatedNumber } from './AnimatedNumber'
 
-function MeterRow({ label, percent, subline }: { label: string; percent: number; subline?: string }) {
+function MiniSparkline({ values, tone = 'neutral' }: { values: number[]; tone?: string }) {
+  const path = useMemo(() => {
+    if (values.length < 2) return ''
+    const w = 64
+    const h = 16
+    const max = Math.max(100, ...values)
+    const min = 0
+    const span = Math.max(1, max - min)
+    return values
+      .map((v, i) => {
+        const x = (i / (values.length - 1)) * w
+        const y = h - ((Math.max(min, Math.min(max, v)) - min) / span) * (h - 2) - 1
+        return `${i === 0 ? 'M' : 'L'}${x.toFixed(1)},${y.toFixed(1)}`
+      })
+      .join(' ')
+  }, [values])
+  if (!path) return null
+  return (
+    <svg className="card-sparkline" data-tone={tone} viewBox="0 0 64 16" aria-hidden="true">
+      <path d={path} fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  )
+}
+
+function MeterRow({
+  label,
+  percent,
+  subline,
+  sparkValues,
+}: {
+  label: string
+  percent: number
+  subline?: string
+  sparkValues?: number[]
+}) {
   const clamped = Math.max(0, Math.min(100, percent))
+  const tone = meterTone(percent)
   return (
     <div className="meter-row">
       <div className="meter-head">
         <span>{label}</span>
-        <strong className="mono">
-          <AnimatedNumber value={percent} format={n => `${n.toFixed(1)}%`} />
-        </strong>
+        <span className="meter-head-right">
+          {sparkValues && sparkValues.length >= 2 && <MiniSparkline values={sparkValues} tone={tone} />}
+          <strong className="mono">
+            <AnimatedNumber value={percent} format={n => `${n.toFixed(1)}%`} />
+          </strong>
+        </span>
       </div>
       <div className="meter-track" aria-hidden="true">
-        <span className="meter-fill" data-tone={meterTone(percent)} style={{ width: `${clamped}%` }} />
+        <span className="meter-fill" data-tone={tone} style={{ width: `${clamped}%` }} />
       </div>
       {subline && <span className="meter-sub mono">{subline}</span>}
     </div>
@@ -26,9 +64,19 @@ function MeterRow({ label, percent, subline }: { label: string; percent: number;
 
 export function NodeCard({ node, onSelect }: { node: PublicNode; onSelect: (name: string) => void }) {
   const t = node.telemetry
+  const h = t?.health
   const osLabel = formatOSLabel(node.os_name, node.os, node.arch)
   const hasNet = t && (t.net_tx_bytes_per_sec !== undefined || t.net_rx_bytes_per_sec !== undefined)
-  const hasFoot = Boolean(hasNet || t?.host_uptime_sec !== undefined || t?.host_boot_time)
+  const hasFoot = Boolean(hasNet || h || t?.host_uptime_sec !== undefined || t?.host_boot_time)
+
+  const cpuSpark = useMemo(() => {
+    const ticks = t?.recent_ticks
+    if (!ticks || ticks.length < 2) return []
+    return ticks
+      .map(tk => tk.cpu)
+      .filter((v): v is number => typeof v === 'number' && Number.isFinite(v))
+      .slice(-20)
+  }, [t?.recent_ticks])
 
   const [liveUptimeSec, setLiveUptimeSec] = useState<number | undefined>(t?.host_uptime_sec)
   const lastSyncRef = useRef(0)
@@ -72,7 +120,12 @@ export function NodeCard({ node, onSelect }: { node: PublicNode; onSelect: (name
       {t && (t.cpu_percent !== undefined || t.mem_percent !== undefined || t.disk_percent !== undefined) && (
         <div className="node-meters">
           {t.cpu_percent !== undefined && (
-            <MeterRow label="CPU" percent={t.cpu_percent} subline={t.cpu_cores ? `${t.cpu_cores} 核心` : undefined} />
+            <MeterRow
+              label="CPU"
+              percent={t.cpu_percent}
+              subline={t.cpu_cores ? `${t.cpu_cores} 核心` : undefined}
+              sparkValues={cpuSpark}
+            />
           )}
           {t.mem_percent !== undefined && (
             <MeterRow
@@ -88,6 +141,36 @@ export function NodeCard({ node, onSelect }: { node: PublicNode; onSelect: (name
               subline={t.disk_total_bytes ? `${formatBytes(t.disk_used_bytes)} / ${formatBytes(t.disk_total_bytes)}` : undefined}
             />
           )}
+        </div>
+      )}
+
+      {h && (
+        <div className="node-quick-health">
+          <div className="node-quick-head">
+            <span className="kv-label"><DisplayIcon name="radar" size={13} />母鸡状态</span>
+            <span className="net-pair mono">
+              <span className="badge" data-tone={h.oversell_tone || 'neutral'}>{h.oversell_label || '正常'}</span>
+              <span className="quick-score">{h.oversell_score} 分</span>
+            </span>
+          </div>
+          <div className="node-quick-grid">
+            <div className="node-quick-cell">
+              <span>Steal</span>
+              <strong className="mono">{(h.cpu_steal_pct ?? 0).toFixed(1)}%</strong>
+            </div>
+            <div className="node-quick-cell">
+              <span>调度 P99</span>
+              <strong className="mono">{h.cpu_sched_p99_us ? `${(h.cpu_sched_p99_us / 1000).toFixed(2)}ms` : '—'}</strong>
+            </div>
+            <div className="node-quick-cell">
+              <span>内存延迟</span>
+              <strong className="mono">{h.mem_lat_ns && h.mem_lat_ns > 0 ? `${Math.round(h.mem_lat_ns)}ns` : '—'}</strong>
+            </div>
+            <div className="node-quick-cell">
+              <span>fsync</span>
+              <strong className="mono">{h.disk_fsync_ms && h.disk_fsync_ms > 0 ? `${h.disk_fsync_ms.toFixed(1)}ms` : '—'}</strong>
+            </div>
+          </div>
         </div>
       )}
 

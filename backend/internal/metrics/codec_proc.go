@@ -11,6 +11,9 @@ type ProcEntry struct {
 	PID        int32   `json:"pid"`
 	PPID       int32   `json:"ppid,omitempty"`
 	Comm       string  `json:"comm"`
+	Cmdline    string  `json:"cmdline,omitempty"`
+	State      string  `json:"state,omitempty"`
+	Threads    int     `json:"threads,omitempty"`
 	CPUPercent float64 `json:"cpu_percent"`
 	RSSBytes   uint64  `json:"rss_bytes"`
 	IOReadBps  uint64  `json:"io_read_bps,omitempty"`

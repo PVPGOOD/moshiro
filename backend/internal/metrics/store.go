@@ -26,6 +26,11 @@ CREATE TABLE IF NOT EXISTS node_telemetry_raw (
 	node_id INTEGER NOT NULL,
 	ts INTEGER NOT NULL,
 	cpu REAL NOT NULL DEFAULT 0,
+	cpu_user REAL NOT NULL DEFAULT 0,
+	cpu_sys REAL NOT NULL DEFAULT 0,
+	cpu_softirq REAL NOT NULL DEFAULT 0,
+	cpu_iowait REAL NOT NULL DEFAULT 0,
+	cpu_steal REAL NOT NULL DEFAULT 0,
 	cpu_freq REAL NOT NULL DEFAULT 0,
 	mem REAL NOT NULL DEFAULT 0,
 	disk REAL NOT NULL DEFAULT 0,
@@ -115,6 +120,65 @@ CREATE TABLE IF NOT EXISTS proc_snapshot_chunks (
 	blob BLOB NOT NULL,
 	PRIMARY KEY (node_id, chunk_ts)
 ) WITHOUT ROWID;
+
+CREATE TABLE IF NOT EXISTS node_health_samples (
+	node_id INTEGER NOT NULL,
+	ts INTEGER NOT NULL,
+	cpu_steal_pct REAL NOT NULL DEFAULT 0,
+	cpu_iowait_pct REAL NOT NULL DEFAULT 0,
+	cpu_sched_jitter_us REAL NOT NULL DEFAULT 0,
+	cpu_sched_p99_us REAL NOT NULL DEFAULT 0,
+	psi_cpu_some10 REAL NOT NULL DEFAULT 0,
+	psi_mem_some10 REAL NOT NULL DEFAULT 0,
+	psi_mem_full10 REAL NOT NULL DEFAULT 0,
+	psi_io_some10 REAL NOT NULL DEFAULT 0,
+	psi_io_full10 REAL NOT NULL DEFAULT 0,
+	mem_lat_ns REAL NOT NULL DEFAULT 0,
+	mem_swap_pct REAL NOT NULL DEFAULT 0,
+	mem_pgmajfault_ps REAL NOT NULL DEFAULT 0,
+	disk_read_bps INTEGER NOT NULL DEFAULT 0,
+	disk_write_bps INTEGER NOT NULL DEFAULT 0,
+	disk_read_iops REAL NOT NULL DEFAULT 0,
+	disk_write_iops REAL NOT NULL DEFAULT 0,
+	disk_await_ms REAL NOT NULL DEFAULT 0,
+	disk_util_pct REAL NOT NULL DEFAULT 0,
+	disk_read_lat_ms REAL NOT NULL DEFAULT 0,
+	disk_write_lat_ms REAL NOT NULL DEFAULT 0,
+	disk_fsync_ms REAL NOT NULL DEFAULT 0,
+	oversell_score INTEGER NOT NULL DEFAULT 0,
+	oversell_level TEXT NOT NULL DEFAULT 'normal',
+	PRIMARY KEY (node_id, ts)
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS idx_node_health_ts ON node_health_samples(ts);
+
+CREATE TABLE IF NOT EXISTS node_anomaly_events (
+	id INTEGER PRIMARY KEY AUTOINCREMENT,
+	node_id INTEGER NOT NULL,
+	ts INTEGER NOT NULL,
+	kind TEXT NOT NULL,
+	severity TEXT NOT NULL DEFAULT 'warning',
+	reason TEXT NOT NULL DEFAULT '',
+	peak_value REAL NOT NULL DEFAULT 0,
+	cpu_pct REAL NOT NULL DEFAULT 0,
+	cpu_user_pct REAL NOT NULL DEFAULT 0,
+	cpu_sys_pct REAL NOT NULL DEFAULT 0,
+	cpu_softirq_pct REAL NOT NULL DEFAULT 0,
+	cpu_iowait_pct REAL NOT NULL DEFAULT 0,
+	cpu_steal_pct REAL NOT NULL DEFAULT 0,
+	mem_pct REAL NOT NULL DEFAULT 0,
+	disk_pct REAL NOT NULL DEFAULT 0,
+	load1 REAL NOT NULL DEFAULT 0,
+	psi_cpu_some10 REAL NOT NULL DEFAULT 0,
+	psi_mem_some10 REAL NOT NULL DEFAULT 0,
+	psi_io_some10 REAL NOT NULL DEFAULT 0,
+	disk_await_ms REAL NOT NULL DEFAULT 0,
+	disk_fsync_ms REAL NOT NULL DEFAULT 0,
+	mem_lat_ns REAL NOT NULL DEFAULT 0,
+	procs_json TEXT NOT NULL DEFAULT '[]',
+	raw_ticks_blob BLOB
+);
+CREATE INDEX IF NOT EXISTS idx_node_anomaly_node_ts ON node_anomaly_events(node_id, ts);
+CREATE INDEX IF NOT EXISTS idx_node_anomaly_ts ON node_anomaly_events(ts);
 
 CREATE TABLE IF NOT EXISTS node_traffic_minutely (
 	node_id INTEGER NOT NULL,
@@ -288,6 +352,12 @@ func Open(path string) (*Store, error) {
 	}
 	for _, stmt := range []string{
 		`ALTER TABLE node_telemetry_raw ADD COLUMN cpu_freq REAL NOT NULL DEFAULT 0`,
+		`ALTER TABLE node_telemetry_raw ADD COLUMN cpu_user REAL NOT NULL DEFAULT 0`,
+		`ALTER TABLE node_telemetry_raw ADD COLUMN cpu_sys REAL NOT NULL DEFAULT 0`,
+		`ALTER TABLE node_telemetry_raw ADD COLUMN cpu_softirq REAL NOT NULL DEFAULT 0`,
+		`ALTER TABLE node_telemetry_raw ADD COLUMN cpu_iowait REAL NOT NULL DEFAULT 0`,
+		`ALTER TABLE node_telemetry_raw ADD COLUMN cpu_steal REAL NOT NULL DEFAULT 0`,
+		`ALTER TABLE node_anomaly_events ADD COLUMN raw_ticks_blob BLOB`,
 		`ALTER TABLE node_telemetry_minutely ADD COLUMN cpu_freq_sum REAL NOT NULL DEFAULT 0`,
 		`ALTER TABLE node_telemetry_minutely ADD COLUMN cpu_freq_min REAL NOT NULL DEFAULT 0`,
 		`ALTER TABLE node_telemetry_minutely ADD COLUMN cpu_freq_max REAL NOT NULL DEFAULT 0`,
@@ -460,6 +530,8 @@ func (s *Store) Prune(ctx context.Context, now time.Time) {
 	_, _ = s.db.ExecContext(ctx, `DELETE FROM node_telemetry_hourly WHERE bucket_ts < ?`, cutoff)
 	_, _ = s.db.ExecContext(ctx, `DELETE FROM proc_snapshot_hot WHERE ts < ?`, nowUnix-procRetentionSec)
 	_, _ = s.db.ExecContext(ctx, `DELETE FROM proc_snapshot_chunks WHERE chunk_ts < ?`, truncateDay(nowUnix-procRetentionSec))
+	_, _ = s.db.ExecContext(ctx, `DELETE FROM node_health_samples WHERE ts < ?`, cutoff)
+	_, _ = s.db.ExecContext(ctx, `DELETE FROM node_anomaly_events WHERE ts < ?`, cutoff)
 	_, _ = s.db.ExecContext(ctx, `DELETE FROM node_traffic_minutely WHERE bucket_ts < ?`, cutoff)
 	_, _ = s.db.ExecContext(ctx, `DELETE FROM probe_light_raw WHERE ts < ?`, nowUnix-rawSec)
 	_, _ = s.db.ExecContext(ctx, `DELETE FROM probe_light_minutely WHERE bucket_ts < ?`, nowUnix-MinutelyRetentionSec)

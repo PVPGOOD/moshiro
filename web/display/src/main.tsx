@@ -9,6 +9,14 @@ import { NodeCard } from './components/NodeCard'
 import { NodeDetailView } from './components/NodeDetailView'
 import { TaskDetailView } from './components/TaskDetailView'
 import { backendTone, formatBytes } from './format'
+import {
+  computeFetchRange,
+  isCacheValid,
+  sliceDiagHistory,
+  sliceNodeHistory,
+  sliceTaskHistory,
+  type CachedHistory,
+} from './historyCache'
 import { DisplayIcon } from './Icon'
 import { useAppearanceVars } from './scene/appearance'
 import { AppearancePanel } from './scene/AppearancePanel'
@@ -55,6 +63,16 @@ function App() {
   const [liveProbeTicks, setLiveProbeTicks] = useState<PublicProbeLightTick[]>([])
   const [diagHistory, setDiagHistory] = useState<DiagHistoryResponse | null>(null)
   const [historyLoading, setHistoryLoading] = useState(false)
+  const historyCacheRef = useRef<{
+    node: Map<string, CachedHistory<NodeHistoryResponse>>
+    task: Map<string, CachedHistory<TaskHistoryResponse>>
+    diag: Map<string, CachedHistory<DiagHistoryResponse>>
+  }>({
+    node: new Map(),
+    task: new Map(),
+    diag: new Map(),
+  })
+  const lastRefreshTickRef = useRef(0)
 
   function pickTheme(next: ThemePalette) {
     setTheme(next)
@@ -167,42 +185,84 @@ function App() {
       setNodeHistory(null)
       setTaskHistory(null)
       setDiagHistory(null)
+      setHistoryLoading(false)
       return
     }
+    const forceRefresh = refreshTick !== lastRefreshTickRef.current
+    lastRefreshTickRef.current = refreshTick
+    const needed = resolveTimeRange(timeSelection)
+    const cache = historyCacheRef.current
+
+    // Serve cached envelope immediately (zero wait while dragging slider or switching CPU/memory/disk/health tabs).
+    if (selection.kind === 'node') {
+      const key = selection.name
+      const cached = cache.node.get(key)
+      setNodeHistory(cached ? sliceNodeHistory(cached.payload, needed) : null)
+      if (isCacheValid(cached, needed, forceRefresh)) {
+        setHistoryLoading(false)
+        return
+      }
+    } else if (selection.kind === 'task') {
+      const key = `${selection.id}:${probeDir}:${probeFamily}`
+      const cached = cache.task.get(key)
+      setTaskHistory(cached ? sliceTaskHistory(cached.payload, needed) : null)
+      if (isCacheValid(cached, needed, forceRefresh)) {
+        setHistoryLoading(false)
+        return
+      }
+    } else {
+      const key = String(selection.id)
+      const cached = cache.diag.get(key)
+      setDiagHistory(cached ? sliceDiagHistory(cached.payload, needed) : null)
+      if (isCacheValid(cached, needed, forceRefresh)) {
+        setHistoryLoading(false)
+        return
+      }
+    }
+
     const controller = new AbortController()
     const timer = window.setTimeout(() => {
-      const range = resolveTimeRange(timeSelection)
+      const fetchEnv = computeFetchRange(timeSelection, needed)
       setHistoryLoading(true)
       if (selection.kind === 'node') {
-        const url = `/api/v1/display/agents/${encodeURIComponent(selection.name)}/history?from=${range.from}&to=${range.to}`
+        const key = selection.name
+        const url = `/api/v1/display/agents/${encodeURIComponent(selection.name)}/history?from=${fetchEnv.from}&to=${fetchEnv.to}`
         fetch(url, { signal: controller.signal })
           .then(res => (res.ok ? res.json() : null))
           .then((payload: NodeHistoryResponse | null) => {
-            if (!controller.signal.aborted) setNodeHistory(payload)
+            if (controller.signal.aborted || !payload) return
+            cache.node.set(key, { from: fetchEnv.from, to: fetchEnv.to, fetchedAt: Date.now(), isLive: fetchEnv.isLive, payload })
+            setNodeHistory(sliceNodeHistory(payload, needed))
           })
           .catch(() => {})
           .finally(() => {
             if (!controller.signal.aborted) setHistoryLoading(false)
           })
       } else if (selection.kind === 'task') {
-        const q = new URLSearchParams({ from: String(range.from), to: String(range.to) })
+        const key = `${selection.id}:${probeDir}:${probeFamily}`
+        const q = new URLSearchParams({ from: String(fetchEnv.from), to: String(fetchEnv.to) })
         if (probeDir) q.set('direction', probeDir)
         if (probeFamily) q.set('ip_family', probeFamily)
         fetch(`/api/v1/display/tasks/${selection.id}/history?${q.toString()}`, { signal: controller.signal })
           .then(res => (res.ok ? res.json() : null))
           .then((payload: TaskHistoryResponse | null) => {
-            if (!controller.signal.aborted) setTaskHistory(payload)
+            if (controller.signal.aborted || !payload) return
+            cache.task.set(key, { from: fetchEnv.from, to: fetchEnv.to, fetchedAt: Date.now(), isLive: fetchEnv.isLive, payload })
+            setTaskHistory(sliceTaskHistory(payload, needed))
           })
           .catch(() => {})
           .finally(() => {
             if (!controller.signal.aborted) setHistoryLoading(false)
           })
       } else {
-        const q = new URLSearchParams({ from: String(range.from), to: String(range.to) })
+        const key = String(selection.id)
+        const q = new URLSearchParams({ from: String(fetchEnv.from), to: String(fetchEnv.to) })
         fetch(`/api/v1/display/diag-tasks/${selection.id}/history?${q.toString()}`, { signal: controller.signal })
           .then(res => (res.ok ? res.json() : null))
           .then((payload: DiagHistoryResponse | null) => {
-            if (!controller.signal.aborted) setDiagHistory(payload)
+            if (controller.signal.aborted || !payload) return
+            cache.diag.set(key, { from: fetchEnv.from, to: fetchEnv.to, fetchedAt: Date.now(), isLive: fetchEnv.isLive, payload })
+            setDiagHistory(sliceDiagHistory(payload, needed))
           })
           .catch(() => {})
           .finally(() => {

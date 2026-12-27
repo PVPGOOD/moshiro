@@ -118,8 +118,14 @@ func readCPUSample() (cpuSample, bool) {
 		return cpuSample{}, false
 	}
 	idleU := filetimeToUint64(idle)
-	total := filetimeToUint64(kernel) + filetimeToUint64(user)
-	return cpuSample{idle: idleU, total: total, valid: total > 0}, total > 0
+	kernelU := filetimeToUint64(kernel)
+	userU := filetimeToUint64(user)
+	var sysU uint64
+	if kernelU >= idleU {
+		sysU = kernelU - idleU
+	}
+	total := kernelU + userU
+	return cpuSample{user: userU, sys: sysU, idle: idleU, total: total, valid: total > 0}, total > 0
 }
 
 func readLoad1() float64 { return 0 }
