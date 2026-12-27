@@ -508,8 +508,8 @@ func Run(ctx context.Context, cfg enroll.Config, api *localapi.Server, opts Opti
 		cliUpdateAPIBase: strings.TrimSpace(opts.UpdateAPIBase),
 		updateWakeCh:     make(chan struct{}, 1),
 		hbWakeCh:         make(chan struct{}, 1),
-		probeSrv:  probeSrv,
-		collector: telemetry.NewCollector(),
+		probeSrv:         probeSrv,
+		collector:        telemetry.NewCollector(),
 		opsRunner: ops.NewRunner(ops.Config{
 			AllowOpsPatch:    cfg.AllowOpsPatch,
 			AllowShellExec:   cfg.AllowShellExec,

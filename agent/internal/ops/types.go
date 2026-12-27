@@ -140,12 +140,12 @@ type HelperRequest struct {
 }
 
 type AuthMinute struct {
-	TS          int64            `json:"ts"`
-	SSHFailed   int              `json:"ssh_failed"`
-	SSHAccepted int              `json:"ssh_accepted"`
-	SudoCount   int              `json:"sudo_count"`
-	TopIPs      map[string]int   `json:"top_ips,omitempty"`
-	TopUsers    map[string]int   `json:"top_users,omitempty"`
+	TS          int64          `json:"ts"`
+	SSHFailed   int            `json:"ssh_failed"`
+	SSHAccepted int            `json:"ssh_accepted"`
+	SudoCount   int            `json:"sudo_count"`
+	TopIPs      map[string]int `json:"top_ips,omitempty"`
+	TopUsers    map[string]int `json:"top_users,omitempty"`
 }
 
 type DriftEvent struct {
