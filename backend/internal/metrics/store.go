@@ -597,7 +597,15 @@ func (s *Store) Close() error {
 
 func (s *Store) pruneLoop(ctx context.Context) {
 	defer s.wg.Done()
-	s.Prune(ctx, time.Now().UTC())
+	// Delay initial background prune slightly so short-lived callers/tests opening a store do not race at t=0.
+	initTimer := time.NewTimer(15 * time.Second)
+	defer initTimer.Stop()
+	select {
+	case <-ctx.Done():
+		return
+	case <-initTimer.C:
+		s.Prune(ctx, time.Now().UTC())
+	}
 	ticker := time.NewTicker(time.Hour)
 	defer ticker.Stop()
 	for {
