@@ -197,3 +197,39 @@ func TestSecondLevelResolutionAndAnomalyEvents(t *testing.T) {
 		t.Fatalf("expected fallback step 60, got %d err=%v", fbStep, err)
 	}
 }
+
+func TestHealthRawAdaptiveAndZeroFields(t *testing.T) {
+	st, err := Open(filepath.Join(t.TempDir(), "metrics.db"))
+	if err != nil {
+		t.Fatalf("open metrics store: %v", err)
+	}
+	defer st.Close()
+
+	ctx := context.Background()
+	base := time.Now().UTC().Unix() - 20
+	if err := st.RecordHealthRawBatch(ctx, []HealthSample{
+		{NodeID: 5, TS: base, CPUStealPct: 0, PSICPUSome10: 1.2, DiskAwaitMS: 0.3, MemLatNS: 18},
+		{NodeID: 5, TS: base + 1, CPUStealPct: 0.5, PSICPUSome10: 1.5, DiskAwaitMS: 0.4, MemLatNS: 18},
+		{NodeID: 5, TS: base + 2, CPUStealPct: 0, PSICPUSome10: 1.1, DiskAwaitMS: 0.2, MemLatNS: 18},
+	}); err != nil {
+		t.Fatalf("record health raw batch: %v", err)
+	}
+
+	pts, step, err := st.QueryHealthHistoryAdaptive(ctx, 5, base-2, base+5, 1)
+	if err != nil || step != 1 || len(pts) != 3 {
+		t.Fatalf("expected 3 1s health points, got len=%d step=%d err=%v", len(pts), step, err)
+	}
+	if pts[0].CPUStealAvg != 0 || pts[1].CPUStealAvg != 0.5 || pts[2].CPUStealAvg != 0 {
+		t.Fatalf("unexpected steal series: %+v", pts)
+	}
+
+	// Fallback to minutely storage when no raw health rows exist.
+	minTS := time.Now().UTC().Truncate(time.Minute).Unix() - 86400
+	if err := st.RecordHealthSample(ctx, HealthSample{NodeID: 5, TS: minTS, CPUStealPct: 0, DiskAwaitMS: 0.5}); err != nil {
+		t.Fatalf("record health minute sample: %v", err)
+	}
+	fbPts, fbStep, err := st.QueryHealthHistoryAdaptive(ctx, 5, minTS-60, minTS+60, 1)
+	if err != nil || fbStep != 60 || len(fbPts) != 1 {
+		t.Fatalf("expected fallback 60s health point, got len=%d step=%d err=%v", len(fbPts), fbStep, err)
+	}
+}

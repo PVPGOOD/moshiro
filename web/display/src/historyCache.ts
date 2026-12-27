@@ -1,8 +1,10 @@
 import { HOUR_SEC, localDayStartTS, type TimeRange, type TimeSelection } from './charts/helpers'
 import type { DiagHistoryResponse, NodeHistoryResponse, TaskHistoryResponse } from './types'
 
+const FIFTEEN_MIN = 15 * 60
+// Stay strictly inside backend RawRetentionSec (7200s) so 120ms debounce + network jitter never triggers minute fallback.
+const RAW_SAFE_TWO_HOURS = 2 * HOUR_SEC - 120
 const DAY_SEC = 86400
-const TWO_HOURS = 2 * HOUR_SEC
 const SEVEN_DAYS = 7 * DAY_SEC
 const THIRTY_DAYS = 30 * DAY_SEC
 const NINETY_DAYS = 90 * DAY_SEC
@@ -37,7 +39,8 @@ export function computeFetchRange(sel: TimeSelection, resolved: TimeRange): { fr
   }
   const w = sel.windowSec
   let span = NINETY_DAYS
-  if (w <= TWO_HOURS) span = TWO_HOURS
+  if (w <= FIFTEEN_MIN) span = FIFTEEN_MIN
+  else if (w <= RAW_SAFE_TWO_HOURS) span = RAW_SAFE_TWO_HOURS
   else if (w <= DAY_SEC) span = DAY_SEC
   else if (w <= SEVEN_DAYS) span = SEVEN_DAYS
   else if (w <= THIRTY_DAYS) span = THIRTY_DAYS
@@ -64,7 +67,7 @@ export function isCacheValid<T>(
 
 export function sliceNodeHistory(payload: NodeHistoryResponse | null, range: TimeRange): NodeHistoryResponse | null {
   if (!payload) return null
-  const pad = Math.max(payload.step_sec || 60, 10)
+  const pad = Math.max(payload.step_sec || 60, payload.health_step_sec || 60, 10)
   const from = range.from - pad
   const to = range.to + pad
   return {

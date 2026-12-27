@@ -4,6 +4,26 @@
 
 ## [Unreleased]
 
+## [v0.7.15] - 2026-12-27
+
+> 本版本补齐健康/超售指标的 1s/3s 实时颗粒度（轻量 `/proc` 指标按秒采集、微基准沿用周期缓存），修复短窗口回退分钟粒度、强行覆盖步长导致误切「无数据」以及零值字段被 `omitempty` 丢弃的问题。
+
+### 新增
+
+- **轻量健康指标 1s/3s 采集与原始表存储（`agent/internal/telemetry`、`backend/internal/metrics`、`backend/internal/agent`）**：
+  - 抽取 `sampleHealthProcLocked()` 零写盘读取 PSI、Swap、vmstat 与块设备 diskstats，在 `CollectTick()` / `LastTickBreakdown()` 中随 1s `Tick` 携带并沿用最近一次微基准结果（微基准继续遵守 `health_probe_sec` 默认 60s / 最低 30s）。
+  - 新增 `node_health_raw` 表及 `idx_node_health_raw_ts` 索引（随 `RawRetentionSec` 默认 2h 自动清理），新增 `RecordHealthRawBatch()` 与 `QueryHealthHistoryAdaptive()`（`step_sec < 60` 查原始表，无数据时自动回退分钟表并返回实际 `step_sec`）。
+  - `TelemetryTick` / `PublicTelemetryTick` 透传实时健康字段，`RecordHeartbeatPayload` 计算逐 tick `oversell_score` 并兼容旧版 Agent（自动沿用心跳 `Telemetry.Health` 数值）；`PublicNodeHistory` 新增 `health_step_sec`。
+
+### 修复
+
+- **修复 2h 预取边界触发分钟级回退（`backend/internal/metrics/telemetry.go`、`web/display/src/historyCache.ts`）**：
+  - `QueryTelemetryAdaptive` 增加 `-60` 秒 `RawRetentionSec` 容差缓冲（与 `probe_light.go` 对齐）。
+  - `computeFetchRange` 短窗口 `<= 15 分钟` 仅预取 `15 分钟` 保留 1s 原始精度，`<= 118 分钟` 预取 `7080s` 留出安全余量；`sliceNodeHistory` 按 `max(step_sec, health_step_sec, 10)` 保留边界 padding。
+- **修复健康/超售「无数据」断点与 0% Steal 整图缺失（`backend/internal/metrics/health.go`、`web/display/src/components/NodeDetailView.tsx`）**：
+  - 去掉 `HealthPoint` 连续 `/proc` 字段的 `omitempty`，避免合法的 `0` 值（如 `cpu_steal_avg=0`）从 JSON 中被省略。
+  - `NodeDetailView` 信任后端返回的真实 `step_sec` 与 `health_step_sec`（不再在 `<= 5 分钟` 窗口强行覆盖为 `1`/`3`），同步拼接 SSE `recent_ticks` 实时健康样本，并对缺失的连续健康字段兜底按 `0` 显示。
+
 ## [v0.7.14] - 2026-12-26
 
 > 本版本新增母鸡资源分配与超售评估、内存与磁盘读写/fsync 延迟指标、秒级 CPU 构成与尖峰/持续高负载/锯齿震荡异常抓拍（zlib 压缩 1s 回放切片保留 90 天），升级访客端「健康/超售」拆分排版与分层预取缓存，并补齐外部 AI 运维所需的 MCP 排查工具与文档收束。

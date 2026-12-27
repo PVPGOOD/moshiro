@@ -58,23 +58,23 @@ type HealthSample struct {
 type HealthPoint struct {
 	TS                int64   `json:"ts"`
 	Samples           int     `json:"samples"`
-	CPUStealAvg       float64 `json:"cpu_steal_avg,omitempty"`
-	CPUStealMax       float64 `json:"cpu_steal_max,omitempty"`
-	CPUIOWaitAvg      float64 `json:"cpu_iowait_avg,omitempty"`
+	CPUStealAvg       float64 `json:"cpu_steal_avg"`
+	CPUStealMax       float64 `json:"cpu_steal_max"`
+	CPUIOWaitAvg      float64 `json:"cpu_iowait_avg"`
 	CPUSchedP99Avg    float64 `json:"cpu_sched_p99_us_avg,omitempty"`
 	CPUSchedP99Max    float64 `json:"cpu_sched_p99_us_max,omitempty"`
-	PSICPUSomeAvg     float64 `json:"psi_cpu_some10_avg,omitempty"`
-	PSIMemSomeAvg     float64 `json:"psi_mem_some10_avg,omitempty"`
-	PSIIOSomeAvg      float64 `json:"psi_io_some10_avg,omitempty"`
+	PSICPUSomeAvg     float64 `json:"psi_cpu_some10_avg"`
+	PSIMemSomeAvg     float64 `json:"psi_mem_some10_avg"`
+	PSIIOSomeAvg      float64 `json:"psi_io_some10_avg"`
 	MemLatNSAvg       float64 `json:"mem_lat_ns_avg,omitempty"`
 	MemLatNSMax       float64 `json:"mem_lat_ns_max,omitempty"`
-	DiskReadBpsAvg    float64 `json:"disk_read_bps_avg,omitempty"`
-	DiskWriteBpsAvg   float64 `json:"disk_write_bps_avg,omitempty"`
-	DiskReadIOPSAvg   float64 `json:"disk_read_iops_avg,omitempty"`
-	DiskWriteIOPSAvg  float64 `json:"disk_write_iops_avg,omitempty"`
-	DiskAwaitMSAvg    float64 `json:"disk_await_ms_avg,omitempty"`
-	DiskAwaitMSMax    float64 `json:"disk_await_ms_max,omitempty"`
-	DiskUtilAvg       float64 `json:"disk_util_pct_avg,omitempty"`
+	DiskReadBpsAvg    float64 `json:"disk_read_bps_avg"`
+	DiskWriteBpsAvg   float64 `json:"disk_write_bps_avg"`
+	DiskReadIOPSAvg   float64 `json:"disk_read_iops_avg"`
+	DiskWriteIOPSAvg  float64 `json:"disk_write_iops_avg"`
+	DiskAwaitMSAvg    float64 `json:"disk_await_ms_avg"`
+	DiskAwaitMSMax    float64 `json:"disk_await_ms_max"`
+	DiskUtilAvg       float64 `json:"disk_util_pct_avg"`
 	DiskReadLatMSAvg  float64 `json:"disk_read_lat_ms_avg,omitempty"`
 	DiskWriteLatMSAvg float64 `json:"disk_write_lat_ms_avg,omitempty"`
 	DiskFsyncMSAvg    float64 `json:"disk_fsync_ms_avg,omitempty"`
@@ -252,6 +252,104 @@ func (s *Store) RecordHealthSample(ctx context.Context, sample HealthSample) err
 	return err
 }
 
+// RecordHealthRawBatch persists per-second host health samples into node_health_raw (short retention, zero minute truncation).
+func (s *Store) RecordHealthRawBatch(ctx context.Context, samples []HealthSample) error {
+	if s == nil || len(samples) == 0 {
+		return nil
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	stmt, err := tx.PrepareContext(ctx, `
+		INSERT INTO node_health_raw (
+			node_id, ts,
+			cpu_steal_pct, cpu_iowait_pct, cpu_sched_jitter_us, cpu_sched_p99_us,
+			psi_cpu_some10, psi_mem_some10, psi_mem_full10, psi_io_some10, psi_io_full10,
+			mem_lat_ns, mem_swap_pct, mem_pgmajfault_ps,
+			disk_read_bps, disk_write_bps, disk_read_iops, disk_write_iops,
+			disk_await_ms, disk_util_pct, disk_read_lat_ms, disk_write_lat_ms, disk_fsync_ms,
+			oversell_score, oversell_level
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		ON CONFLICT(node_id, ts) DO UPDATE SET
+			cpu_steal_pct = excluded.cpu_steal_pct,
+			cpu_iowait_pct = excluded.cpu_iowait_pct,
+			cpu_sched_jitter_us = CASE WHEN excluded.cpu_sched_jitter_us > 0 THEN excluded.cpu_sched_jitter_us ELSE cpu_sched_jitter_us END,
+			cpu_sched_p99_us = CASE WHEN excluded.cpu_sched_p99_us > 0 THEN excluded.cpu_sched_p99_us ELSE cpu_sched_p99_us END,
+			psi_cpu_some10 = excluded.psi_cpu_some10,
+			psi_mem_some10 = excluded.psi_mem_some10,
+			psi_mem_full10 = excluded.psi_mem_full10,
+			psi_io_some10 = excluded.psi_io_some10,
+			psi_io_full10 = excluded.psi_io_full10,
+			mem_lat_ns = CASE WHEN excluded.mem_lat_ns > 0 THEN excluded.mem_lat_ns ELSE mem_lat_ns END,
+			mem_swap_pct = excluded.mem_swap_pct,
+			mem_pgmajfault_ps = excluded.mem_pgmajfault_ps,
+			disk_read_bps = excluded.disk_read_bps,
+			disk_write_bps = excluded.disk_write_bps,
+			disk_read_iops = excluded.disk_read_iops,
+			disk_write_iops = excluded.disk_write_iops,
+			disk_await_ms = excluded.disk_await_ms,
+			disk_util_pct = excluded.disk_util_pct,
+			disk_read_lat_ms = CASE WHEN excluded.disk_read_lat_ms > 0 THEN excluded.disk_read_lat_ms ELSE disk_read_lat_ms END,
+			disk_write_lat_ms = CASE WHEN excluded.disk_write_lat_ms > 0 THEN excluded.disk_write_lat_ms ELSE disk_write_lat_ms END,
+			disk_fsync_ms = CASE WHEN excluded.disk_fsync_ms > 0 THEN excluded.disk_fsync_ms ELSE disk_fsync_ms END,
+			oversell_score = excluded.oversell_score,
+			oversell_level = excluded.oversell_level
+	`)
+	if err != nil {
+		_ = tx.Rollback()
+		return err
+	}
+	defer stmt.Close()
+	for _, sample := range samples {
+		if sample.NodeID <= 0 || sample.TS <= 0 {
+			continue
+		}
+		if sample.OversellLevel == "" {
+			ev := EvaluateOversell(sample)
+			sample.OversellScore = ev.Score
+			sample.OversellLevel = ev.Level
+		}
+		if _, err := stmt.ExecContext(ctx,
+			sample.NodeID, sample.TS,
+			sample.CPUStealPct, sample.CPUIOWaitPct, sample.CPUSchedJitter, sample.CPUSchedP99,
+			sample.PSICPUSome10, sample.PSIMemSome10, sample.PSIMemFull10, sample.PSIIOSome10, sample.PSIIOFull10,
+			sample.MemLatNS, sample.MemSwapPct, sample.MemPgMajFaultPS,
+			sample.DiskReadBps, sample.DiskWriteBps, sample.DiskReadIOPS, sample.DiskWriteIOPS,
+			sample.DiskAwaitMS, sample.DiskUtilPct, sample.DiskReadLatMS, sample.DiskWriteLatMS, sample.DiskFsyncMS,
+			sample.OversellScore, sample.OversellLevel,
+		); err != nil {
+			_ = tx.Rollback()
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
+// QueryHealthHistoryAdaptive returns 1s/3s raw health points when stepSec < 60 and node_health_raw
+// contains rows in the window; otherwise it seamlessly falls back to minute-bucketed node_health_samples.
+func (s *Store) QueryHealthHistoryAdaptive(ctx context.Context, nodeID, fromTS, toTS, stepSec int64) ([]HealthPoint, int64, error) {
+	if s == nil || nodeID <= 0 {
+		return []HealthPoint{}, MinuteSeconds, nil
+	}
+	if stepSec <= 0 {
+		stepSec = MinuteSeconds
+	}
+	if stepSec < MinuteSeconds {
+		pts, err := s.queryHealthTable(ctx, "node_health_raw", nodeID, fromTS, toTS, stepSec)
+		if err != nil {
+			return nil, 0, err
+		}
+		if len(pts) > 0 {
+			return pts, stepSec, nil
+		}
+		fallback, err := s.queryHealthTable(ctx, "node_health_samples", nodeID, truncateMinute(fromTS), toTS, MinuteSeconds)
+		return fallback, MinuteSeconds, err
+	}
+	pts, err := s.queryHealthTable(ctx, "node_health_samples", nodeID, truncateMinute(fromTS), toTS, stepSec)
+	return pts, stepSec, err
+}
+
 // QueryHealthHistory aggregates node_health_samples into buckets of stepSec seconds.
 func (s *Store) QueryHealthHistory(ctx context.Context, nodeID, fromTS, toTS, stepSec int64) ([]HealthPoint, error) {
 	if s == nil || nodeID <= 0 {
@@ -260,7 +358,14 @@ func (s *Store) QueryHealthHistory(ctx context.Context, nodeID, fromTS, toTS, st
 	if stepSec < MinuteSeconds {
 		stepSec = MinuteSeconds
 	}
-	rows, err := s.db.QueryContext(ctx, `
+	return s.queryHealthTable(ctx, "node_health_samples", nodeID, truncateMinute(fromTS), toTS, stepSec)
+}
+
+func (s *Store) queryHealthTable(ctx context.Context, table string, nodeID, fromTS, toTS, stepSec int64) ([]HealthPoint, error) {
+	if stepSec <= 0 {
+		stepSec = 1
+	}
+	rows, err := s.db.QueryContext(ctx, fmt.Sprintf(`
 		SELECT ts,
 		       cpu_steal_pct, cpu_iowait_pct, cpu_sched_p99_us,
 		       psi_cpu_some10, psi_mem_some10, psi_io_some10,
@@ -268,10 +373,10 @@ func (s *Store) QueryHealthHistory(ctx context.Context, nodeID, fromTS, toTS, st
 		       disk_read_bps, disk_write_bps, disk_read_iops, disk_write_iops,
 		       disk_await_ms, disk_util_pct, disk_read_lat_ms, disk_write_lat_ms, disk_fsync_ms,
 		       oversell_score
-		FROM node_health_samples
+		FROM %s
 		WHERE node_id = ? AND ts >= ? AND ts <= ?
 		ORDER BY ts ASC
-	`, nodeID, truncateMinute(fromTS), toTS)
+	`, table), nodeID, fromTS, toTS)
 	if err != nil {
 		return nil, err
 	}

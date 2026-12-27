@@ -482,7 +482,7 @@ func (s *Store) QueryTelemetryAdaptive(ctx context.Context, nodeID, fromTS, toTS
 	step := TelemetryStepForSpan(span)
 	now := time.Now().UTC().Unix()
 
-	if span <= 2*HourSeconds && fromTS >= now-RawRetentionSec {
+	if span <= 2*HourSeconds && fromTS >= now-RawRetentionSec-60 {
 		pts, effStep, err := s.queryRawTelemetry(ctx, nodeID, fromTS, toTS, includeCPU, includeMem, includeDisk, includeNet, includeProc)
 		if err != nil {
 			return nil, 0, err
