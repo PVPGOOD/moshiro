@@ -39,6 +39,19 @@ func (r *Runner) Config() Config {
 	return r.cfg
 }
 
+// UpdateConfig hot-reloads local-only ops settings without restarting the agent.
+func (r *Runner) UpdateConfig(cfg Config) {
+	if strings.TrimSpace(cfg.HelperPath) == "" {
+		cfg.HelperPath = DefaultHelperPath
+	}
+	if strings.TrimSpace(cfg.HelperSocket) == "" {
+		cfg.HelperSocket = DefaultHelperSocket
+	}
+	r.mu.Lock()
+	r.cfg = cfg
+	r.mu.Unlock()
+}
+
 func (r *Runner) AuditCollector() *AuditCollector {
 	return r.audit
 }

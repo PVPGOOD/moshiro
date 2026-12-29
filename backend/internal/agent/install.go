@@ -322,6 +322,7 @@ Wants=network-online.target
 [Service]
 Type=simple
 ExecStart=${BIN_PATH} -config ${CONFIG_PATH}
+ExecReload=/bin/kill -HUP $MAINPID
 Restart=always
 RestartSec=5
 Environment=MOSHIRO_SUPERVISED=1
@@ -365,6 +366,7 @@ Wants=network-online.target
 [Service]
 Type=simple
 ExecStart=${BIN_PATH} -config ${CONFIG_PATH}
+ExecReload=/bin/kill -HUP $MAINPID
 Restart=always
 RestartSec=5
 Environment=HOME=${HOME}
@@ -411,13 +413,14 @@ fi
 
 if [ "$SERVICE_MODE" = "system" ] && [ "$(id -u)" = "0" ]; then
   echo "Ops mode: running as root (direct mode). No moshiro-ops-helper needed."
-  echo "Optional: enable allow_ops_patch / allow_shell_exec / allow_shell_reboot in ${CONFIG_PATH} to allow MCP remote ops."
+  echo "Quick CLI: moshiro-agent health | status | config | reload | ssh on|off | ops status"
 else
   if [ -x /usr/local/sbin/moshiro-ops-helper ]; then
     echo "Ops mode: non-root with moshiro-ops-helper detected (sudo_helper)."
   else
     echo "Ops mode: non-root (rootless). Install /usr/local/sbin/moshiro-ops-helper + sudoers once as root if you want MCP pkg upgrades or host reboot."
   fi
+  echo "Quick CLI: moshiro-agent health | status | config | reload | ssh on|off | ops status"
 fi
 
 PROBE_PORT="$(sed -n 's/.*"probe_port"[[:space:]]*:[[:space:]]*\([0-9][0-9]*\).*/\1/p' "$CONFIG_PATH" 2>/dev/null | head -n 1 || true)"

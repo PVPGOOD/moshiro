@@ -23,17 +23,22 @@ import (
 )
 
 func main() {
-	if len(os.Args) >= 2 && os.Args[1] == "uninstall" {
-		fs := flag.NewFlagSet("uninstall", flag.ExitOnError)
-		cfgPath := fs.String("config", defaultConfigPath(), "path to enrolled agent.json")
-		_ = fs.Parse(os.Args[2:])
-		if err := uninstall.Run(uninstall.Options{
-			ConfigPath: *cfgPath,
-			Reason:     "manual uninstall requested",
-		}); err != nil {
-			log.Fatal(err)
+	if len(os.Args) >= 2 {
+		if os.Args[1] == "uninstall" {
+			fs := flag.NewFlagSet("uninstall", flag.ExitOnError)
+			cfgPath := fs.String("config", defaultConfigPath(), "path to enrolled agent.json")
+			_ = fs.Parse(os.Args[2:])
+			if err := uninstall.Run(uninstall.Options{
+				ConfigPath: *cfgPath,
+				Reason:     "manual uninstall requested",
+			}); err != nil {
+				log.Fatal(err)
+			}
+			return
 		}
-		return
+		if isCLISubcommand(os.Args[1]) {
+			os.Exit(runCLISubcommand(os.Args[1], os.Args[2:], os.Stdout, os.Stderr))
+		}
 	}
 	showVersion := flag.Bool("version", false, "print version and exit")
 	backend := flag.String("backend", "http://127.0.0.1:8080", "backend base URL")
@@ -76,6 +81,10 @@ func main() {
 		if cfg.BackendURL == "" {
 			cfg.BackendURL = *backend
 		}
+		auditOn := true
+		if cfg.AuditCollectEnabled != nil {
+			auditOn = *cfg.AuditCollectEnabled
+		}
 		api := localapi.New(localapi.Snapshot{
 			NodeID:     cfg.NodeID,
 			Name:       cfg.Name,
@@ -102,6 +111,13 @@ func main() {
 			UpdatePinnedVersion:    cfg.UpdatePinnedVersion,
 			UpdateDownloadBase:     cfg.UpdateDownloadBase,
 			Paused:                 cfg.Paused,
+			AllowOpsPatch:          cfg.AllowOpsPatch,
+			AllowShellExec:         cfg.AllowShellExec,
+			AllowShellReboot:       cfg.AllowShellReboot,
+			OpsHelperPath:          cfg.OpsHelperPath,
+			OpsHelperSocket:        cfg.OpsHelperSocket,
+			OpsAllowedPackages:     cfg.OpsAllowedPackages,
+			AuditCollectEnabled:    auditOn,
 		})
 
 		srv := &http.Server{Addr: *listen, Handler: api}

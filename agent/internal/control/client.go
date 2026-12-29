@@ -280,6 +280,92 @@ func (rs *runtimeState) telemetryIntervals() (sampleSec, reportSec int) {
 	return sampleSec, reportSec
 }
 
+func configViewFrom(cfg enroll.Config) localapi.ConfigView {
+	auditOn := true
+	if cfg.AuditCollectEnabled != nil {
+		auditOn = *cfg.AuditCollectEnabled
+	}
+	return localapi.ConfigView{
+		BackendURL:             cfg.BackendURL,
+		ConfigVersion:          cfg.ConfigVersion,
+		ProbePort:              cfg.ProbePort,
+		Protocols:              cfg.Protocols,
+		HeartbeatSec:           cfg.HeartbeatSec,
+		TelemetrySampleSec:     cfg.TelemetrySampleSec,
+		TelemetryReportSec:     cfg.TelemetryReportSec,
+		LightReportSec:         cfg.LightReportSec,
+		MaxBandwidthMB:         cfg.MaxBandwidthMB,
+		MaxConcurrency:         cfg.MaxConcurrency,
+		AutoUpdate:             cfg.AutoUpdate,
+		UpdateCheckIntervalMin: cfg.UpdateCheckIntervalMin,
+		UpdateChannel:          cfg.UpdateChannel,
+		UpdatePinnedVersion:    cfg.UpdatePinnedVersion,
+		UpdateDownloadBase:     cfg.UpdateDownloadBase,
+		Paused:                 cfg.Paused,
+		AllowOpsPatch:          cfg.AllowOpsPatch,
+		AllowShellExec:         cfg.AllowShellExec,
+		AllowShellReboot:       cfg.AllowShellReboot,
+		OpsHelperPath:          cfg.OpsHelperPath,
+		OpsHelperSocket:        cfg.OpsHelperSocket,
+		OpsAllowedPackages:     cfg.OpsAllowedPackages,
+		AuditCollectEnabled:    auditOn,
+	}
+}
+
+func (rs *runtimeState) reloadLocalConfig() (localapi.ConfigView, error) {
+	rs.mu.RLock()
+	cfgPath := rs.configPath
+	rs.mu.RUnlock()
+	if strings.TrimSpace(cfgPath) == "" {
+		return localapi.ConfigView{}, fmt.Errorf("agent config path is not set")
+	}
+	raw, err := os.ReadFile(cfgPath)
+	if err != nil {
+		return localapi.ConfigView{}, fmt.Errorf("read config %s: %w", cfgPath, err)
+	}
+	var disk enroll.Config
+	if err := json.Unmarshal(raw, &disk); err != nil {
+		return localapi.ConfigView{}, fmt.Errorf("parse config %s: %w", cfgPath, err)
+	}
+
+	rs.mu.Lock()
+	rs.cfg.AllowOpsPatch = disk.AllowOpsPatch
+	rs.cfg.AllowShellExec = disk.AllowShellExec
+	rs.cfg.AllowShellReboot = disk.AllowShellReboot
+	rs.cfg.OpsHelperPath = disk.OpsHelperPath
+	rs.cfg.OpsHelperSocket = disk.OpsHelperSocket
+	rs.cfg.OpsAllowedPackages = disk.OpsAllowedPackages
+	rs.cfg.AuditCollectEnabled = disk.AuditCollectEnabled
+	cfgSnap := rs.cfg
+	rs.mu.Unlock()
+
+	if rs.opsRunner != nil {
+		rs.opsRunner.UpdateConfig(ops.Config{
+			AllowOpsPatch:    cfgSnap.AllowOpsPatch,
+			AllowShellExec:   cfgSnap.AllowShellExec,
+			AllowShellReboot: cfgSnap.AllowShellReboot,
+			HelperPath:       cfgSnap.OpsHelperPath,
+			HelperSocket:     cfgSnap.OpsHelperSocket,
+			AllowedPackages:  cfgSnap.OpsAllowedPackages,
+		})
+	}
+	view := configViewFrom(cfgSnap)
+	if rs.api != nil {
+		rs.api.UpdateConfig(view)
+	}
+	log.Printf("reloaded local ops config (patch=%v shell=%v reboot=%v audit=%v)", view.AllowOpsPatch, view.AllowShellExec, view.AllowShellReboot, view.AuditCollectEnabled)
+	return view, nil
+}
+
+func (rs *runtimeState) auditEnabled() bool {
+	rs.mu.RLock()
+	defer rs.mu.RUnlock()
+	if rs.cfg.AuditCollectEnabled != nil {
+		return *rs.cfg.AuditCollectEnabled
+	}
+	return true
+}
+
 func (rs *runtimeState) applyConfig(ctx context.Context, next ConfigSyncPayload) {
 	rs.mu.Lock()
 	if next.ConfigVersion > 0 {
@@ -374,24 +460,7 @@ func (rs *runtimeState) applyConfig(ctx context.Context, next ConfigSyncPayload)
 		}
 	}
 	st := rs.probeSrv.Status()
-	rs.api.UpdateConfig(localapi.ConfigView{
-		BackendURL:             cfgSnap.BackendURL,
-		ConfigVersion:          cfgSnap.ConfigVersion,
-		ProbePort:              cfgSnap.ProbePort,
-		Protocols:              cfgSnap.Protocols,
-		HeartbeatSec:           cfgSnap.HeartbeatSec,
-		TelemetrySampleSec:     cfgSnap.TelemetrySampleSec,
-		TelemetryReportSec:     cfgSnap.TelemetryReportSec,
-		LightReportSec:         cfgSnap.LightReportSec,
-		MaxBandwidthMB:         cfgSnap.MaxBandwidthMB,
-		MaxConcurrency:         cfgSnap.MaxConcurrency,
-		AutoUpdate:             cfgSnap.AutoUpdate,
-		UpdateCheckIntervalMin: cfgSnap.UpdateCheckIntervalMin,
-		UpdateChannel:          cfgSnap.UpdateChannel,
-		UpdatePinnedVersion:    cfgSnap.UpdatePinnedVersion,
-		UpdateDownloadBase:     cfgSnap.UpdateDownloadBase,
-		Paused:                 cfgSnap.Paused,
-	})
+	rs.api.UpdateConfig(configViewFrom(cfgSnap))
 	rs.api.UpdateStatus(func(s *localapi.Snapshot) {
 		s.ConfigVersion = cfgSnap.ConfigVersion
 		s.ProbePort = st.BoundPort
@@ -520,6 +589,13 @@ func Run(ctx context.Context, cfg enroll.Config, api *localapi.Server, opts Opti
 		}),
 		api: api,
 	}
+	api.UpdateConfig(configViewFrom(cfg))
+	api.SetReloadHandler(rs.reloadLocalConfig)
+	go watchReloadSignal(ctx, func() {
+		if _, err := rs.reloadLocalConfig(); err != nil {
+			log.Printf("SIGHUP reload error: %v", err)
+		}
+	})
 	rs.runner = probe.NewRunner(
 		ctx,
 		func(samples []probe.LightSample) error {
@@ -723,17 +799,15 @@ func (rs *runtimeState) connectOnce(ctx context.Context, endpoint string) (int, 
 	defer stopHB()
 	// Background lightweight change/security audit collector (auth counts, diff-only drift, kernel anomalies, daily pkg inventory).
 	go func() {
-		auditOn := true
-		rs.mu.RLock()
-		if rs.cfg.AuditCollectEnabled != nil {
-			auditOn = *rs.cfg.AuditCollectEnabled
-		}
-		rs.mu.RUnlock()
-		if !auditOn || rs.opsRunner == nil {
+		if rs.opsRunner == nil {
 			return
 		}
-		if batch := rs.opsRunner.AuditCollector().CollectBatch(hbCtx, true); !batch.Empty() {
-			_ = rs.send(hbCtx, "ops.audit_batch", batch)
+		primed := false
+		if rs.auditEnabled() {
+			primed = true
+			if batch := rs.opsRunner.AuditCollector().CollectBatch(hbCtx, true); !batch.Empty() {
+				_ = rs.send(hbCtx, "ops.audit_batch", batch)
+			}
 		}
 		t := time.NewTicker(60 * time.Second)
 		defer t.Stop()
@@ -742,7 +816,12 @@ func (rs *runtimeState) connectOnce(ctx context.Context, endpoint string) (int, 
 			case <-hbCtx.Done():
 				return
 			case <-t.C:
-				if batch := rs.opsRunner.AuditCollector().CollectBatch(hbCtx, false); !batch.Empty() {
+				if !rs.auditEnabled() {
+					continue
+				}
+				full := !primed
+				primed = true
+				if batch := rs.opsRunner.AuditCollector().CollectBatch(hbCtx, full); !batch.Empty() {
 					_ = rs.send(hbCtx, "ops.audit_batch", batch)
 				}
 			}
