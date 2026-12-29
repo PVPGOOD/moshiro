@@ -179,6 +179,14 @@ func Middleware(store *Store, trusted []*net.IPNet, next http.Handler) http.Hand
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		start := time.Now()
 		ip, country := ClientIP(r, trusted)
+		if store.IsIPBanned(ip) {
+			w.Header().Set("Content-Type", "application/json; charset=utf-8")
+			w.Header().Set("Cache-Control", "no-store")
+			w.Header().Set("X-Content-Type-Options", "nosniff")
+			w.WriteHeader(http.StatusForbidden)
+			_, _ = w.Write([]byte(`{"status":"ip_banned","message":"来源 IP 已被限制访问。"}`))
+			return
+		}
 		ua := strings.TrimSpace(r.UserAgent())
 		if len(ua) > 256 {
 			ua = ua[:256]
@@ -191,11 +199,13 @@ func Middleware(store *Store, trusted []*net.IPNet, next http.Handler) http.Hand
 			reqBytes = 0
 		}
 		normPath := NormalizePath(r.URL.Path)
+		kind := classifyPath(normPath)
+		store.ObserveResponse(ip, r.Method, r.URL.Path, normPath, kind, rec.status)
 		store.Record(Event{
 			Ts:        start.Unix(),
 			Method:    r.Method,
 			Path:      normPath,
-			Kind:      classifyPath(normPath),
+			Kind:      kind,
 			Status:    rec.status,
 			LatencyMs: time.Since(start).Milliseconds(),
 			Bytes:     rec.bytes,

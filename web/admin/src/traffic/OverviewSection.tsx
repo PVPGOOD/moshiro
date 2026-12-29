@@ -1,9 +1,17 @@
 import { useEffect, useState } from 'react'
-import { api, type TrafficAlert, type TrafficEventLog, type TrafficPathStat, type TrafficSummary } from '../api'
+import { Link } from 'react-router'
+import {
+  api,
+  type TrafficAlert,
+  type TrafficEventLog,
+  type TrafficFilterParams,
+  type TrafficPathStat,
+  type TrafficSummary,
+} from '../api'
 import { Badge, Card, CardHeader, EmptyState, MetricSummaryCard, Modal, SegmentedControl } from '../components'
 import { formatLocalTime } from '../time'
+import { type TrafficDeleteTarget } from './DeleteConfirmModal'
 import { TrendChart } from './TrendChart'
-import { Link } from 'react-router'
 
 type TopPathCategory = 'all' | 'sensitive' | 'errors'
 
@@ -13,7 +21,17 @@ const TOP_PATH_TABS: readonly { value: TopPathCategory; label: string }[] = [
   { value: 'errors', label: '异常最多' },
 ]
 
-export function OverviewSection({ summary }: { summary: TrafficSummary }) {
+export function OverviewSection({
+  summary,
+  filter,
+  onDrillDown,
+  onRequestDelete,
+}: {
+  summary: TrafficSummary
+  filter: TrafficFilterParams
+  onDrillDown: (patch: Partial<TrafficFilterParams>) => void
+  onRequestDelete: (target: TrafficDeleteTarget) => void
+}) {
   const [selected, setSelected] = useState<TrafficAlert | null>(null)
   const [detailLogs, setDetailLogs] = useState<TrafficEventLog[]>([])
   const [allPaths, setAllPaths] = useState<TrafficPathStat[]>([])
@@ -22,17 +40,19 @@ export function OverviewSection({ summary }: { summary: TrafficSummary }) {
   const [dismissedKey, setDismissedKey] = useState('')
 
   const alertKey = summary.alerts.length > 0
-    ? `${summary.range}:${summary.alerts.map(a => `${a.ip}|${a.method}|${a.path}|${a.count}|${a.errors}`).join(';')}`
+    ? `${summary.day || summary.range}:${summary.alerts.map(a => `${a.ip}|${a.method}|${a.path}|${a.count}|${a.errors}`).join(';')}`
     : ''
   const showAlerts = summary.alerts.length > 0 && dismissedKey !== alertKey
 
+  const scopeKey = JSON.stringify(filter)
+
   useEffect(() => {
     const controller = new AbortController()
-    api.trafficPaths(summary.range, 'api', controller.signal)
+    api.trafficPaths({ ...filter, kind: 'api', per_page: 100 }, controller.signal)
       .then(res => setAllPaths(res.items))
       .catch(() => {})
     return () => controller.abort()
-  }, [summary.range, summary.total_requests])
+  }, [scopeKey, summary.total_requests])
 
   const topPaths = allPaths
     .filter(item => {
@@ -50,12 +70,21 @@ export function OverviewSection({ summary }: { summary: TrafficSummary }) {
     }
     const controller = new AbortController()
     setLoading(true)
-    api.trafficLogs({ range: summary.range, kind: 'api', ip: selected.ip, path: selected.path }, controller.signal)
+    api.trafficLogs({
+      ...filter,
+      kind: 'api',
+      method: selected.method,
+      ip: selected.ip,
+      ip_exact: true,
+      path: selected.path,
+      path_exact: true,
+      per_page: 30,
+    }, controller.signal)
       .then(res => setDetailLogs(res.items))
       .catch(() => {})
       .finally(() => setLoading(false))
     return () => controller.abort()
-  }, [selected, summary.range])
+  }, [selected, scopeKey])
 
   const uniqueUAs = Array.from(new Set(detailLogs.map(item => item.ua || '—')))
   const maxStatus = Math.max(1, ...summary.statuses.map(s => s.count))
@@ -63,7 +92,7 @@ export function OverviewSection({ summary }: { summary: TrafficSummary }) {
   return (
     <div className="traffic-stack">
       <MetricSummaryCard
-        label="全站请求"
+        label={summary.day ? `全站请求 · ${summary.day} (UTC)` : '全站请求'}
         value={summary.total_requests}
         badge={<Badge tone="neutral">{summary.rpm} RPM</Badge>}
         metrics={[
@@ -136,6 +165,7 @@ export function OverviewSection({ summary }: { summary: TrafficSummary }) {
                   <th className="is-num">{pathCategory === 'errors' ? '异常数' : '占比'}</th>
                   <th className="is-num">错误率</th>
                   <th className="is-num">平均耗时</th>
+                  <th className="is-num">操作</th>
                 </tr>
               </thead>
               {topPaths.length > 0 && (
@@ -144,16 +174,27 @@ export function OverviewSection({ summary }: { summary: TrafficSummary }) {
                     <tr key={`${item.method}-${item.path}`}>
                       <td className="traffic-muted">{idx + 1}</td>
                       <td>
-                        <span className="traffic-method">{item.method}</span>
-                        <code>{item.path}</code>
-                        {item.sensitive && item.sensitive_label && (
-                          <> <Badge tone={item.sensitive_tone}>{item.sensitive_label}</Badge></>
-                        )}
+                        <div className="traffic-req-cell" title={`${item.method} ${item.path}`}>
+                          <span className="traffic-method">{item.method}</span>
+                          <code>{item.path}</code>
+                          {item.sensitive && item.sensitive_label && (
+                            <Badge tone={item.sensitive_tone}>{item.sensitive_label}</Badge>
+                          )}
+                        </div>
                       </td>
                       <td className="is-num">{item.count}</td>
                       <td className="is-num">{pathCategory === 'errors' ? item.errors : `${item.share}%`}</td>
                       <td className="is-num">{item.error_rate}%</td>
                       <td className="is-num">{item.avg_ms} ms</td>
+                      <td className="is-num traffic-nowrap">
+                        <button
+                          type="button"
+                          className="button secondary traffic-btn-sm"
+                          onClick={() => onDrillDown({ method: item.method, path: item.path, path_exact: true })}
+                        >
+                          明细
+                        </button>
+                      </td>
                     </tr>
                   ))}
                 </tbody>
@@ -161,7 +202,7 @@ export function OverviewSection({ summary }: { summary: TrafficSummary }) {
             </table>
           </div>
           {topPaths.length === 0 && (
-            <EmptyState title="暂无匹配路径" description="当前分类与时间窗口内没有 API 请求记录。" />
+            <EmptyState title="暂无匹配路径" description="当前筛选条件与时间窗口内没有 API 请求记录。" />
           )}
         </div>
       </Card>
@@ -174,7 +215,7 @@ export function OverviewSection({ summary }: { summary: TrafficSummary }) {
             <span><i className="legend-dot is-err" />异常</span>
           </div>
         </div>
-        <TrendChart points={summary.trend} range={summary.range} />
+        <TrendChart points={summary.trend} range={summary.day ? '24h' : summary.range} />
         <div className="traffic-status-list">
           {summary.statuses.map(bucket => (
             <div key={bucket.code} className="traffic-status-row">
@@ -211,7 +252,40 @@ export function OverviewSection({ summary }: { summary: TrafficSummary }) {
             </dl>
             <div className="traffic-card-head">
               <h3 style={{ margin: 0, fontSize: '0.9rem' }}>最近请求记录</h3>
-              <Link className="traffic-audit-link" to="/audit" onClick={() => setSelected(null)}>前往审计查看</Link>
+              <div className="row-actions">
+                <button
+                  type="button"
+                  className="button secondary traffic-btn-sm"
+                  onClick={() => {
+                    onDrillDown({ ip: selected.ip, ip_exact: true, method: selected.method, path: selected.path, path_exact: true })
+                    setSelected(null)
+                  }}
+                >
+                  在明细中查看
+                </button>
+                <button
+                  type="button"
+                  className="button secondary traffic-btn-sm traffic-danger-btn"
+                  onClick={() => {
+                    onRequestDelete({
+                      label: `${selected.ip} · ${selected.method} ${selected.path}${summary.day ? `（${summary.day} UTC）` : `（${summary.range}）`}`,
+                      request: {
+                        day: summary.day || undefined,
+                        range: summary.day ? undefined : summary.range,
+                        ip: selected.ip,
+                        ip_exact: true,
+                        method: selected.method,
+                        path: selected.path,
+                        path_exact: true,
+                      },
+                    })
+                    setSelected(null)
+                  }}
+                >
+                  清理该来源
+                </button>
+                <Link className="traffic-audit-link" to="/audit" onClick={() => setSelected(null)}>前往审计查看</Link>
+              </div>
             </div>
             {loading ? (
               <p className="traffic-empty">加载中…</p>

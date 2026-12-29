@@ -118,8 +118,10 @@ export type TrafficAlert = {
 
 export type TrafficSummary = {
   range: string
+  day?: string
   ranges: TrafficRangeOption[]
   kinds: TrafficOption[]
+  methods?: TrafficOption[]
   total_requests: number
   rpm: number
   error_count: number
@@ -165,9 +167,106 @@ export type TrafficUAStat = {
   share: number
 }
 
+export type TrafficPathsResponse = {
+  total: number
+  group_total: number
+  page: number
+  per_page: number
+  has_prev: boolean
+  has_next: boolean
+  items: TrafficPathStat[]
+}
+
 export type TrafficClients = {
   ips: TrafficIPStat[]
+  ip_total: number
   uas: TrafficUAStat[]
+  ua_total: number
+  page: number
+  per_page: number
+  has_prev: boolean
+  has_next: boolean
+}
+
+export type TrafficFilterParams = {
+  range?: string
+  kind?: string
+  day?: string
+  method?: string
+  path?: string
+  path_exact?: boolean
+  ip?: string
+  ip_exact?: boolean
+  ua?: string
+  request_id?: string
+  status?: string
+  sensitive?: boolean
+  q?: string
+  sort?: string
+  order?: 'asc' | 'desc'
+  page?: number
+  per_page?: number
+  limit?: number
+}
+
+export type TrafficDeleteRequest = {
+  ids?: number[]
+  range?: string
+  day?: string
+  kind?: string
+  method?: string
+  path?: string
+  path_exact?: boolean
+  ip?: string
+  ip_exact?: boolean
+  ua?: string
+  request_id?: string
+  status?: string
+  sensitive?: boolean
+  include_rollup?: boolean
+  dry_run?: boolean
+}
+
+export type TrafficDeleteResponse = {
+  events_deleted: number
+  rollup_deleted: number
+  dry_run: boolean
+  rollup_applicable: boolean
+}
+
+export type TrafficBanPolicy = {
+  enabled: boolean
+  max_404: number
+  window_sec: number
+  ban_minutes: number
+  include_static: boolean
+  auth_ban_enabled: boolean
+  max_auth_fail: number
+  auth_window_sec: number
+  scan_ban_enabled: boolean
+  scan_max_hits: number
+  scan_patterns: string[]
+  whitelist: string[]
+  updated_at?: string
+}
+
+export type TrafficIPBan = {
+  ip: string
+  reason: string
+  source: string
+  source_label: string
+  source_tone: 'success' | 'info' | 'warning' | 'danger'
+  trigger_count: number
+  blocked_count: number
+  active: boolean
+  created_at: string
+  expires_at?: string
+}
+
+export type TrafficBansResponse = {
+  policy: TrafficBanPolicy
+  items: TrafficIPBan[]
+  total: number
 }
 
 export type TrafficEventLog = {
@@ -317,6 +416,7 @@ export type MetricDeleteDayResponse = MetricDaySummary
 export type TrafficDeleteDayResponse = {
   day: string
   deleted: number
+  rollup_deleted?: number
 }
 
 export type NotifyOption = { code: string; label: string; group?: string; group_label?: string }
@@ -931,6 +1031,29 @@ async function streamAgentDiag(body: DiagRunRequest, options: { signal?: AbortSi
   return finalResult
 }
 
+function buildTrafficQuery(params: TrafficFilterParams): string {
+  const q = new URLSearchParams()
+  if (params.range) q.set('range', params.range)
+  if (params.kind) q.set('kind', params.kind)
+  if (params.day) q.set('day', params.day)
+  if (params.method) q.set('method', params.method)
+  if (params.path) q.set('path', params.path)
+  if (params.path_exact) q.set('path_exact', '1')
+  if (params.ip) q.set('ip', params.ip)
+  if (params.ip_exact) q.set('ip_exact', '1')
+  if (params.ua) q.set('ua', params.ua)
+  if (params.request_id) q.set('request_id', params.request_id)
+  if (params.status) q.set('status', params.status)
+  if (params.sensitive) q.set('sensitive', '1')
+  if (params.q) q.set('q', params.q)
+  if (params.sort) q.set('sort', params.sort)
+  if (params.order) q.set('order', params.order)
+  if (params.page && params.page > 0) q.set('page', String(params.page))
+  if (params.per_page && params.per_page > 0) q.set('per_page', String(params.per_page))
+  if (params.limit && params.limit > 0) q.set('limit', String(params.limit))
+  return q.toString()
+}
+
 export const api = {
   systemStatus: (signal?: AbortSignal) => request<{ state: SystemState }>('auth/status', { signal }),
   initialize: (body: InitializePayload) => request<Member>('auth/initialize', { method: 'POST', body }),
@@ -957,27 +1080,33 @@ export const api = {
   setContainerPolicy: (body: { policy: string; mirror?: string; github_mirror?: string }) =>
     request<UpdateSnapshot>('admin/update/container-policy', { method: 'POST', body }),
   rollbackUpdate: () => request<UpdateSnapshot>('admin/update/rollback', { method: 'POST' }),
-  trafficSummary: (range: string, kind: string, signal?: AbortSignal) =>
-    request<TrafficSummary>(`admin/traffic/summary?range=${encodeURIComponent(range)}&kind=${encodeURIComponent(kind)}`, { signal }),
-  trafficPaths: (range: string, kind: string, signal?: AbortSignal) =>
-    request<{ total: number; items: TrafficPathStat[] }>(`admin/traffic/paths?range=${encodeURIComponent(range)}&kind=${encodeURIComponent(kind)}`, { signal }),
-  trafficClients: (range: string, kind: string, signal?: AbortSignal) =>
-    request<TrafficClients>(`admin/traffic/clients?range=${encodeURIComponent(range)}&kind=${encodeURIComponent(kind)}`, { signal }),
-  trafficLogs: (params: { range: string; kind: string; day?: string; status?: string; path?: string; ip?: string; sensitive?: boolean; page?: number; per_page?: number }, signal?: AbortSignal) => {
-    const q = new URLSearchParams({ range: params.range, kind: params.kind })
-    if (params.day) q.set('day', params.day)
-    if (params.status) q.set('status', params.status)
-    if (params.path) q.set('path', params.path)
-    if (params.ip) q.set('ip', params.ip)
-    if (params.sensitive) q.set('sensitive', '1')
-    if (params.page && params.page > 0) q.set('page', String(params.page))
-    if (params.per_page && params.per_page > 0) q.set('per_page', String(params.per_page))
-    return request<TrafficLogsResponse>(`admin/traffic/logs?${q.toString()}`, { signal })
-  },
-  trafficDays: (kind: string, signal?: AbortSignal) =>
-    request<{ items: TrafficDayStat[] }>(`admin/traffic/days?kind=${encodeURIComponent(kind)}`, { signal }),
+  trafficSummary: (params: TrafficFilterParams, signal?: AbortSignal) =>
+    request<TrafficSummary>(`admin/traffic/summary?${buildTrafficQuery(params)}`, { signal }),
+  trafficPaths: (params: TrafficFilterParams, signal?: AbortSignal) =>
+    request<TrafficPathsResponse>(`admin/traffic/paths?${buildTrafficQuery(params)}`, { signal }),
+  trafficClients: (params: TrafficFilterParams, signal?: AbortSignal) =>
+    request<TrafficClients>(`admin/traffic/clients?${buildTrafficQuery(params)}`, { signal }),
+  trafficLogs: (params: TrafficFilterParams, signal?: AbortSignal) =>
+    request<TrafficLogsResponse>(`admin/traffic/logs?${buildTrafficQuery(params)}`, { signal }),
+  trafficDays: (params: TrafficFilterParams, signal?: AbortSignal) =>
+    request<{ items: TrafficDayStat[] }>(`admin/traffic/days?${buildTrafficQuery(params)}`, { signal }),
   trafficDeleteDay: (day: string) =>
     request<TrafficDeleteDayResponse>(`admin/traffic/days/${encodeURIComponent(day)}`, { method: 'DELETE' }),
+  trafficDelete: (body: TrafficDeleteRequest) =>
+    request<TrafficDeleteResponse>('admin/traffic/delete', { method: 'POST', body }),
+  trafficBansList: (params: { q?: string; active_only?: boolean } = {}, signal?: AbortSignal) => {
+    const q = new URLSearchParams()
+    if (params.q) q.set('q', params.q)
+    if (params.active_only) q.set('active_only', '1')
+    const qs = q.toString()
+    return request<TrafficBansResponse>(`admin/traffic/bans${qs ? `?${qs}` : ''}`, { signal })
+  },
+  trafficBanAdd: (body: { ip: string; reason?: string; ban_minutes: number }) =>
+    request<TrafficIPBan>('admin/traffic/bans', { method: 'POST', body }),
+  trafficBanRemove: (ip: string) =>
+    request<{ ip: string; removed: boolean }>(`admin/traffic/bans?ip=${encodeURIComponent(ip)}`, { method: 'DELETE' }),
+  trafficBanSetPolicy: (body: Omit<TrafficBanPolicy, 'updated_at'>) =>
+    request<TrafficBanPolicy>('admin/traffic/bans/policy', { method: 'PUT', body }),
   metricDays: (signal?: AbortSignal) =>
     request<{ items: MetricDaySummary[] }>('admin/metrics/days', { signal }),
   metricDeleteDay: (day: string) =>

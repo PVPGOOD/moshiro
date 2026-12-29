@@ -396,6 +396,12 @@
   color: var(--md-sys-color-on-surface-variant);
 }
 
+.ui-table-card .ui-table-foot {
+  padding: 0.7rem 1rem;
+  border-block-start: 1px solid var(--md-sys-color-outline-variant);
+  background: var(--md-sys-color-surface-container-low);
+}
+
 /* GitHub Fine-grained PAT style Permissions Picker */
 .perm-toolbar {
   display: flex;

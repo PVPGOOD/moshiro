@@ -145,8 +145,19 @@ func (c *Console) OriginGuard(next http.Handler) http.Handler { return c.system.
 
 func (c *Console) SetTraffic(store *traffic.Store) {
 	c.traffic = store
-	if store != nil && len(c.sensitiveRules) > 0 {
-		store.SetSensitiveRules(c.sensitiveRules)
+	if store != nil {
+		if len(c.sensitiveRules) > 0 {
+			store.SetSensitiveRules(c.sensitiveRules)
+		}
+		store.SetBanObserver(func(ev traffic.IPBan) {
+			_ = c.audit.Record(context.Background(), nil, auditEvent{
+				Action: "traffic_ip_auto_banned",
+				Actor:  "system",
+				Target: ev.IP,
+				Detail: ev.Reason,
+				IP:     ev.IP,
+			})
+		})
 	}
 	c.wireTrafficAccounting()
 }
@@ -302,6 +313,11 @@ func (c *Console) Mount(api *http.ServeMux) {
 		httpx.Endpoint{Method: "GET", Path: "/api/v1/admin/traffic/logs", Policy: httpx.Policy{Role: adminRole}, Handler: c.trafficLogs},
 		httpx.Endpoint{Method: "GET", Path: "/api/v1/admin/traffic/days", Policy: httpx.Policy{Role: adminRole}, Handler: c.trafficDays},
 		httpx.Endpoint{Method: "DELETE", Path: "/api/v1/admin/traffic/days/{day}", Policy: httpx.Policy{Role: adminRole, RateLimit: httpx.RateWrite, Sensitive: &httpx.Sensitive{Label: "删除流量日志", Tone: "warning"}}, Handler: c.trafficDeleteDay},
+		httpx.Endpoint{Method: "POST", Path: "/api/v1/admin/traffic/delete", Policy: httpx.Policy{Role: adminRole, RateLimit: httpx.RateWrite, Sensitive: &httpx.Sensitive{Label: "清理流量记录", Tone: "warning"}}, Handler: c.trafficDelete},
+		httpx.Endpoint{Method: "GET", Path: "/api/v1/admin/traffic/bans", Policy: httpx.Policy{Role: adminRole}, Handler: c.trafficBansList},
+		httpx.Endpoint{Method: "POST", Path: "/api/v1/admin/traffic/bans", Policy: httpx.Policy{Role: adminRole, RateLimit: httpx.RateWrite, Sensitive: &httpx.Sensitive{Label: "封禁 IP", Tone: "danger"}}, Handler: c.trafficBansAdd},
+		httpx.Endpoint{Method: "DELETE", Path: "/api/v1/admin/traffic/bans", Policy: httpx.Policy{Role: adminRole, RateLimit: httpx.RateWrite, Sensitive: &httpx.Sensitive{Label: "解封 IP", Tone: "info"}}, Handler: c.trafficBansRemove},
+		httpx.Endpoint{Method: "PUT", Path: "/api/v1/admin/traffic/bans/policy", Policy: httpx.Policy{Role: adminRole, RateLimit: httpx.RateWrite, Sensitive: &httpx.Sensitive{Label: "更新封禁规则", Tone: "warning"}}, Handler: c.trafficBansSetPolicy},
 		httpx.Endpoint{Method: "GET", Path: "/api/v1/admin/metrics/days", Policy: httpx.Policy{Role: adminRole}, Handler: c.listMetricDays},
 		httpx.Endpoint{Method: "DELETE", Path: "/api/v1/admin/metrics/days/{day}", Policy: httpx.Policy{Role: adminRole, RateLimit: httpx.RateWrite, StepUp: true, Sensitive: &httpx.Sensitive{Label: "清空指标数据", Tone: "danger"}}, Handler: c.deleteMetricDay},
 		httpx.Endpoint{Method: "GET", Path: "/api/v1/admin/storage/overview", Policy: httpx.Policy{Role: adminRole}, Handler: c.getStorageOverview},

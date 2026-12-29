@@ -28,3 +28,11 @@ export function formatLocalTime(iso: string): string {
   const stamp = beijingFormatter.format(date)
   return `${stamp}（${formatRelative(date)}）`
 }
+
+/** Formats an RFC 3339 UTC timestamp compactly as MM-DD HH:mm:ss in Beijing Time (UTC+8). */
+export function formatCompactTime(iso: string): string {
+  const date = new Date(iso)
+  if (Number.isNaN(date.getTime())) return iso
+  const stamp = beijingFormatter.format(date)
+  return stamp.slice(5)
+}

@@ -1,8 +1,14 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Link } from 'react-router'
-import { type TrafficDayStat, type TrafficLogsResponse, type TrafficStatusBucket } from '../api'
+import {
+  type TrafficDayStat,
+  type TrafficEventLog,
+  type TrafficFilterParams,
+  type TrafficLogsResponse,
+} from '../api'
 import { Modal, PaginationBar } from '../components'
-import { formatLocalTime } from '../time'
+import { formatCompactTime, formatLocalTime } from '../time'
+import { type TrafficDeleteTarget } from './DeleteConfirmModal'
 
 function formatBytes(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`
@@ -13,45 +19,63 @@ function formatBytes(bytes: number): string {
 export function LogsSection({
   days,
   logs,
-  statuses,
   dayFilter,
-  statusFilter,
-  ipFilter,
-  pathFilter,
-  sensitiveOnly,
+  uaFilter,
+  requestIdFilter,
   perPage,
-  deletingDay,
-  onFilterChange,
+  selectionResetKey,
+  onSelectDay,
+  onUaChange,
+  onRequestIdChange,
+  onPerPageChange,
   onPageChange,
-  onDeleteDay,
+  onDrillDown,
+  onRequestDelete,
+  onBanIP,
   onRefresh,
 }: {
   days: TrafficDayStat[]
   logs: TrafficLogsResponse
-  statuses: TrafficStatusBucket[]
   dayFilter: string
-  statusFilter: string
-  ipFilter: string
-  pathFilter: string
-  sensitiveOnly: boolean
+  uaFilter: string
+  requestIdFilter: string
   perPage: number
-  deletingDay: boolean
-  onFilterChange: (next: { day?: string; status?: string; ip?: string; path?: string; sensitive?: boolean; perPage?: number }) => void
+  selectionResetKey: string
+  onSelectDay: (day: string) => void
+  onUaChange: (ua: string) => void
+  onRequestIdChange: (requestId: string) => void
+  onPerPageChange: (n: number) => void
   onPageChange: (page: number) => void
-  onDeleteDay: (day: string) => Promise<void>
+  onDrillDown: (patch: Partial<TrafficFilterParams>) => void
+  onRequestDelete: (target: TrafficDeleteTarget) => void
+  onBanIP: (ip: string) => void
   onRefresh: () => void
 }) {
-  const [confirmDay, setConfirmDay] = useState<TrafficDayStat | null>(null)
+  const [selectedIds, setSelectedIds] = useState<number[]>([])
+  const [detailRow, setDetailRow] = useState<TrafficEventLog | null>(null)
+
+  useEffect(() => {
+    setSelectedIds([])
+  }, [selectionResetKey, logs.page])
+
   const totalPages = Math.max(1, Math.ceil(logs.total / Math.max(1, logs.per_page || perPage)))
   const summaryText = logs.total > 0
     ? `第 ${logs.page} / ${totalPages} 页 · 共 ${logs.total} 条`
     : '共 0 条'
 
-  const handleConfirmDelete = async () => {
-    if (!confirmDay) return
-    const target = confirmDay.day
-    await onDeleteDay(target)
-    setConfirmDay(null)
+  const pageIds = logs.items.map(r => r.id)
+  const allChecked = pageIds.length > 0 && pageIds.every(id => selectedIds.includes(id))
+
+  const toggleAll = () => {
+    if (allChecked) {
+      setSelectedIds(prev => prev.filter(id => !pageIds.includes(id)))
+    } else {
+      setSelectedIds(prev => Array.from(new Set([...prev, ...pageIds])))
+    }
+  }
+
+  const toggleRow = (id: number) => {
+    setSelectedIds(prev => (prev.includes(id) ? prev.filter(item => item !== id) : [...prev, id]))
   }
 
   return (
@@ -63,8 +87,8 @@ export function LogsSection({
             {dayFilter && (
               <button
                 type="button"
-                className="button secondary"
-                onClick={() => onFilterChange({ day: '' })}
+                className="button secondary traffic-btn-sm"
+                onClick={() => onSelectDay('')}
               >
                 查看全部日期
               </button>
@@ -73,7 +97,7 @@ export function LogsSection({
           </div>
         </div>
         {days.length === 0 ? (
-          <p className="traffic-empty">暂无按天汇总记录。</p>
+          <p className="traffic-empty">当前筛选条件下暂无按天汇总记录。</p>
         ) : (
           <div className="traffic-table-wrap">
             <table className="traffic-table">
@@ -101,19 +125,21 @@ export function LogsSection({
                       <td className="is-num">{row.unique_ips}</td>
                       <td className="is-num traffic-nowrap">{formatBytes(row.total_bytes)}</td>
                       <td className="is-num traffic-nowrap">
-                        <div className="row-actions traffic-day-actions">
+                        <div className="row-actions traffic-row-actions">
                           <button
                             type="button"
-                            className="button secondary"
-                            onClick={() => onFilterChange({ day: active ? '' : row.day })}
+                            className="button secondary traffic-btn-sm"
+                            onClick={() => onSelectDay(active ? '' : row.day)}
                           >
                             {active ? '取消筛选' : '查看'}
                           </button>
                           <button
                             type="button"
-                            className="button secondary traffic-danger-btn"
-                            disabled={deletingDay}
-                            onClick={() => setConfirmDay(row)}
+                            className="button secondary traffic-btn-sm traffic-danger-btn"
+                            onClick={() => onRequestDelete({
+                              label: `${row.day}（UTC）全天记录`,
+                              request: { day: row.day },
+                            })}
                           >
                             清空
                           </button>
@@ -130,65 +156,137 @@ export function LogsSection({
 
       <section className="traffic-card" aria-labelledby="traffic-logs-head">
         <div className="traffic-card-head">
-          <h2 id="traffic-logs-head">{dayFilter ? `请求明细 · ${dayFilter}` : '请求明细'}</h2>
-          <button type="button" className="button secondary" onClick={onRefresh}>刷新</button>
+          <h2 id="traffic-logs-head">{dayFilter ? `请求明细 · ${dayFilter} (UTC)` : '请求明细'}</h2>
+          <button type="button" className="button secondary traffic-btn-sm" onClick={onRefresh}>刷新</button>
         </div>
+
         <div className="traffic-filter-bar">
-          <select aria-label="状态码筛选" value={statusFilter} onChange={e => onFilterChange({ status: e.target.value })}>
-            <option value="">全部状态</option>
-            {statuses.map(s => (
-              <option key={s.code} value={s.code}>{s.code} {s.label}</option>
-            ))}
-          </select>
-          <select aria-label="每页条数" value={perPage} onChange={e => onFilterChange({ perPage: Number(e.target.value) })}>
+          <input
+            type="search"
+            placeholder="按 User-Agent 筛选…"
+            value={uaFilter}
+            onChange={e => onUaChange(e.target.value)}
+          />
+          <input
+            type="search"
+            placeholder="按 Request ID 精确筛选…"
+            value={requestIdFilter}
+            onChange={e => onRequestIdChange(e.target.value)}
+          />
+          <select aria-label="每页条数" value={perPage} onChange={e => onPerPageChange(Number(e.target.value))}>
             <option value={20}>20 条 / 页</option>
             <option value={50}>50 条 / 页</option>
             <option value={100}>100 条 / 页</option>
           </select>
-          <input type="search" placeholder="按路径筛选…" value={pathFilter} onChange={e => onFilterChange({ path: e.target.value })} />
-          <input type="search" placeholder="按 IP 筛选…" value={ipFilter} onChange={e => onFilterChange({ ip: e.target.value })} />
-          <label className="remember-field" style={{ margin: 0 }}>
-            <input type="checkbox" checked={sensitiveOnly} onChange={e => onFilterChange({ sensitive: e.target.checked })} />
-            <span>仅看敏感</span>
-          </label>
         </div>
+
+        {selectedIds.length > 0 && (
+          <div className="traffic-batch-bar">
+            <span>已选 <strong>{selectedIds.length}</strong> 条明细</span>
+            <div className="row-actions">
+              <button
+                type="button"
+                className="button secondary traffic-btn-sm"
+                onClick={() => setSelectedIds([])}
+              >
+                取消选择
+              </button>
+              <button
+                type="button"
+                className="button secondary traffic-btn-sm traffic-danger-btn"
+                onClick={() => onRequestDelete({
+                  label: `已勾选的 ${selectedIds.length} 条请求明细`,
+                  request: { ids: selectedIds },
+                })}
+              >
+                删除所选
+              </button>
+            </div>
+          </div>
+        )}
+
         {logs.items.length === 0 ? (
           <p className="traffic-empty">当前筛选条件下暂无请求明细。</p>
         ) : (
           <div className="ui-table-card">
             <div className="traffic-table-wrap">
-              <table className="traffic-table">
+              <table className="traffic-table traffic-table-fixed">
+                <colgroup>
+                  <col style={{ width: '2.5rem' }} />
+                  <col style={{ width: '8.25rem' }} />
+                  <col style={{ width: '40%' }} />
+                  <col style={{ width: '4.25rem' }} />
+                  <col style={{ width: '4.75rem' }} />
+                  <col style={{ width: '8.75rem' }} />
+                  <col />
+                </colgroup>
                 <thead>
                   <tr>
+                    <th className="traffic-check-col">
+                      <input
+                        type="checkbox"
+                        aria-label="全选当前页"
+                        checked={allChecked}
+                        onChange={toggleAll}
+                      />
+                    </th>
                     <th>时间</th>
                     <th>请求</th>
                     <th>状态</th>
                     <th className="is-num">耗时</th>
                     <th>IP</th>
-                    <th>UA</th>
-                    <th>审计</th>
+                    <th>User-Agent</th>
                   </tr>
                 </thead>
                 <tbody>
-                  {logs.items.map(row => (
-                    <tr key={row.id}>
-                      <td className="traffic-nowrap"><time dateTime={row.time}>{formatLocalTime(row.time)}</time></td>
-                      <td>
-                        <span className="traffic-method">{row.method}</span>
-                        <code>{row.path}</code>
-                        {row.sensitive && row.sensitive_label && (
-                          <> <span className="traffic-tone-pill is-text" data-tone={row.sensitive_tone}>{row.sensitive_label}</span></>
-                        )}
-                      </td>
-                      <td><span className="traffic-tone-pill" data-tone={row.status_tone}>{row.status}</span></td>
-                      <td className="is-num traffic-nowrap">{row.latency_ms} ms</td>
-                      <td className="traffic-nowrap"><code>{row.ip}</code>{row.country ? ` ${row.country}` : ''}</td>
-                      <td className="traffic-ua-cell">{row.ua || '—'}</td>
-                      <td className="traffic-nowrap">
-                        {row.sensitive ? <Link className="traffic-audit-link" to="/audit">查看审计</Link> : '—'}
-                      </td>
-                    </tr>
-                  ))}
+                  {logs.items.map(row => {
+                    const checked = selectedIds.includes(row.id)
+                    return (
+                      <tr
+                        key={row.id}
+                        className={`audit-row-click${checked ? ' traffic-day-active' : ''}`}
+                        onClick={e => {
+                          const el = e.target as HTMLElement
+                          if (el.closest('input, button, a')) return
+                          setDetailRow(row)
+                        }}
+                      >
+                        <td className="traffic-check-col">
+                          <input
+                            type="checkbox"
+                            aria-label={`选择请求 ${row.id}`}
+                            checked={checked}
+                            onChange={() => toggleRow(row.id)}
+                          />
+                        </td>
+                        <td className="traffic-nowrap" title={formatLocalTime(row.time)}>
+                          <time dateTime={row.time}>{formatCompactTime(row.time)}</time>
+                        </td>
+                        <td>
+                          <div className="traffic-req-cell" title={`${row.method} ${row.path}`}>
+                            <span className="traffic-method">{row.method}</span>
+                            <code>{row.path}</code>
+                            {row.sensitive && row.sensitive_label && (
+                              <Link
+                                className="traffic-tone-pill is-text traffic-audit-pill"
+                                data-tone={row.sensitive_tone}
+                                to="/audit"
+                                title="前往审计查看"
+                              >
+                                {row.sensitive_label}
+                              </Link>
+                            )}
+                          </div>
+                        </td>
+                        <td className="traffic-nowrap"><span className="traffic-tone-pill" data-tone={row.status_tone}>{row.status}</span></td>
+                        <td className="is-num traffic-nowrap">{row.latency_ms} ms</td>
+                        <td className="traffic-nowrap" title={row.country ? `${row.ip} (${row.country})` : row.ip}>
+                          <code>{row.ip}</code>{row.country ? ` ${row.country}` : ''}
+                        </td>
+                        <td className="traffic-ua-cell" title={row.ua || ''}>{row.ua || '—'}</td>
+                      </tr>
+                    )
+                  })}
                 </tbody>
               </table>
             </div>
@@ -204,32 +302,98 @@ export function LogsSection({
       </section>
 
       <Modal
-        open={confirmDay !== null}
-        title="清空当日统计"
-        onClose={() => { if (!deletingDay) setConfirmDay(null) }}
+        open={detailRow !== null}
+        title="请求详情"
+        size="wide"
+        onClose={() => setDetailRow(null)}
       >
-        {confirmDay && (
+        {detailRow && (
           <div className="traffic-stack">
-            <p className="traffic-empty">
-              确定清空 <code>{confirmDay.day}</code>（UTC）的全部 <strong>{confirmDay.total}</strong> 条流量统计与请求明细吗？此操作不可撤销。
-            </p>
-            <div className="row-actions" style={{ justifyContent: 'flex-end' }}>
-              <button
-                type="button"
-                className="button secondary"
-                disabled={deletingDay}
-                onClick={() => setConfirmDay(null)}
-              >
-                取消
-              </button>
-              <button
-                type="button"
-                className="button primary"
-                disabled={deletingDay}
-                onClick={handleConfirmDelete}
-              >
-                {deletingDay ? '清空中…' : '确认清空'}
-              </button>
+            <dl className="modal-meta">
+              <div><dt>记录 ID</dt><dd><code>#{detailRow.id}</code></dd></div>
+              <div><dt>时间</dt><dd><time dateTime={detailRow.time}>{formatLocalTime(detailRow.time)}</time></dd></div>
+              <div>
+                <dt>请求路径</dt>
+                <dd>
+                  <span className="traffic-method">{detailRow.method}</span>
+                  <code>{detailRow.path}</code>
+                  {detailRow.sensitive && detailRow.sensitive_label && (
+                    <> <span className="traffic-tone-pill is-text" data-tone={detailRow.sensitive_tone}>{detailRow.sensitive_label}</span></>
+                  )}
+                </dd>
+              </div>
+              <div><dt>状态码</dt><dd><span className="traffic-tone-pill" data-tone={detailRow.status_tone}>{detailRow.status}</span></dd></div>
+              <div><dt>耗时 / 响应</dt><dd>{detailRow.latency_ms} ms · {formatBytes(detailRow.bytes)}</dd></div>
+              <div><dt>来源 IP</dt><dd><code>{detailRow.ip}</code>{detailRow.country ? ` (${detailRow.country})` : ''}</dd></div>
+              <div><dt>Request ID</dt><dd><code>{detailRow.request_id || '—'}</code></dd></div>
+              <div><dt>User-Agent</dt><dd className="traffic-detail-uas">{detailRow.ua || '—'}</dd></div>
+            </dl>
+
+            <div className="row-actions" style={{ justifyContent: 'space-between', flexWrap: 'wrap' }}>
+              <div className="row-actions" style={{ flexWrap: 'wrap' }}>
+                <button
+                  type="button"
+                  className="button secondary traffic-btn-sm"
+                  onClick={() => {
+                    onDrillDown({ ip: detailRow.ip, ip_exact: true })
+                    setDetailRow(null)
+                  }}
+                >
+                  只看此 IP
+                </button>
+                <button
+                  type="button"
+                  className="button secondary traffic-btn-sm"
+                  onClick={() => {
+                    onDrillDown({ method: detailRow.method, path: detailRow.path, path_exact: true })
+                    setDetailRow(null)
+                  }}
+                >
+                  只看此路径
+                </button>
+                {detailRow.request_id && (
+                  <button
+                    type="button"
+                    className="button secondary traffic-btn-sm"
+                    onClick={() => {
+                      onDrillDown({ request_id: detailRow.request_id })
+                      setDetailRow(null)
+                    }}
+                  >
+                    追踪此 Request ID
+                  </button>
+                )}
+                {detailRow.sensitive && (
+                  <Link className="button secondary traffic-btn-sm" to="/audit" onClick={() => setDetailRow(null)}>
+                    查看审计
+                  </Link>
+                )}
+              </div>
+              <div className="row-actions" style={{ gap: '0.45rem' }}>
+                <button
+                  type="button"
+                  className="button secondary traffic-btn-sm"
+                  onClick={() => {
+                    onBanIP(detailRow.ip)
+                    setDetailRow(null)
+                  }}
+                >
+                  封禁此 IP
+                </button>
+                <button
+                  type="button"
+                  className="button secondary traffic-btn-sm traffic-danger-btn"
+                  onClick={() => {
+                    onRequestDelete({
+                      label: `记录 #${detailRow.id} · ${detailRow.method} ${detailRow.path}`,
+                      request: { ids: [detailRow.id] },
+                    })
+                    setDetailRow(null)
+                  }}
+                >
+                  删除此条
+                </button>
+              </div>
             </div>
           </div>
         )}

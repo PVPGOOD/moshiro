@@ -79,6 +79,14 @@ var errorMessages = map[string]string{
 	"try_again":                  "请求过于频繁，请稍后重试。",
 	"cross_origin_request":       "跨站请求被拒绝，请检查受信任域名配置。",
 	"invalid_day":                "日期格式无效，请使用 YYYY-MM-DD。",
+	"invalid_status":             "状态码筛选格式无效。",
+	"empty_delete_scope":         "请至少指定一项清理条件。",
+	"too_many_ids":               "单次最多删除 500 条记录。",
+	"invalid_ip":                 "IP 地址格式无效。",
+	"invalid_cidr":               "白名单需为有效的 IP 或 CIDR 网段。",
+	"invalid_ban_policy":         "封禁规则参数超出允许范围。",
+	"ip_whitelisted":             "该 IP 位于白名单中，请先从白名单移除后再封禁。",
+	"ip_banned":                  "来源 IP 已被限制访问。",
 	"traffic_disabled":           "流量统计未启用。",
 }
 

@@ -44,8 +44,10 @@ type AlertItem struct {
 
 type SummaryResponse struct {
 	Range          string         `json:"range"`
+	Day            string         `json:"day,omitempty"`
 	Ranges         []RangeOption  `json:"ranges"`
 	Kinds          []Option       `json:"kinds"`
+	Methods        []Option       `json:"methods"`
 	TotalRequests  int64          `json:"total_requests"`
 	RPM            float64        `json:"rpm"`
 	ErrorCount     int64          `json:"error_count"`
@@ -78,8 +80,13 @@ type PathStat struct {
 }
 
 type PathsResponse struct {
-	Total int64      `json:"total"`
-	Items []PathStat `json:"items"`
+	Total      int64      `json:"total"`
+	GroupTotal int64      `json:"group_total"`
+	Page       int        `json:"page"`
+	PerPage    int        `json:"per_page"`
+	HasPrev    bool       `json:"has_prev"`
+	HasNext    bool       `json:"has_next"`
+	Items      []PathStat `json:"items"`
 }
 
 type IPStat struct {
@@ -97,8 +104,14 @@ type UAStat struct {
 }
 
 type ClientsResponse struct {
-	IPs []IPStat `json:"ips"`
-	UAs []UAStat `json:"uas"`
+	IPs     []IPStat `json:"ips"`
+	IPTotal int64    `json:"ip_total"`
+	UAs     []UAStat `json:"uas"`
+	UATotal int64    `json:"ua_total"`
+	Page    int      `json:"page"`
+	PerPage int      `json:"per_page"`
+	HasPrev bool     `json:"has_prev"`
+	HasNext bool     `json:"has_next"`
 }
 
 type EventLog struct {
@@ -143,8 +156,16 @@ type DaysResponse struct {
 }
 
 type DeleteDayResponse struct {
-	Day     string `json:"day"`
-	Deleted int64  `json:"deleted"`
+	Day           string `json:"day"`
+	Deleted       int64  `json:"deleted"`
+	RollupDeleted int64  `json:"rollup_deleted"`
+}
+
+type DeleteResult struct {
+	EventsDeleted    int64 `json:"events_deleted"`
+	RollupDeleted    int64 `json:"rollup_deleted"`
+	DryRun           bool  `json:"dry_run"`
+	RollupApplicable bool  `json:"rollup_applicable"`
 }
 
 var kindLabels = map[string]string{
@@ -179,6 +200,18 @@ func KindOptions() []Option {
 		{Code: KindAPI, Label: kindLabels[KindAPI]},
 		{Code: KindPage, Label: kindLabels[KindPage]},
 		{Code: KindAsset, Label: kindLabels[KindAsset]},
+	}
+}
+
+func MethodOptions() []Option {
+	return []Option{
+		{Code: "", Label: "全部方法"},
+		{Code: "GET", Label: "GET"},
+		{Code: "POST", Label: "POST"},
+		{Code: "PUT", Label: "PUT"},
+		{Code: "PATCH", Label: "PATCH"},
+		{Code: "DELETE", Label: "DELETE"},
+		{Code: "HEAD", Label: "HEAD"},
 	}
 }
 

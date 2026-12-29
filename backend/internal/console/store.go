@@ -42,6 +42,11 @@ var auditActionLabels = map[string]string{
 	"agent_updates_resumed":       "恢复 Agent 更新",
 	"notify_updated":              "更新通知配置",
 	"traffic_day_deleted":         "删除流量日志",
+	"traffic_logs_deleted":        "清理流量记录",
+	"traffic_ip_auto_banned":      "自动封禁 IP",
+	"traffic_ip_banned":           "封禁 IP",
+	"traffic_ip_unbanned":         "解封 IP",
+	"traffic_ban_policy_updated":  "更新封禁规则",
 	"metrics_day_deleted":         "清空指标数据",
 	"storage_compacted":           "压缩回收数据库",
 	"storage_pruned":              "清理过期存储",
@@ -91,9 +96,9 @@ func actionTone(action string) string {
 	switch action {
 	case "login", "registered", "system_initialized", "agent_enrolled":
 		return "success"
-	case "login_failed", "sensitive_request_blocked", "member_deleted", "update_rolled_back", "api_key_revoked", "agent_deleted":
+	case "login_failed", "sensitive_request_blocked", "member_deleted", "update_rolled_back", "api_key_revoked", "agent_deleted", "traffic_ip_banned":
 		return "danger"
-	case "register_failed", "update_applied", "password_changed", "notify_updated", "traffic_day_deleted", "metrics_day_deleted", "api_key_created", "api_key_updated", "mcp_config_updated", "agent_created", "agent_updated", "agent_token_rotated", "agent_task_deleted":
+	case "register_failed", "update_applied", "password_changed", "notify_updated", "traffic_day_deleted", "traffic_logs_deleted", "traffic_ip_auto_banned", "traffic_ban_policy_updated", "metrics_day_deleted", "api_key_created", "api_key_updated", "mcp_config_updated", "agent_created", "agent_updated", "agent_token_rotated", "agent_task_deleted":
 		return "warning"
 	default:
 		return "info"

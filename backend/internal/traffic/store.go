@@ -43,6 +43,7 @@ type Store struct {
 	closed  bool
 	rules   []SensitiveRule
 	onBytes func(ts, reqBytes, respBytes int64)
+	bans    *banGuard
 	mu      sync.RWMutex
 }
 
@@ -89,7 +90,7 @@ func (s *Store) Compact(ctx context.Context, fullVacuum bool) error {
 	return nil
 }
 
-// PruneDays removes traffic events older than retentionDays (returning affected rows).
+// PruneDays removes traffic events and minutely rollups older than retentionDays (returning affected event rows).
 func (s *Store) PruneDays(ctx context.Context, retentionDays int, dryRun bool) (int64, error) {
 	if s == nil || retentionDays <= 0 {
 		return 0, nil
@@ -101,6 +102,9 @@ func (s *Store) PruneDays(ctx context.Context, retentionDays int, dryRun bool) (
 		return cnt, nil
 	}
 	if _, err := s.db.ExecContext(ctx, `DELETE FROM traffic_events WHERE ts < ?`, cutoff); err != nil {
+		return 0, err
+	}
+	if _, err := s.db.ExecContext(ctx, `DELETE FROM traffic_rollup_minutely WHERE bucket_ts < ?`, cutoff); err != nil {
 		return 0, err
 	}
 	_, _ = s.db.ExecContext(ctx, `PRAGMA incremental_vacuum(256)`)
@@ -184,7 +188,7 @@ func Open(path string) (*Store, error) {
 		CREATE INDEX IF NOT EXISTS idx_traffic_ts ON traffic_events(ts);
 		CREATE INDEX IF NOT EXISTS idx_traffic_path ON traffic_events(path);
 		CREATE INDEX IF NOT EXISTS idx_traffic_ip ON traffic_events(ip);
-	` + rollupSchema); err != nil {
+	` + rollupSchema + banSchema); err != nil {
 		_ = db.Close()
 		return nil, err
 	}
@@ -195,7 +199,9 @@ func Open(path string) (*Store, error) {
 		ch:      make(chan Event, defaultQueueSize),
 		flushCh: make(chan chan struct{}),
 		done:    make(chan struct{}),
+		bans:    newBanGuard(),
 	}
+	s.loadBanState()
 	go s.runWriter()
 	go s.pruneOld(defaultRetentionDays)
 	return s, nil
@@ -243,6 +249,8 @@ func (s *Store) runWriter() {
 	defer close(s.done)
 	ticker := time.NewTicker(defaultFlushInterval)
 	defer ticker.Stop()
+	banFlushTicker := time.NewTicker(30 * time.Second)
+	defer banFlushTicker.Stop()
 	pruneTicker := time.NewTicker(6 * time.Hour)
 	defer pruneTicker.Stop()
 
@@ -260,6 +268,7 @@ func (s *Store) runWriter() {
 		case ev, ok := <-s.ch:
 			if !ok {
 				flush()
+				s.flushBanStats()
 				return
 			}
 			batch = append(batch, ev)
@@ -272,18 +281,22 @@ func (s *Store) runWriter() {
 				case ev, ok := <-s.ch:
 					if !ok {
 						flush()
+						s.flushBanStats()
 						close(ack)
 						return
 					}
 					batch = append(batch, ev)
 				default:
 					flush()
+					s.flushBanStats()
 					close(ack)
 					goto next
 				}
 			}
 		case <-ticker.C:
 			flush()
+		case <-banFlushTicker.C:
+			s.flushBanStats()
 		case <-pruneTicker.C:
 			s.pruneOld(defaultRetentionDays)
 		}
