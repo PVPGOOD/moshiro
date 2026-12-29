@@ -4,6 +4,40 @@
 
 ## [Unreleased]
 
+## [v0.7.17] - 2026-12-29
+
+> 本版本补齐互测任务按协议精细开关与诊断任务管理、Agent 本地运维 CLI 与无损热重载、展示端字体/加载态/图表交互优化，以及管理端流量多维筛选清理与 404/登录爆破/脚本扫描三合一自动封禁防护。
+
+### 新增
+
+- **互测任务协议精细控制与 MCP 补全（`backend/internal/agent`、`backend/internal/console/handlers_dev.go`）**：
+  - 支持 `tcp_tls`、`tls_quic` 等全部 7 种非空协议子集组合及 `tcp_enabled`/`tls_enabled`/`quic_enabled`、`enable_protocols`/`disable_protocols` 精细变更。
+  - 修复 `agents_task_create`、`agents_task_toggle`、`agents_task_delete` 遗漏 `SyncNodes` 的问题，并新增 `agents_diag_task_update` 与 `agents_diag_task_delete`。
+- **Agent 本地运维 CLI 与热重载（`agent/cmd/agent`、`agent/internal/control`、`agent/internal/localapi`、`agent/internal/ops`）**：
+  - 新增 `health`/`healthy`、`status`、`config`（凭据脱敏）、`reload`、`ssh`/`shell [on|off|status]`、`ops`、`version` 等运维子命令。
+  - 支持通过本地 API `POST /reload` 与 Unix `SIGHUP` 无损热重载本地运维开关（不中断长连接），并在 systemd 单元模板中补充 `ExecReload`。
+- **流量多维筛选、作用域清理与自动封禁防护（`backend/internal/traffic`、`backend/internal/console`、`web/admin/src/traffic`）**：
+  - 统一 `Filter` 贯穿总览、路径、来源客户端、按天汇总与请求明细接口，新增 `method`、`ua`、`request_id`、精确状态码/IP/路径筛选及排序分页。
+  - 新增 `POST /api/v1/admin/traffic/delete` 支持 `dry_run` 预览、按条件或按 ID 批量删除并写入审计，同时修复 `DeleteDay`/`PruneDays` 漏清 `traffic_rollup_minutely` 的问题。
+  - 内置零依赖三合一自动封禁引擎（默认全部开启，白名单默认放行 `127.0.0.1/32` 与 `::1/128`）：404 洪水封禁、登录与敏感接口爆破封禁（登录成功自动清零计数）、34 条脚本/漏洞扫描特征封禁；管理端新增「IP 封禁」视图与快捷封禁入口。
+- **展示端平滑曲线与框选缩放（`web/display/src/charts`）**：
+  - 新增不失真双层「平滑曲线」开关（底层淡色保留原始尖峰，上层钳制高斯平滑 + 单调插值）与拖拽时间范围框选缩放、恢复范围操作。
+
+### 优化
+
+- **管理端流量统计布局优化（`web/admin/src/styles`、`web/admin/src/traffic`）**：
+  - 放宽宽屏容器上限至 `92rem`，移除卡片内嵌套表格双边框并补齐分页底栏分隔间距。
+  - 全局筛选栏移入右侧内容列顶部与子导航对齐；「请求明细」改用紧凑北京时间、单行路径省略与内联敏感审计徽章，消除横向溢出与折行。
+- **展示端字体与健康图表可读性（`web/shared/theme.css`、`web/display/src`）**：
+  - 统一全站无衬线与中文回退字体栈，清理误用等宽字体的界面元素，优化 2×2 健康/超售卡片对比度与小图坐标轴可读性。
+
+### 修复
+
+- **修复展示端历史接口慢加载误显示「无数据」与空数组崩溃（`web/display/src`、`backend/internal/agent`）**：
+  - 后端历史查询空切片统一返回 `[]`，前端 `slice*History` 增加空值保护，修复 `sliceTaskHistory` 读取 `null.filter` 报错。
+  - 缓存未命中时立即进入加载态，避免默认实时窗口在请求返回前渲染大面积斜线阴影。
+- **修复展示端图表宽屏悬停十字线与浮层偏移**：移除图表固定高度限制导致的 SVG 留白拉伸，改用 `getScreenCTM()` 精确反算悬停坐标。
+
 ## [v0.7.16] - 2026-12-27
 
 > 本版本新增跨发行版结构化包管理（`apt`/`apk`/`dnf`/`yum`/`zypper`/`pacman`/`opkg`）、受控 `shell_exec`/`shell_reboot`、rootless `moshiro-ops-helper` 模板与安装探测，以及 90 天分钟级再审计变更/安全/漂移/内核/包版本时间线（共新增 12 个 MCP 工具）。
