@@ -52,7 +52,7 @@ export function computeFetchRange(sel: TimeSelection, resolved: TimeRange): { fr
   }
 }
 
-export function isCacheValid<T>(
+export function isCacheValid<T extends { step_sec?: number }>(
   entry: CachedHistory<T> | undefined,
   needed: TimeRange,
   forceRefresh: boolean,
@@ -61,6 +61,12 @@ export function isCacheValid<T>(
   // Allow small clock drift (5s) on the live right edge so SSE tails don't trigger constant refetches.
   const covers = entry.from <= needed.from + 5 && entry.to >= needed.to - 5
   if (!covers) return false
+  // When zooming into a short window inside raw retention (2h), upgrade coarse minute data to second-level granularity.
+  const span = Math.max(1, needed.to - needed.from)
+  const nowSec = Math.floor(Date.now() / 1000)
+  if (span <= 1800 && (entry.payload.step_sec ?? 60) > 10 && needed.from >= nowSec - RAW_SAFE_TWO_HOURS) {
+    return false
+  }
   const ttl = entry.isLive ? LIVE_CACHE_TTL_MS : HISTORY_CACHE_TTL_MS
   return Date.now() - entry.fetchedAt < ttl
 }
@@ -74,7 +80,7 @@ export function sliceNodeHistory(payload: NodeHistoryResponse | null, range: Tim
     ...payload,
     from: range.from,
     to: range.to,
-    points: payload.points.filter(p => p.ts >= from && p.ts <= to),
+    points: (payload.points ?? []).filter(p => p.ts >= from && p.ts <= to),
     health: payload.health ? payload.health.filter(p => p.ts >= from && p.ts <= to) : payload.health,
   }
 }
@@ -88,9 +94,9 @@ export function sliceTaskHistory(payload: TaskHistoryResponse | null, range: Tim
     ...payload,
     from: range.from,
     to: range.to,
-    series: payload.series.filter(p => p.ts >= from && p.ts <= to),
-    bulk_series: payload.bulk_series ? payload.bulk_series.filter(p => p.ts >= from && p.ts <= to) : payload.bulk_series,
-    scatter: payload.scatter.filter(p => p.ts >= from && p.ts <= to),
+    series: (payload.series ?? []).filter(p => p.ts >= from && p.ts <= to),
+    bulk_series: (payload.bulk_series ?? []).filter(p => p.ts >= from && p.ts <= to),
+    scatter: (payload.scatter ?? []).filter(p => p.ts >= from && p.ts <= to),
   }
 }
 
@@ -103,6 +109,6 @@ export function sliceDiagHistory(payload: DiagHistoryResponse | null, range: Tim
     ...payload,
     from: range.from,
     to: range.to,
-    series: payload.series.filter(p => p.ts >= from && p.ts <= to),
+    series: (payload.series ?? []).filter(p => p.ts >= from && p.ts <= to),
   }
 }

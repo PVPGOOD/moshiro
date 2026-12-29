@@ -23,9 +23,14 @@ type Props = {
   history: TaskHistoryResponse | null
   liveTicks: PublicProbeLightTick[]
   loading: boolean
+  error?: string | null
+  onRetry?: () => void
   timeSelection: TimeSelection
   onTimeSelectionChange: (s: TimeSelection) => void
   resolvedRange: TimeRange
+  isZoomed?: boolean
+  onZoomRange?: (range: TimeRange) => void
+  onResetZoom?: () => void
   probeMetric: ProbeMetricKind
   onProbeMetricChange: (m: ProbeMetricKind) => void
   probeDir: string
@@ -84,9 +89,14 @@ export function TaskDetailView({
   history,
   liveTicks,
   loading,
+  error,
+  onRetry,
   timeSelection,
   onTimeSelectionChange,
   resolvedRange,
+  isZoomed = false,
+  onZoomRange,
+  onResetZoom,
   probeMetric,
   onProbeMetricChange,
   probeDir,
@@ -106,14 +116,15 @@ export function TaskDetailView({
   }, [taskId, protoFilter, probeDir, probeFamily, bulkPageSize])
 
   const isLiveStreamWindow = timeSelection.mode === 'recent' && timeSelection.windowSec <= 1800
+  const shouldBlendLiveTicks = isLiveStreamWindow || (timeSelection.mode === 'history' && Boolean(timeSelection.customZoom))
 
-  // Blend real-time SSE probe_ticks into the history series when viewing a live recent window.
+  // Blend real-time SSE probe_ticks into the history series when viewing a live recent window or zoomed tail.
   const blended = useMemo(() => {
     const baseSeries = history?.series ?? []
     const baseBulk = history?.bulk_series ?? []
     const baseScatter = history?.scatter ?? []
     const stepSec = Math.max(1, history?.step_sec ?? 1)
-    if (!isLiveStreamWindow || liveTicks.length === 0) {
+    if (!shouldBlendLiveTicks || liveTicks.length === 0) {
       return { series: baseSeries, bulkSeries: baseBulk, scatter: baseScatter, range: resolvedRange }
     }
 
@@ -126,16 +137,19 @@ export function TaskDetailView({
       return { series: baseSeries, bulkSeries: baseBulk, scatter: baseScatter, range: resolvedRange }
     }
 
-    const latestTickTS = relevant.reduce((m, t) => Math.max(m, t.ts), 0)
-    const rangeTo = Math.max(resolvedRange.to, latestTickTS)
-    const range: TimeRange = {
-      from: rangeTo - timeSelection.windowSec,
-      to: rangeTo,
+    let range: TimeRange = resolvedRange
+    if (isLiveStreamWindow && timeSelection.mode === 'recent') {
+      const latestTickTS = relevant.reduce((m, t) => Math.max(m, t.ts), 0)
+      const rangeTo = Math.max(resolvedRange.to, latestTickTS)
+      range = {
+        from: rangeTo - timeSelection.windowSec,
+        to: rangeTo,
+      }
     }
 
     const map = new Map<string, ProbeSeriesBucket>()
     for (const b of baseSeries) {
-      if (b.ts >= range.from - stepSec) {
+      if (b.ts >= range.from - stepSec && b.ts <= range.to + stepSec) {
         map.set(`${b.ts}|${b.protocol}|${b.ip_family || 'ipv4'}|${b.direction}`, b)
       }
     }
@@ -146,7 +160,7 @@ export function TaskDetailView({
     const liveBuckets = new Map<string, liveAcc>()
 
     for (const tk of relevant) {
-      if (tk.ts < range.from) continue
+      if (tk.ts < range.from || tk.ts > range.to + 5) continue
       const fam = tk.ip_family || 'ipv4'
       const bts = tk.ts - (tk.ts % stepSec)
       const bk = `${bts}|${tk.protocol}|${fam}|${tk.direction}`
@@ -216,7 +230,7 @@ export function TaskDetailView({
     const mergedSeries = [...map.values()].sort((a, b) => a.ts - b.ts)
     const mergedScatter = [...baseScatter, ...extraFailures]
     return { series: mergedSeries, bulkSeries: baseBulk, scatter: mergedScatter, range }
-  }, [history, liveTicks, taskId, probeDir, probeFamily, isLiveStreamWindow, resolvedRange, timeSelection])
+  }, [history, liveTicks, taskId, probeDir, probeFamily, isLiveStreamWindow, shouldBlendLiveTicks, resolvedRange, timeSelection])
 
   const filteredData = useMemo(() => {
     if (!history) return null
@@ -253,14 +267,18 @@ export function TaskDetailView({
 
   const visibleCats = useMemo(() => {
     const taskProto = history?.task.protocol ?? 'tcp_quic'
+    const taskProtos = history?.task.protocols
     return ALL_PROTOCOL_CATS.filter(cat => {
       if (cat.id === 'all') return true
       if (protoCounts[cat.id] > 0) return true
+      if (taskProtos && taskProtos.length > 0) return taskProtos.includes(cat.id)
       if (taskProto === 'all') return true
       if (taskProto === 'tcp_quic') return cat.id === 'tcp' || cat.id === 'quic'
+      if (taskProto === 'tcp_tls') return cat.id === 'tcp' || cat.id === 'tls'
+      if (taskProto === 'tls_quic') return cat.id === 'tls' || cat.id === 'quic'
       return taskProto === cat.id
     })
-  }, [history?.task.protocol, protoCounts])
+  }, [history?.task.protocol, history?.task.protocols, protoCounts])
 
   const singleProtos = useMemo(
     () => visibleCats.filter(c => c.id !== 'all') as Array<{ id: Exclude<ProtocolFilter, 'all'>; label: string }>,
@@ -373,7 +391,7 @@ export function TaskDetailView({
                   >
                     <div className="live-metric-head">
                       <span>{item.label}</span>
-                      <span className="muted-note mono">{cnt > 0 ? `${cnt} 次` : '—'}</span>
+                      <span className="muted-note tabular">{cnt > 0 ? `${cnt} 次` : '—'}</span>
                     </div>
                   </button>
                 )
@@ -398,7 +416,7 @@ export function TaskDetailView({
                   >
                     <div className="live-metric-head">
                       <span>{item.label}</span>
-                      <span className="muted-note mono">{item.meta}</span>
+                      <span className="muted-note tabular">{item.meta}</span>
                     </div>
                   </button>
                 )
@@ -439,9 +457,30 @@ export function TaskDetailView({
 
         <section className="detail-primary" aria-label="互测链路内容">
           {loading && !history ? (
-            <div className="empty-card"><span>加载互测历史趋势…</span></div>
+            <div className="empty-card" role="status">
+              <strong>正在加载互测历史趋势…</strong>
+              <span>网络较慢时请稍候，数据就绪后将自动渲染。</span>
+            </div>
+          ) : error && !history ? (
+            <div className="empty-card" role="alert">
+              <strong>{error}</strong>
+              <span>可检查网络连接后点击重试。</span>
+              {onRetry && (
+                <div style={{ marginTop: '0.5rem' }}>
+                  <button type="button" className="tonal-btn" onClick={onRetry}>重新加载</button>
+                </div>
+              )}
+            </div>
           ) : history && filteredData ? (
             <>
+              {error && (
+                <div className="chart-error-box" role="alert">
+                  <span>{error}</span>
+                  {onRetry && (
+                    <button type="button" className="tonal-btn" onClick={onRetry}>重新加载</button>
+                  )}
+                </div>
+              )}
               {activeSection === 'overview' && (
                 <>
                   <div className="telemetry-panel">
@@ -495,6 +534,10 @@ export function TaskDetailView({
                         stepSec={history.step_sec}
                         singleProtocol={protoFilter !== 'all'}
                         emptyLabel={emptyWindowHint}
+                        loading={loading}
+                        onZoomRange={onZoomRange}
+                        isZoomed={isZoomed}
+                        onResetZoom={onResetZoom}
                       />
                     </div>
 
@@ -549,11 +592,11 @@ export function TaskDetailView({
                                   <small className="cell-sub"> {(g.ip_family || 'ipv4').toUpperCase()}</small>
                                 </td>
                                 <td className="nowrap">{g.success_rate}% ({g.success_runs}/{g.runs})</td>
-                                <td className="nowrap mono">{g.avg_connect_ms} ms</td>
-                                <td className="nowrap mono">{g.rtt_p50_ms} / {g.rtt_p95_ms} / {g.rtt_p99_ms} ms</td>
-                                <td className="nowrap mono">{g.tail_ratio}x</td>
-                                <td className="nowrap mono">{g.avg_throughput_mbps > 0 ? `${g.avg_throughput_mbps} Mbps` : '—'}</td>
-                                <td className="nowrap mono">{g.total_retransmits} / {(g.avg_loss_rate * 100).toFixed(2)}%</td>
+                                <td className="nowrap tabular">{g.avg_connect_ms} ms</td>
+                                <td className="nowrap tabular">{g.rtt_p50_ms} / {g.rtt_p95_ms} / {g.rtt_p99_ms} ms</td>
+                                <td className="nowrap tabular">{g.tail_ratio}x</td>
+                                <td className="nowrap tabular">{g.avg_throughput_mbps > 0 ? `${g.avg_throughput_mbps} Mbps` : '—'}</td>
+                                <td className="nowrap tabular">{g.total_retransmits} / {(g.avg_loss_rate * 100).toFixed(2)}%</td>
                               </tr>
                             ))}
                           </tbody>
@@ -600,6 +643,10 @@ export function TaskDetailView({
                       recent={profileData.recent}
                       range={blended.range}
                       stepSec={history.step_sec}
+                      loading={loading}
+                      onZoomRange={onZoomRange}
+                      isZoomed={isZoomed}
+                      onResetZoom={onResetZoom}
                     />
                   ) : (
                     <div className="empty-card">
@@ -616,7 +663,7 @@ export function TaskDetailView({
                     <h2 className="section-title">
                       {protoFilter === 'all' ? '大包测速明细' : `${activeProtoLabel} 大包测速明细`}
                     </h2>
-                    <span className="muted-note mono">共 {totalBulkRuns} 条记录</span>
+                    <span className="muted-note tabular">共 {totalBulkRuns} 条记录</span>
                   </div>
 
                   {pagedBulkRuns.length > 0 ? (
@@ -639,7 +686,7 @@ export function TaskDetailView({
                           <tbody>
                             {pagedBulkRuns.map(r => (
                               <tr key={r.id}>
-                                <td className="nowrap mono">{shortTime(r.created_at)}</td>
+                                <td className="nowrap tabular">{shortTime(r.created_at)}</td>
                                 <td className="nowrap"><strong>{r.protocol.toUpperCase()}</strong> <small className="cell-sub">{(r.ip_family || 'ipv4').toUpperCase()}</small></td>
                                 <td className="nowrap">{directionLabel(r.direction, history.task.source_name, history.task.target_name)}</td>
                                 <td>
@@ -647,15 +694,15 @@ export function TaskDetailView({
                                     {r.success ? '正常' : (r.error_kind || '失败')}
                                   </span>
                                 </td>
-                                <td className="nowrap mono">{r.connect_ms.toFixed(2)} ms</td>
-                                <td className="nowrap mono">
+                                <td className="nowrap tabular">{r.connect_ms.toFixed(2)} ms</td>
+                                <td className="nowrap tabular">
                                   {(r.rtt_p50_ms ?? 0).toFixed(2)} / {(r.rtt_p95_ms ?? 0).toFixed(2)} / {(r.rtt_p99_ms ?? 0).toFixed(2)} ms
                                 </td>
-                                <td className="nowrap mono">
+                                <td className="nowrap tabular">
                                   {(r.rtt_jitter_ms ?? 0).toFixed(2)} ms · {(r.tail_ratio ?? 0).toFixed(2)}x
                                 </td>
-                                <td className="nowrap mono">{r.retransmits ?? 0} / {((r.loss_rate ?? 0) * 100).toFixed(2)}%</td>
-                                <td className="nowrap mono">{r.throughput_mbps} Mbps</td>
+                                <td className="nowrap tabular">{r.retransmits ?? 0} / {((r.loss_rate ?? 0) * 100).toFixed(2)}%</td>
+                                <td className="nowrap tabular">{r.throughput_mbps} Mbps</td>
                               </tr>
                             ))}
                           </tbody>
@@ -664,7 +711,7 @@ export function TaskDetailView({
 
                       <div className="table-pager" role="navigation" aria-label="大包测速明细分页">
                         <div className="pager-meta">
-                          <span className="mono">第 {safeBulkPage} / {totalBulkPages} 页 · 共 {totalBulkRuns} 条</span>
+                          <span className="tabular">第 {safeBulkPage} / {totalBulkPages} 页 · 共 {totalBulkRuns} 条</span>
                           <div className="pager-size" role="group" aria-label="每页条数">
                             {PAGE_SIZES.map(sz => (
                               <button

@@ -49,7 +49,7 @@ function MeterRow({
         <span>{label}</span>
         <span className="meter-head-right">
           {sparkValues && sparkValues.length >= 2 && <MiniSparkline values={sparkValues} tone={tone} />}
-          <strong className="mono">
+          <strong className="tabular">
             <AnimatedNumber value={percent} format={n => `${n.toFixed(1)}%`} />
           </strong>
         </span>
@@ -57,7 +57,7 @@ function MeterRow({
       <div className="meter-track" aria-hidden="true">
         <span className="meter-fill" data-tone={tone} style={{ width: `${clamped}%` }} />
       </div>
-      {subline && <span className="meter-sub mono">{subline}</span>}
+      {subline && <span className="meter-sub tabular">{subline}</span>}
     </div>
   )
 }
@@ -111,7 +111,7 @@ export function NodeCard({ node, onSelect }: { node: PublicNode; onSelect: (name
               {node.name}
               {node.region && <small className="node-card-region">{node.region}</small>}
             </span>
-            {osLabel && <span className="node-card-os mono">{osLabel}</span>}
+            {osLabel && <span className="node-card-os">{osLabel}</span>}
           </div>
         </div>
         <span className="badge" data-tone={node.state_tone}>{node.state_label}</span>
@@ -148,7 +148,7 @@ export function NodeCard({ node, onSelect }: { node: PublicNode; onSelect: (name
         <div className="node-quick-health">
           <div className="node-quick-head">
             <span className="kv-label"><DisplayIcon name="radar" size={13} />母鸡状态</span>
-            <span className="net-pair mono">
+            <span className="net-pair tabular">
               <span className="badge" data-tone={h.oversell_tone || 'neutral'}>{h.oversell_label || '正常'}</span>
               <span className="quick-score">{h.oversell_score} 分</span>
             </span>
@@ -156,19 +156,19 @@ export function NodeCard({ node, onSelect }: { node: PublicNode; onSelect: (name
           <div className="node-quick-grid">
             <div className="node-quick-cell">
               <span>Steal</span>
-              <strong className="mono">{(h.cpu_steal_pct ?? 0).toFixed(1)}%</strong>
+              <strong className="tabular">{(h.cpu_steal_pct ?? 0).toFixed(1)}%</strong>
             </div>
             <div className="node-quick-cell">
               <span>调度 P99</span>
-              <strong className="mono">{h.cpu_sched_p99_us ? `${(h.cpu_sched_p99_us / 1000).toFixed(2)}ms` : '—'}</strong>
+              <strong className="tabular">{h.cpu_sched_p99_us ? `${(h.cpu_sched_p99_us / 1000).toFixed(2)}ms` : '—'}</strong>
             </div>
             <div className="node-quick-cell">
               <span>内存延迟</span>
-              <strong className="mono">{h.mem_lat_ns && h.mem_lat_ns > 0 ? `${Math.round(h.mem_lat_ns)}ns` : '—'}</strong>
+              <strong className="tabular">{h.mem_lat_ns && h.mem_lat_ns > 0 ? `${Math.round(h.mem_lat_ns)}ns` : '—'}</strong>
             </div>
             <div className="node-quick-cell">
               <span>fsync</span>
-              <strong className="mono">{h.disk_fsync_ms && h.disk_fsync_ms > 0 ? `${h.disk_fsync_ms.toFixed(1)}ms` : '—'}</strong>
+              <strong className="tabular">{h.disk_fsync_ms && h.disk_fsync_ms > 0 ? `${h.disk_fsync_ms.toFixed(1)}ms` : '—'}</strong>
             </div>
           </div>
         </div>
@@ -179,7 +179,7 @@ export function NodeCard({ node, onSelect }: { node: PublicNode; onSelect: (name
           {hasNet && (t.net_tx_total_bytes !== undefined || t.net_rx_total_bytes !== undefined) && (
             <div className="stat-kv">
               <span className="kv-label"><DisplayIcon name="swap_vert" size={13} />总流量</span>
-              <span className="net-pair mono">
+              <span className="net-pair tabular">
                 <span className="net-item"><DisplayIcon name="arrow_up" size={11} /><AnimatedNumber value={t.net_tx_total_bytes ?? 0} format={n => formatBytes(Math.max(0, Math.round(n)))} /></span>
                 <span className="net-item"><DisplayIcon name="arrow_down" size={11} /><AnimatedNumber value={t.net_rx_total_bytes ?? 0} format={n => formatBytes(Math.max(0, Math.round(n)))} /></span>
               </span>
@@ -188,7 +188,7 @@ export function NodeCard({ node, onSelect }: { node: PublicNode; onSelect: (name
           {hasNet && (
             <div className="stat-kv">
               <span className="kv-label"><DisplayIcon name="speed" size={13} />网络</span>
-              <span className="net-pair mono">
+              <span className="net-pair tabular">
                 <span className="net-item"><DisplayIcon name="arrow_up" size={11} /><AnimatedNumber value={t.net_tx_bytes_per_sec ?? 0} format={n => formatBytesRate(Math.max(0, n))} /></span>
                 <span className="net-item"><DisplayIcon name="arrow_down" size={11} /><AnimatedNumber value={t.net_rx_bytes_per_sec ?? 0} format={n => formatBytesRate(Math.max(0, n))} /></span>
               </span>
@@ -197,13 +197,13 @@ export function NodeCard({ node, onSelect }: { node: PublicNode; onSelect: (name
           {liveUptimeSec !== undefined && (
             <div className="stat-kv">
               <span className="kv-label"><DisplayIcon name="schedule" size={13} />运行时间</span>
-              <span className="mono">{formatUptimeFull(liveUptimeSec)}</span>
+              <span className="tabular">{formatUptimeFull(liveUptimeSec)}</span>
             </div>
           )}
           {t?.host_boot_time && (
             <div className="stat-kv">
               <span className="kv-label"><DisplayIcon name="power" size={13} />开机时间</span>
-              <span className="mono">{formatBootTime(t.host_boot_time, true)}</span>
+              <span className="tabular">{formatBootTime(t.host_boot_time, true)}</span>
             </div>
           )}
         </div>

@@ -167,6 +167,7 @@ export type PublicTask = {
   target_region?: string
   protocol: string
   protocol_label: string
+  protocols?: string[]
   bidirectional: boolean
   light_enabled?: boolean
   light_interval_sec?: number

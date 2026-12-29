@@ -18,6 +18,10 @@ export function ProbeCompareChart({
   stepSec = 5,
   singleProtocol = false,
   emptyLabel = '所选窗口内暂无探测记录',
+  loading = false,
+  onZoomRange,
+  isZoomed = false,
+  onResetZoom,
 }: {
   series: ProbeSeriesBucket[]
   bulkSeries?: ProbeSeriesBucket[]
@@ -27,6 +31,10 @@ export function ProbeCompareChart({
   stepSec?: number
   singleProtocol?: boolean
   emptyLabel?: string
+  loading?: boolean
+  onZoomRange?: (range: TimeRange) => void
+  isZoomed?: boolean
+  onResetZoom?: () => void
 }) {
   const [showTailCurve, setShowTailCurve] = useState(false)
   const isThroughput = metric === 'throughput'
@@ -142,6 +150,10 @@ export function ProbeCompareChart({
       failureTimestamps={failureTimestamps}
       footnoteHint={footnoteHint}
       emptyLabel={emptyLabel}
+      loading={loading}
+      onZoomRange={onZoomRange}
+      isZoomed={isZoomed}
+      onResetZoom={onResetZoom}
       headerAction={
         metric === 'rtt' && isSingleView ? (
           <button

@@ -13,9 +13,14 @@ type Props = {
   diagId: number
   history: DiagHistoryResponse | null
   loading: boolean
+  error?: string | null
+  onRetry?: () => void
   timeSelection: TimeSelection
   onTimeSelectionChange: (s: TimeSelection) => void
   resolvedRange: TimeRange
+  isZoomed?: boolean
+  onZoomRange?: (range: TimeRange) => void
+  onResetZoom?: () => void
   onBack: () => void
 }
 
@@ -23,9 +28,14 @@ export function DiagDetailView({
   diagId,
   history,
   loading,
+  error,
+  onRetry,
   timeSelection,
   onTimeSelectionChange,
   resolvedRange,
+  isZoomed = false,
+  onZoomRange,
+  onResetZoom,
   onBack,
 }: Props) {
   const effectiveRange = resolvedRange
@@ -58,16 +68,37 @@ export function DiagDetailView({
             <div className="detail-meta-group">
               <span><strong>{history.task.agent_name}</strong> → <strong>{history.task.target_agent_name || history.task.target}</strong></span>
               <span>· {history.task.kind_label}</span>
-              <span>· 24h 连通率 <strong className="mono">{history.task.success_rate_24h}%</strong></span>
+              <span>· 24h 连通率 <strong className="tabular">{history.task.success_rate_24h}%</strong></span>
             </div>
           </div>
         )}
       </header>
 
       {loading && !history ? (
-        <div className="empty-card"><span>加载单测历史趋势…</span></div>
+        <div className="empty-card" role="status">
+          <strong>正在加载单测历史趋势…</strong>
+          <span>网络较慢时请稍候，数据就绪后将自动渲染。</span>
+        </div>
+      ) : error && !history ? (
+        <div className="empty-card" role="alert">
+          <strong>{error}</strong>
+          <span>可检查网络连接后点击重试。</span>
+          {onRetry && (
+            <div style={{ marginTop: '0.5rem' }}>
+              <button type="button" className="tonal-btn" onClick={onRetry}>重新加载</button>
+            </div>
+          )}
+        </div>
       ) : history ? (
         <>
+          {error && (
+            <div className="chart-error-box" role="alert">
+              <span>{error}</span>
+              {onRetry && (
+                <button type="button" className="tonal-btn" onClick={onRetry}>重新加载</button>
+              )}
+            </div>
+          )}
           <div className="telemetry-panel">
             <div className="telemetry-chart-stage">
               <TelemetryChart
@@ -79,6 +110,10 @@ export function DiagDetailView({
                 stepSec={history.step_sec}
                 color="#2d55a6"
                 showPeakBands
+                loading={loading}
+                onZoomRange={onZoomRange}
+                isZoomed={isZoomed}
+                onResetZoom={onResetZoom}
               />
             </div>
             <div className="telemetry-scrubber-dock">
@@ -130,11 +165,11 @@ export function DiagDetailView({
                   <tbody>
                     {(history.latest.trace.hops as Array<Record<string, unknown>>).map((h, idx) => (
                       <tr key={idx}>
-                        <td className="mono">{String(h.hop ?? idx + 1)}</td>
+                        <td className="tabular">{String(h.hop ?? idx + 1)}</td>
                         <td className="mono">{h.timeout ? '*' : String(h.ip || '—')}</td>
                         <td>{[h.asn, h.country ? `[${String(h.country)}]` : '', h.org].filter(Boolean).join(' ') || '—'}</td>
-                        <td className="nowrap mono">{h.timeout ? '—' : `${String(h.avg_ms ?? 0)} ms`}</td>
-                        <td className="mono">{(Number(h.loss_rate ?? 0) * 100).toFixed(0)}%</td>
+                        <td className="nowrap tabular">{h.timeout ? '—' : `${String(h.avg_ms ?? 0)} ms`}</td>
+                        <td className="tabular">{(Number(h.loss_rate ?? 0) * 100).toFixed(0)}%</td>
                       </tr>
                     ))}
                   </tbody>

@@ -32,6 +32,7 @@ button { font: inherit; color: inherit; }
   gap: 0.38rem;
 }
 
+.tabular { font-variant-numeric: tabular-nums; }
 .mono { font-family: var(--md-sys-typescale-mono); font-variant-numeric: tabular-nums; }
 .nowrap { white-space: nowrap; }
 .muted-note { margin: 0; font-size: 0.77rem; color: var(--md-sys-color-on-surface-variant); }
@@ -165,4 +166,4 @@ button { font: inherit; color: inherit; }
   gap: 0.3rem;
   white-space: nowrap;
 }
-.stat-kv .mono { color: var(--md-sys-color-on-surface); white-space: nowrap; }
+.stat-kv .tabular { color: var(--md-sys-color-on-surface); white-space: nowrap; }

@@ -3,7 +3,7 @@ import { createRoot } from 'react-dom/client'
 import { AnimatePresence, motion, MotionConfig } from 'motion/react'
 import { applyTheme, initTheme, THEME_OPTIONS, type ThemePalette } from '@shared/theme'
 import { MOTION_CONFIG, sectionMotion } from '@shared/motion'
-import { formatBytesRate, resolveTimeRange, type ProbeMetricKind, type TimeSelection } from './charts'
+import { formatBytesRate, formatRangeReadout, resolveTimeRange, type ProbeMetricKind, type TimeRange, type TimeSelection } from './charts'
 import { DiagDetailView } from './components/DiagDetailView'
 import { NodeCard } from './components/NodeCard'
 import { NodeDetailView } from './components/NodeDetailView'
@@ -63,6 +63,9 @@ function App() {
   const [liveProbeTicks, setLiveProbeTicks] = useState<PublicProbeLightTick[]>([])
   const [diagHistory, setDiagHistory] = useState<DiagHistoryResponse | null>(null)
   const [historyLoading, setHistoryLoading] = useState(false)
+  const [historyError, setHistoryError] = useState<string | null>(null)
+  const [historyRetrySeq, setHistoryRetrySeq] = useState(0)
+  const [initialLoaded, setInitialLoaded] = useState(false)
   const historyCacheRef = useRef<{
     node: Map<string, CachedHistory<NodeHistoryResponse>>
     task: Map<string, CachedHistory<TaskHistoryResponse>>
@@ -73,6 +76,9 @@ function App() {
     diag: new Map(),
   })
   const lastRefreshTickRef = useRef(0)
+  const lastRetrySeqRef = useRef(0)
+  const lastSelectionKeyRef = useRef<string | null>(null)
+  const zoomStackRef = useRef<TimeSelection[]>([])
 
   function pickTheme(next: ThemePalette) {
     setTheme(next)
@@ -110,7 +116,10 @@ function App() {
         setBackendLabel('连接失败')
       }
     } finally {
-      if (!signal?.aborted) setRefreshing(false)
+      if (!signal?.aborted) {
+        setRefreshing(false)
+        setInitialLoaded(true)
+      }
     }
   }, [])
 
@@ -137,6 +146,7 @@ function App() {
         try {
           const payload = JSON.parse((evt as MessageEvent<string>).data) as AgentsResponse
           setAgentsData(payload)
+          setInitialLoaded(true)
         } catch {
           // ignore malformed frame
         }
@@ -182,59 +192,96 @@ function App() {
 
   useEffect(() => {
     if (!selection) {
+      lastSelectionKeyRef.current = null
       setNodeHistory(null)
       setTaskHistory(null)
       setDiagHistory(null)
       setHistoryLoading(false)
+      setHistoryError(null)
       return
     }
-    const forceRefresh = refreshTick !== lastRefreshTickRef.current
+    const selKey =
+      selection.kind === 'node'
+        ? `node:${selection.name}`
+        : selection.kind === 'task'
+          ? `task:${selection.id}:${probeDir}:${probeFamily}`
+          : `diag:${selection.id}`
+    const selectionChanged = selKey !== lastSelectionKeyRef.current
+    lastSelectionKeyRef.current = selKey
+
+    const periodicRefresh = refreshTick !== lastRefreshTickRef.current
     lastRefreshTickRef.current = refreshTick
+    const manualRetry = historyRetrySeq !== lastRetrySeqRef.current
+    lastRetrySeqRef.current = historyRetrySeq
+    const forceRefresh = periodicRefresh || manualRetry
     const needed = resolveTimeRange(timeSelection)
     const cache = historyCacheRef.current
 
+    let cachedCovers = false
     // Serve cached envelope immediately (zero wait while dragging slider or switching CPU/memory/disk/health tabs).
     if (selection.kind === 'node') {
       const key = selection.name
       const cached = cache.node.get(key)
+      cachedCovers = Boolean(cached && cached.from <= needed.from + 5 && cached.to >= needed.to - 5)
       setNodeHistory(cached ? sliceNodeHistory(cached.payload, needed) : null)
       if (isCacheValid(cached, needed, forceRefresh)) {
         setHistoryLoading(false)
+        setHistoryError(null)
         return
       }
     } else if (selection.kind === 'task') {
       const key = `${selection.id}:${probeDir}:${probeFamily}`
       const cached = cache.task.get(key)
+      cachedCovers = Boolean(cached && cached.from <= needed.from + 5 && cached.to >= needed.to - 5)
       setTaskHistory(cached ? sliceTaskHistory(cached.payload, needed) : null)
       if (isCacheValid(cached, needed, forceRefresh)) {
         setHistoryLoading(false)
+        setHistoryError(null)
         return
       }
     } else {
       const key = String(selection.id)
       const cached = cache.diag.get(key)
+      cachedCovers = Boolean(cached && cached.from <= needed.from + 5 && cached.to >= needed.to - 5)
       setDiagHistory(cached ? sliceDiagHistory(cached.payload, needed) : null)
       if (isCacheValid(cached, needed, forceRefresh)) {
         setHistoryLoading(false)
+        setHistoryError(null)
         return
       }
     }
 
+    // Only keep loading silent when refreshing an already-covered range in the background;
+    // otherwise mark loading immediately so slow networks never flash "无数据".
+    const showLoading = !cachedCovers || manualRetry
+    if (showLoading) {
+      setHistoryLoading(true)
+      setHistoryError(null)
+    }
+
     const controller = new AbortController()
+    const delayMs = selectionChanged || manualRetry ? 0 : 120
     const timer = window.setTimeout(() => {
       const fetchEnv = computeFetchRange(timeSelection, needed)
-      setHistoryLoading(true)
       if (selection.kind === 'node') {
         const key = selection.name
         const url = `/api/v1/display/agents/${encodeURIComponent(selection.name)}/history?from=${fetchEnv.from}&to=${fetchEnv.to}`
         fetch(url, { signal: controller.signal })
-          .then(res => (res.ok ? res.json() : null))
-          .then((payload: NodeHistoryResponse | null) => {
+          .then(res => {
+            if (!res.ok) throw new Error(`HTTP ${res.status}`)
+            return res.json() as Promise<NodeHistoryResponse>
+          })
+          .then(payload => {
             if (controller.signal.aborted || !payload) return
             cache.node.set(key, { from: fetchEnv.from, to: fetchEnv.to, fetchedAt: Date.now(), isLive: fetchEnv.isLive, payload })
             setNodeHistory(sliceNodeHistory(payload, needed))
+            setHistoryError(null)
           })
-          .catch(() => {})
+          .catch(() => {
+            if (!controller.signal.aborted && showLoading) {
+              setHistoryError('历史指标加载失败，请检查网络连接后重试。')
+            }
+          })
           .finally(() => {
             if (!controller.signal.aborted) setHistoryLoading(false)
           })
@@ -244,13 +291,21 @@ function App() {
         if (probeDir) q.set('direction', probeDir)
         if (probeFamily) q.set('ip_family', probeFamily)
         fetch(`/api/v1/display/tasks/${selection.id}/history?${q.toString()}`, { signal: controller.signal })
-          .then(res => (res.ok ? res.json() : null))
-          .then((payload: TaskHistoryResponse | null) => {
+          .then(res => {
+            if (!res.ok) throw new Error(`HTTP ${res.status}`)
+            return res.json() as Promise<TaskHistoryResponse>
+          })
+          .then(payload => {
             if (controller.signal.aborted || !payload) return
             cache.task.set(key, { from: fetchEnv.from, to: fetchEnv.to, fetchedAt: Date.now(), isLive: fetchEnv.isLive, payload })
             setTaskHistory(sliceTaskHistory(payload, needed))
+            setHistoryError(null)
           })
-          .catch(() => {})
+          .catch(() => {
+            if (!controller.signal.aborted && showLoading) {
+              setHistoryError('互测历史数据加载失败，请检查网络连接后重试。')
+            }
+          })
           .finally(() => {
             if (!controller.signal.aborted) setHistoryLoading(false)
           })
@@ -258,23 +313,31 @@ function App() {
         const key = String(selection.id)
         const q = new URLSearchParams({ from: String(fetchEnv.from), to: String(fetchEnv.to) })
         fetch(`/api/v1/display/diag-tasks/${selection.id}/history?${q.toString()}`, { signal: controller.signal })
-          .then(res => (res.ok ? res.json() : null))
-          .then((payload: DiagHistoryResponse | null) => {
+          .then(res => {
+            if (!res.ok) throw new Error(`HTTP ${res.status}`)
+            return res.json() as Promise<DiagHistoryResponse>
+          })
+          .then(payload => {
             if (controller.signal.aborted || !payload) return
             cache.diag.set(key, { from: fetchEnv.from, to: fetchEnv.to, fetchedAt: Date.now(), isLive: fetchEnv.isLive, payload })
             setDiagHistory(sliceDiagHistory(payload, needed))
+            setHistoryError(null)
           })
-          .catch(() => {})
+          .catch(() => {
+            if (!controller.signal.aborted && showLoading) {
+              setHistoryError('单测历史数据加载失败，请检查网络连接后重试。')
+            }
+          })
           .finally(() => {
             if (!controller.signal.aborted) setHistoryLoading(false)
           })
       }
-    }, 120)
+    }, delayMs)
     return () => {
       window.clearTimeout(timer)
       controller.abort()
     }
-  }, [selection, timeSelection, refreshTick, probeDir, probeFamily])
+  }, [selection, timeSelection, refreshTick, historyRetrySeq, probeDir, probeFamily])
 
   const nodeSummary = agentsData?.summary ?? { total: 0, online: 0, degraded: 0, offline: 0, pending: 0 }
   const nodes = agentsData?.items ?? []
@@ -309,21 +372,74 @@ function App() {
     ? diagTasks.filter(d => d.agent_name === selectedNode.name || d.target_agent_name === selectedNode.name)
     : []
 
+  function handleTimeSelectionChange(next: TimeSelection) {
+    zoomStackRef.current = []
+    setTimeSelection(next)
+  }
+
+  function handleZoomRange(range: TimeRange) {
+    if (range.to - range.from < 5) return
+    zoomStackRef.current = [...zoomStackRef.current.slice(-7), timeSelection]
+    setTimeSelection({
+      mode: 'history',
+      from: range.from,
+      to: range.to,
+      label: formatRangeReadout(range.from, range.to),
+      customZoom: true,
+    })
+  }
+
+  function handleResetZoom() {
+    const prev = zoomStackRef.current.pop()
+    if (prev) {
+      setTimeSelection(prev)
+    } else {
+      setTimeSelection({ mode: 'recent', windowSec: selection?.kind === 'diag' ? 86400 : 300 })
+    }
+  }
+
+  const isZoomed = timeSelection.mode === 'history' && Boolean(timeSelection.customZoom)
+
   function openNode(name: string) {
-    setTimeSelection({ mode: 'recent', windowSec: 300 })
+    zoomStackRef.current = []
+    const nextSel: TimeSelection = { mode: 'recent', windowSec: 300 }
+    const needed = resolveTimeRange(nextSel)
+    const cached = historyCacheRef.current.node.get(name)
+    setNodeHistory(cached ? sliceNodeHistory(cached.payload, needed) : null)
+    setHistoryLoading(!cached)
+    setHistoryError(null)
+    setTimeSelection(nextSel)
     setSelection({ kind: 'node', name })
   }
 
   function openTask(id: number) {
+    zoomStackRef.current = []
+    const nextSel: TimeSelection = { mode: 'recent', windowSec: 300 }
+    const needed = resolveTimeRange(nextSel)
+    const cached = historyCacheRef.current.task.get(`${id}::`)
     setProbeDir('')
     setProbeFamily('')
-    setTimeSelection({ mode: 'recent', windowSec: 300 })
+    setTaskHistory(cached ? sliceTaskHistory(cached.payload, needed) : null)
+    setHistoryLoading(!cached)
+    setHistoryError(null)
+    setTimeSelection(nextSel)
     setSelection({ kind: 'task', id })
   }
 
   function openDiag(id: number) {
-    setTimeSelection({ mode: 'recent', windowSec: 86400 })
+    zoomStackRef.current = []
+    const nextSel: TimeSelection = { mode: 'recent', windowSec: 86400 }
+    const needed = resolveTimeRange(nextSel)
+    const cached = historyCacheRef.current.diag.get(String(id))
+    setDiagHistory(cached ? sliceDiagHistory(cached.payload, needed) : null)
+    setHistoryLoading(!cached)
+    setHistoryError(null)
+    setTimeSelection(nextSel)
     setSelection({ kind: 'diag', id })
+  }
+
+  function retryHistory() {
+    setHistoryRetrySeq(v => v + 1)
   }
 
   return (
@@ -340,8 +456,8 @@ function App() {
               <div><dt><DisplayIcon name="dns" size={14} />在线</dt><dd>{nodeSummary.online} / {nodeSummary.total}</dd></div>
               {netOverview.hasNet && (
                 <>
-                  <div><dt><DisplayIcon name="swap_vert" size={14} />总流量</dt><dd className="mono">↑ {formatBytes(netOverview.txTotal)} / ↓ {formatBytes(netOverview.rxTotal)}</dd></div>
-                  <div><dt><DisplayIcon name="speed" size={14} />实时网络</dt><dd className="mono">↑ {formatBytesRate(netOverview.txBps)} / ↓ {formatBytesRate(netOverview.rxBps)}</dd></div>
+                  <div><dt><DisplayIcon name="swap_vert" size={14} />总流量</dt><dd>↑ {formatBytes(netOverview.txTotal)} / ↓ {formatBytes(netOverview.rxTotal)}</dd></div>
+                  <div><dt><DisplayIcon name="speed" size={14} />实时网络</dt><dd>↑ {formatBytesRate(netOverview.txBps)} / ↓ {formatBytesRate(netOverview.rxBps)}</dd></div>
                 </>
               )}
             </dl>
@@ -382,7 +498,20 @@ function App() {
           <AnimatePresence mode="wait">
             {selection === null && (
               <motion.section key="nodes-grid" {...sectionMotion} aria-label="节点列表">
-                {nodes.length === 0 ? (
+                {!agentsData && !initialLoaded ? (
+                  <div className="empty-card" role="status">
+                    <strong>正在加载节点状态…</strong>
+                    <span>正在连接后端并获取实时遥测数据，请稍候。</span>
+                  </div>
+                ) : !agentsData ? (
+                  <div className="empty-card" role="alert">
+                    <strong>节点数据加载失败</strong>
+                    <span>当前网络较慢或后端暂不可达，请稍后重试。</span>
+                    <div style={{ marginTop: '0.5rem' }}>
+                      <button type="button" className="tonal-btn" onClick={() => void refresh()}>重新加载</button>
+                    </div>
+                  </div>
+                ) : nodes.length === 0 ? (
                   <div className="empty-card">
                     <strong>暂无在线节点</strong>
                     <span>节点接入后将自动在此平铺展示状态与实时指标。</span>
@@ -402,9 +531,14 @@ function App() {
                 node={selectedNode}
                 history={nodeHistory}
                 loading={historyLoading}
+                error={historyError}
+                onRetry={retryHistory}
                 timeSelection={timeSelection}
-                onTimeSelectionChange={setTimeSelection}
+                onTimeSelectionChange={handleTimeSelectionChange}
                 resolvedRange={resolvedRange}
+                isZoomed={isZoomed}
+                onZoomRange={handleZoomRange}
+                onResetZoom={handleResetZoom}
                 category={nodeCategory}
                 onCategoryChange={setNodeCategory}
                 relatedTasks={relatedNodeTasks}
@@ -421,9 +555,14 @@ function App() {
                 history={taskHistory}
                 liveTicks={liveProbeTicks}
                 loading={historyLoading}
+                error={historyError}
+                onRetry={retryHistory}
                 timeSelection={timeSelection}
-                onTimeSelectionChange={setTimeSelection}
+                onTimeSelectionChange={handleTimeSelectionChange}
                 resolvedRange={resolvedRange}
+                isZoomed={isZoomed}
+                onZoomRange={handleZoomRange}
+                onResetZoom={handleResetZoom}
                 probeMetric={probeMetric}
                 onProbeMetricChange={setProbeMetric}
                 probeDir={probeDir}
@@ -439,9 +578,14 @@ function App() {
                 diagId={selection.id}
                 history={diagHistory}
                 loading={historyLoading}
+                error={historyError}
+                onRetry={retryHistory}
                 timeSelection={timeSelection}
-                onTimeSelectionChange={setTimeSelection}
+                onTimeSelectionChange={handleTimeSelectionChange}
                 resolvedRange={resolvedRange}
+                isZoomed={isZoomed}
+                onZoomRange={handleZoomRange}
+                onResetZoom={handleResetZoom}
                 onBack={() => setSelection(null)}
               />
             )}

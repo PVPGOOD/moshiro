@@ -16,6 +16,10 @@ export function TelemetryChart({
   decimals = 1,
   showPeakBands = false,
   compact = false,
+  loading = false,
+  onZoomRange,
+  isZoomed = false,
+  onResetZoom,
 }: {
   title: string
   icon?: DisplayIconName
@@ -28,6 +32,10 @@ export function TelemetryChart({
   decimals?: number
   showPeakBands?: boolean
   compact?: boolean
+  loading?: boolean
+  onZoomRange?: (range: TimeRange) => void
+  isZoomed?: boolean
+  onResetZoom?: () => void
 }) {
   const series = useMemo<ChartSeries[]>(
     () => [
@@ -51,9 +59,14 @@ export function TelemetryChart({
       stepSec={stepSec}
       gapSec={telemetryGapThreshold(stepSec)}
       fixedMax={fixedMax}
-      padLeft={54}
-      height={compact ? 182 : 228}
+      padLeft={compact ? 50 : 54}
+      height={compact ? 168 : 228}
+      compact={compact}
       showPeakBands={showPeakBands}
+      loading={loading}
+      onZoomRange={onZoomRange}
+      isZoomed={isZoomed}
+      onResetZoom={onResetZoom}
       formatValue={v => `${v.toFixed(decimals)}${unit}`}
       formatAxisValue={v => `${v >= 10 ? Math.round(v) : Math.round(v * 100) / 100}${unit}`}
     />

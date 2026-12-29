@@ -13,7 +13,7 @@ export type WindowTier = 'sec' | 'min' | 'hour'
 
 export type TimeSelection =
   | { mode: 'recent'; windowSec: number }
-  | { mode: 'history'; from: number; to: number; label: string; dayKey?: string }
+  | { mode: 'history'; from: number; to: number; label: string; dayKey?: string; customZoom?: boolean }
 
 export type SeriesPoint = {
   ts: number
@@ -136,6 +136,47 @@ export function formatAxisStamp(ts: number): string {
   const hh = String(d.getHours()).padStart(2, '0')
   const mm = String(d.getMinutes()).padStart(2, '0')
   return `${mo}-${da} ${hh}:${mm}`
+}
+
+export function formatRangeReadout(from: number, to: number): string {
+  const span = Math.max(1, to - from)
+  const sameDay = toLocalDateKey(new Date(from * 1000)) === toLocalDateKey(new Date(to * 1000))
+  if (sameDay && span <= 3600) {
+    return `${formatSecondStamp(from)} — ${formatSecondStamp(to)}`
+  }
+  if (sameDay) {
+    return `${formatAxisStamp(from)} — ${formatMinuteStamp(to)}`
+  }
+  return `${formatAxisStamp(from)} — ${formatAxisStamp(to)}`
+}
+
+const SMOOTH_STORAGE_KEY = 'moshiro:chart-smooth'
+const SMOOTH_EVENT = 'moshiro:chart-smooth-change'
+
+export function readSmoothPreference(): boolean {
+  try {
+    return window.localStorage.getItem(SMOOTH_STORAGE_KEY) === '1'
+  } catch {
+    return false
+  }
+}
+
+export function writeSmoothPreference(enabled: boolean): void {
+  try {
+    window.localStorage.setItem(SMOOTH_STORAGE_KEY, enabled ? '1' : '0')
+  } catch {
+    // ignore storage restrictions
+  }
+  window.dispatchEvent(new CustomEvent<boolean>(SMOOTH_EVENT, { detail: enabled }))
+}
+
+export function subscribeSmoothPreference(cb: (enabled: boolean) => void): () => void {
+  const handler = (evt: Event) => {
+    const ce = evt as CustomEvent<boolean>
+    cb(Boolean(ce.detail))
+  }
+  window.addEventListener(SMOOTH_EVENT, handler)
+  return () => window.removeEventListener(SMOOTH_EVENT, handler)
 }
 
 export function formatAdaptiveTick(ts: number, range: TimeRange): string {

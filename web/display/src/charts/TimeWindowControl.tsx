@@ -6,6 +6,7 @@ import {
   HOUR_SEC,
   MAX_WINDOW_SEC,
   formatAxisStamp,
+  formatRangeReadout,
   formatStepLabel,
   formatWindowDuration,
   localDayStartTS,
@@ -144,7 +145,7 @@ function RangeTrack({
           <AnimatePresence>
             {showIndicator && (
               <motion.span
-                className="pslider-bubble mono"
+                className="pslider-bubble tabular"
                 initial={{ opacity: 0, y: 5, scale: 0.92 }}
                 animate={{ opacity: 1, y: 0, scale: 1, left: `${pct}%` }}
                 exit={{ opacity: 0, y: 3, scale: 0.94 }}
@@ -527,10 +528,11 @@ export function TimeWindowControl({
             <span>{title}</span>
           </span>
           {selection.mode === 'recent' ? (
-            <strong className="twc-readout mono">过去 {formatWindowDuration(recentSec)}</strong>
+            <strong className="twc-readout tabular">过去 {formatWindowDuration(recentSec)}</strong>
           ) : (
-            <strong className="twc-readout mono">
-              {formatAxisStamp(selection.from)} — {formatAxisStamp(selection.to)}
+            <strong className="twc-readout tabular">
+              {formatRangeReadout(selection.from, selection.to)}
+              {selection.customZoom ? ` (${formatWindowDuration(selection.to - selection.from)})` : ''}
             </strong>
           )}
           {stepLabel && <span className="twc-chip">{stepLabel}</span>}
@@ -734,7 +736,7 @@ export function TimeWindowControl({
                 >
                   <div className="pslider-subpanel-head">
                     <span className="pslider-subpanel-title">分钟叠加微调</span>
-                    <span className="pslider-subpanel-val mono">
+                    <span className="pslider-subpanel-val tabular">
                       {curHours >= 48 ? '已达 48 小时上限' : `+${curHourRemMins} 分钟`}
                     </span>
                   </div>
@@ -760,7 +762,7 @@ export function TimeWindowControl({
             <button type="button" className="nudge-btn" title="前一天" aria-label="前一天" onClick={() => stepHistoryDay(-1)}>
               <DisplayIcon name="chevron_left" size={15} />
             </button>
-            <span className="twc-history-label mono">{selection.label}</span>
+            <span className="twc-history-label tabular">{selection.label}</span>
             <button
               type="button"
               className="nudge-btn"

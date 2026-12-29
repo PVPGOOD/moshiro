@@ -1,6 +1,6 @@
 import { bisector } from 'd3-array'
 import { scaleBand, scaleLinear, scaleTime, type ScaleBand, type ScaleLinear, type ScaleTime } from 'd3-scale'
-import { area, curveLinear, line } from 'd3-shape'
+import { area, curveLinear, curveMonotoneX, line } from 'd3-shape'
 import { formatAdaptiveTick, formatRelativeAgo, type TimeRange } from './helpers'
 
 export type TimeAxisTick = {
@@ -41,9 +41,10 @@ export function computeTimeTicks(
   padL: number,
   innerW: number,
   targetCount = 6,
+  showSubLabel = true,
 ): TimeAxisTick[] {
   const nowSec = Math.floor(Date.now() / 1000)
-  const isNearNow = Math.abs(nowSec - range.to) <= 90
+  const isNearNow = showSubLabel && Math.abs(nowSec - range.to) <= 90
 
   const makeTick = (ts: number, x: number, anchor: 'start' | 'middle' | 'end', isEdge = false, isRight = false): TimeAxisTick => ({
     ts,
@@ -59,8 +60,8 @@ export function computeTimeTicks(
 
   const raw = xScale.ticks(targetCount)
   const middle: TimeAxisTick[] = []
-  const edgeClearancePx = 68
-  const minGapPx = 78
+  const edgeClearancePx = innerW < 420 ? 52 : 68
+  const minGapPx = innerW < 420 ? 64 : 78
   let prevX = padL + edgeClearancePx - minGapPx
   let prevLabel = leftEdge.label
 
@@ -80,8 +81,8 @@ export function computeTimeTicks(
 
 export function telemetryGapThreshold(stepSec?: number): number {
   const s = stepSec && stepSec > 0 ? stepSec : 60
-  if (s <= 5) return 20
-  if (s < 60) return Math.max(s * 4, 45)
+  if (s <= 5) return 45
+  if (s < 60) return Math.max(s * 4, 60)
   return Math.max(s * 2.5, 180)
 }
 
@@ -237,17 +238,85 @@ export function decimateForDisplay<T extends { ts: number }>(
   return out
 }
 
+export type SmoothedPoint = {
+  ts: number
+  value: number
+}
+
+// Applies a gentle centered Gaussian kernel per contiguous segment (never crossing null gaps,
+// pinning endpoints, and clamping strictly within real [min, max]) so dense noisy waveforms
+// render as a visibly smooth trend without overshoot or distortion.
+export function smoothGappedValues<T extends { ts: number }>(
+  points: readonly (T | null)[],
+  getValue: (d: T) => number,
+): Array<SmoothedPoint | null> {
+  if (points.length === 0) return []
+  const out: Array<SmoothedPoint | null> = []
+  let seg: T[] = []
+
+  const flush = () => {
+    if (seg.length === 0) return
+    const n = seg.length
+    if (n <= 6) {
+      for (const p of seg) out.push({ ts: p.ts, value: getValue(p) })
+      seg = []
+      return
+    }
+    const radius = n > 40 ? 2 : 1
+    const kernel = radius === 2 ? [0.1, 0.2, 0.4, 0.2, 0.1] : [0.22, 0.56, 0.22]
+
+    let segMin = Infinity
+    let segMax = -Infinity
+    for (const p of seg) {
+      const v = getValue(p)
+      if (v < segMin) segMin = v
+      if (v > segMax) segMax = v
+    }
+
+    for (let i = 0; i < n; i++) {
+      if (i === 0 || i === n - 1) {
+        out.push({ ts: seg[i].ts, value: getValue(seg[i]) })
+        continue
+      }
+      let num = 0
+      let den = 0
+      for (let k = -radius; k <= radius; k++) {
+        const idx = i + k
+        if (idx < 0 || idx >= n) continue
+        const w = kernel[k + radius]
+        num += getValue(seg[idx]) * w
+        den += w
+      }
+      const val = Math.max(segMin, Math.min(segMax, den > 0 ? num / den : getValue(seg[i])))
+      out.push({ ts: seg[i].ts, value: val })
+    }
+    seg = []
+  }
+
+  for (const p of points) {
+    if (p === null) {
+      flush()
+      out.push(null)
+    } else {
+      seg.push(p)
+    }
+  }
+  flush()
+  return out
+}
+
 export function buildLinearLinePath<T extends { ts: number }>(
   points: readonly (T | null)[],
   xScale: ScaleTime<number, number>,
   yScale: ScaleLinear<number, number>,
   getValue: (d: T) => number,
+  smooth = false,
 ): string {
   const gen = line<T | null>()
     .defined((d): d is T => d !== null && Number.isFinite(getValue(d)))
     .x(d => xScale(new Date(d!.ts * 1000)))
     .y(d => yScale(getValue(d!)))
-    .curve(curveLinear)
+    .curve(smooth ? curveMonotoneX : curveLinear)
   return gen(points) ?? ''
 }
 
@@ -257,13 +326,14 @@ export function buildLinearAreaPath<T extends { ts: number }>(
   yScale: ScaleLinear<number, number>,
   y0: (d: T) => number,
   y1: (d: T) => number,
+  smooth = false,
 ): string {
   const gen = area<T | null>()
     .defined((d): d is T => d !== null && Number.isFinite(y0(d)) && Number.isFinite(y1(d)))
     .x(d => xScale(new Date(d!.ts * 1000)))
     .y0(d => yScale(y0(d!)))
     .y1(d => yScale(y1(d!)))
-    .curve(curveLinear)
+    .curve(smooth ? curveMonotoneX : curveLinear)
   return gen(points) ?? ''
 }
 

@@ -9,6 +9,7 @@ export {
   formatWindowDuration,
   formatHourStamp,
   formatAxisStamp,
+  formatRangeReadout,
   formatHoverStamp,
   formatSpanLabel,
   formatStepLabel,

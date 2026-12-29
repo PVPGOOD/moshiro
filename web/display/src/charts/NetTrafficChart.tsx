@@ -8,11 +8,19 @@ export function NetTrafficChart({
   range,
   stepSec,
   showPeakBands = false,
+  loading = false,
+  onZoomRange,
+  isZoomed = false,
+  onResetZoom,
 }: {
   points: NetRatePoint[]
   range: TimeRange
   stepSec?: number
   showPeakBands?: boolean
+  loading?: boolean
+  onZoomRange?: (range: TimeRange) => void
+  isZoomed?: boolean
+  onResetZoom?: () => void
 }) {
   const series = useMemo<ChartSeries[]>(
     () => [
@@ -46,6 +54,10 @@ export function NetTrafficChart({
       height={228}
       showLegend
       showPeakBands={showPeakBands}
+      loading={loading}
+      onZoomRange={onZoomRange}
+      isZoomed={isZoomed}
+      onResetZoom={onResetZoom}
       formatValue={formatBytesRate}
       formatAxisValue={v => formatBytesRate(v).replace('/s', '')}
     />

@@ -13,6 +13,10 @@ type Props = {
   recent: PublicProbeRun[]
   range: TimeRange
   stepSec: number
+  loading?: boolean
+  onZoomRange?: (range: TimeRange) => void
+  isZoomed?: boolean
+  onResetZoom?: () => void
 }
 
 function tailTone(ratio: number): 'success' | 'warning' | 'danger' | 'neutral' {
@@ -38,6 +42,10 @@ export function ProtocolDetailPanel({
   recent,
   range,
   stepSec,
+  loading = false,
+  onZoomRange,
+  isZoomed = false,
+  onResetZoom,
 }: Props) {
   const [hoverSpikeIdx, setHoverSpikeIdx] = useState<number | null>(null)
   const color = protoSeriesMeta(protocol).color
@@ -225,12 +233,12 @@ export function ProtocolDetailPanel({
           </div>
 
           <div className="tail-quantile-grid">
-            <div className="tail-q-item"><span>Min</span><strong className="mono">{agg.minRTT.toFixed(2)} ms</strong></div>
-            <div className="tail-q-item"><span>P50 中位</span><strong className="mono">{agg.p50.toFixed(2)} ms</strong></div>
-            <div className="tail-q-item"><span>P95</span><strong className="mono">{agg.p95.toFixed(2)} ms</strong></div>
-            <div className="tail-q-item"><span>P99 长尾</span><strong className="mono">{agg.p99.toFixed(2)} ms</strong></div>
-            <div className="tail-q-item"><span>Max 峰值</span><strong className="mono">{agg.maxRTT.toFixed(2)} ms</strong></div>
-            <div className="tail-q-item"><span>平均抖动</span><strong className="mono">{agg.avgJitter.toFixed(2)} ms</strong></div>
+            <div className="tail-q-item"><span>Min</span><strong className="tabular">{agg.minRTT.toFixed(2)} ms</strong></div>
+            <div className="tail-q-item"><span>P50 中位</span><strong className="tabular">{agg.p50.toFixed(2)} ms</strong></div>
+            <div className="tail-q-item"><span>P95</span><strong className="tabular">{agg.p95.toFixed(2)} ms</strong></div>
+            <div className="tail-q-item"><span>P99 长尾</span><strong className="tabular">{agg.p99.toFixed(2)} ms</strong></div>
+            <div className="tail-q-item"><span>Max 峰值</span><strong className="tabular">{agg.maxRTT.toFixed(2)} ms</strong></div>
+            <div className="tail-q-item"><span>平均抖动</span><strong className="tabular">{agg.avgJitter.toFixed(2)} ms</strong></div>
           </div>
         </div>
 
@@ -299,7 +307,10 @@ export function ProtocolDetailPanel({
             range={range}
             stepSec={stepSec}
             decimals={2}
-            compact
+            loading={loading}
+            onZoomRange={onZoomRange}
+            isZoomed={isZoomed}
+            onResetZoom={onResetZoom}
           />
         </section>
 
@@ -322,7 +333,7 @@ export function ProtocolDetailPanel({
               <div className="sidebar-card-head">
                 <h2 className="section-title">{protocolLabel} 长尾倍率尖峰（P99 / P50）</h2>
                 {hovered && (
-                  <span className="chart-readout mono">
+                  <span className="chart-readout tabular">
                     {formatHoverStamp(hovered.ts, stepSec)} · P50 {hovered.p50.toFixed(2)} / P99 {hovered.p99.toFixed(2)} ms · <strong>{hovered.ratio.toFixed(2)}x</strong>
                   </span>
                 )}
