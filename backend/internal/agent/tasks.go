@@ -11,36 +11,110 @@ import (
 // --- Dual-track mutual measurement tasks (Agent A <-> Agent B) ---
 
 type CreateTaskInput struct {
-	Name              string `json:"name"`
-	SourceAgentID     int64  `json:"source_agent_id"`
-	TargetAgentID     int64  `json:"target_agent_id"`
-	Protocol          string `json:"protocol"`
-	IPFamily          string `json:"ip_family"`
-	Bidirectional     bool   `json:"bidirectional"`
-	LightEnabled      *bool  `json:"light_enabled,omitempty"`
-	LightIntervalSec  int    `json:"light_interval_sec"`
-	LightPayloadBytes int    `json:"light_payload_bytes"`
-	BulkEnabled       *bool  `json:"bulk_enabled,omitempty"`
-	IntervalSec       int    `json:"interval_sec"`
-	DurationSec       int    `json:"duration_sec"`
-	MaxBytesMB        int    `json:"max_bytes_mb"`
+	Name              string   `json:"name"`
+	SourceAgentID     int64    `json:"source_agent_id"`
+	TargetAgentID     int64    `json:"target_agent_id"`
+	Protocol          string   `json:"protocol"`
+	Protocols         []string `json:"protocols,omitempty"`
+	TCPEnabled        *bool    `json:"tcp_enabled,omitempty"`
+	TLSEnabled        *bool    `json:"tls_enabled,omitempty"`
+	QUICEnabled       *bool    `json:"quic_enabled,omitempty"`
+	IPFamily          string   `json:"ip_family"`
+	Bidirectional     bool     `json:"bidirectional"`
+	LightEnabled      *bool    `json:"light_enabled,omitempty"`
+	LightIntervalSec  int      `json:"light_interval_sec"`
+	LightPayloadBytes int      `json:"light_payload_bytes"`
+	BulkEnabled       *bool    `json:"bulk_enabled,omitempty"`
+	IntervalSec       int      `json:"interval_sec"`
+	DurationSec       int      `json:"duration_sec"`
+	MaxBytesMB        int      `json:"max_bytes_mb"`
+}
+
+func protocolFlagsFromCode(code string) (hasTCP, hasTLS, hasQUIC bool) {
+	for _, p := range TaskProtocols(code) {
+		switch p {
+		case ProtocolTCP:
+			hasTCP = true
+		case ProtocolTLS:
+			hasTLS = true
+		case ProtocolQUIC:
+			hasQUIC = true
+		}
+	}
+	return
+}
+
+func applyProtocolMutation(
+	baseCode string,
+	protocol *string,
+	protocols []string,
+	enableProtos []string,
+	disableProtos []string,
+	tcpEnabled, tlsEnabled, quicEnabled *bool,
+) (string, error) {
+	hasTCP, hasTLS, hasQUIC := protocolFlagsFromCode(baseCode)
+	if protocol != nil && strings.TrimSpace(*protocol) != "" {
+		parsed, ok := ParseTaskProtocolInput(*protocol)
+		if !ok {
+			return "", ErrBadInput
+		}
+		hasTCP, hasTLS, hasQUIC = protocolFlagsFromCode(parsed)
+	}
+	if protocols != nil {
+		parsed, ok := EncodeTaskProtocols(protocols)
+		if !ok {
+			return "", ErrBadInput
+		}
+		hasTCP, hasTLS, hasQUIC = protocolFlagsFromCode(parsed)
+	}
+	for _, raw := range enableProtos {
+		parsed, ok := ParseTaskProtocolInput(raw)
+		if !ok {
+			return "", ErrBadInput
+		}
+		t, l, q := protocolFlagsFromCode(parsed)
+		hasTCP = hasTCP || t
+		hasTLS = hasTLS || l
+		hasQUIC = hasQUIC || q
+	}
+	for _, raw := range disableProtos {
+		parsed, ok := ParseTaskProtocolInput(raw)
+		if !ok {
+			return "", ErrBadInput
+		}
+		t, l, q := protocolFlagsFromCode(parsed)
+		if t {
+			hasTCP = false
+		}
+		if l {
+			hasTLS = false
+		}
+		if q {
+			hasQUIC = false
+		}
+	}
+	if tcpEnabled != nil {
+		hasTCP = *tcpEnabled
+	}
+	if tlsEnabled != nil {
+		hasTLS = *tlsEnabled
+	}
+	if quicEnabled != nil {
+		hasQUIC = *quicEnabled
+	}
+	encoded, ok := encodeProtocolFlags(hasTCP, hasTLS, hasQUIC)
+	if !ok {
+		return "", ErrBadInput
+	}
+	return encoded, nil
 }
 
 func sanitizeTaskParams(proto string, lightInterval, lightBytes, bulkInterval, duration, maxBytes int) (string, int, int, int, int, int) {
-	p := strings.ToLower(strings.TrimSpace(proto))
-	switch p {
-	case ProtocolTCP, "raw-tcp":
-		p = ProtocolTCP
-	case ProtocolTLS, "tcp+tls", "tcp_tls":
-		p = ProtocolTLS
-	case ProtocolQUIC, "raw-quic":
-		p = ProtocolQUIC
-	case ProtocolAll:
-		p = ProtocolAll
-	case ProtocolTCPQUIC, "both", "":
-		p = ProtocolTCPQUIC
-	default:
-		p = ProtocolTCPQUIC
+	p := ProtocolTCPQUIC
+	if strings.TrimSpace(proto) != "" {
+		if parsed, ok := ParseTaskProtocolInput(proto); ok {
+			p = parsed
+		}
 	}
 	if lightInterval < 1 {
 		lightInterval = 1
@@ -92,8 +166,26 @@ func (s *Service) CreateTask(ctx context.Context, input CreateTaskInput) (Task, 
 	if input.BulkEnabled != nil {
 		bulkEnabled = *input.BulkEnabled
 	}
+	var protoPtr *string
+	if strings.TrimSpace(input.Protocol) != "" {
+		p := input.Protocol
+		protoPtr = &p
+	}
+	resolvedProto, err := applyProtocolMutation(
+		ProtocolTCPQUIC,
+		protoPtr,
+		input.Protocols,
+		nil,
+		nil,
+		input.TCPEnabled,
+		input.TLSEnabled,
+		input.QUICEnabled,
+	)
+	if err != nil {
+		return Task{}, err
+	}
 	proto, lightInt, lightBytes, bulkInt, duration, maxBytes := sanitizeTaskParams(
-		input.Protocol, input.LightIntervalSec, input.LightPayloadBytes,
+		resolvedProto, input.LightIntervalSec, input.LightPayloadBytes,
 		input.IntervalSec, input.DurationSec, input.MaxBytesMB,
 	)
 	ipFam := sanitizeIPFamily(input.IPFamily)
@@ -141,6 +233,7 @@ func scanTask(scanner interface{ Scan(dest ...any) error }) (Task, error) {
 	t.BulkEnabled = bulkEn != 0
 	t.Enabled = enabled != 0
 	t.ProtocolLabel = protocolLabel(t.Protocol)
+	t.Protocols = TaskProtocols(t.Protocol)
 	if t.Enabled {
 		t.Status = TaskEnabled
 		t.StatusLabel = "运行中"
@@ -218,18 +311,24 @@ func (s *Service) MarkTaskRun(ctx context.Context, id int64) error {
 }
 
 type UpdateTaskInput struct {
-	Name              *string `json:"name,omitempty"`
-	Protocol          *string `json:"protocol,omitempty"`
-	IPFamily          *string `json:"ip_family,omitempty"`
-	Bidirectional     *bool   `json:"bidirectional,omitempty"`
-	LightEnabled      *bool   `json:"light_enabled,omitempty"`
-	LightIntervalSec  *int    `json:"light_interval_sec,omitempty"`
-	LightPayloadBytes *int    `json:"light_payload_bytes,omitempty"`
-	BulkEnabled       *bool   `json:"bulk_enabled,omitempty"`
-	IntervalSec       *int    `json:"interval_sec,omitempty"`
-	DurationSec       *int    `json:"duration_sec,omitempty"`
-	MaxBytesMB        *int    `json:"max_bytes_mb,omitempty"`
-	Enabled           *bool   `json:"enabled,omitempty"`
+	Name              *string  `json:"name,omitempty"`
+	Protocol          *string  `json:"protocol,omitempty"`
+	Protocols         []string `json:"protocols,omitempty"`
+	EnableProtocols   []string `json:"enable_protocols,omitempty"`
+	DisableProtocols  []string `json:"disable_protocols,omitempty"`
+	TCPEnabled        *bool    `json:"tcp_enabled,omitempty"`
+	TLSEnabled        *bool    `json:"tls_enabled,omitempty"`
+	QUICEnabled       *bool    `json:"quic_enabled,omitempty"`
+	IPFamily          *string  `json:"ip_family,omitempty"`
+	Bidirectional     *bool    `json:"bidirectional,omitempty"`
+	LightEnabled      *bool    `json:"light_enabled,omitempty"`
+	LightIntervalSec  *int     `json:"light_interval_sec,omitempty"`
+	LightPayloadBytes *int     `json:"light_payload_bytes,omitempty"`
+	BulkEnabled       *bool    `json:"bulk_enabled,omitempty"`
+	IntervalSec       *int     `json:"interval_sec,omitempty"`
+	DurationSec       *int     `json:"duration_sec,omitempty"`
+	MaxBytesMB        *int     `json:"max_bytes_mb,omitempty"`
+	Enabled           *bool    `json:"enabled,omitempty"`
 }
 
 func (s *Service) UpdateTask(ctx context.Context, id int64, input UpdateTaskInput) (Task, error) {
@@ -244,9 +343,18 @@ func (s *Service) UpdateTask(ctx context.Context, id int64, input UpdateTaskInpu
 			return Task{}, ErrBadInput
 		}
 	}
-	proto := cur.Protocol
-	if input.Protocol != nil {
-		proto = *input.Protocol
+	proto, err := applyProtocolMutation(
+		cur.Protocol,
+		input.Protocol,
+		input.Protocols,
+		input.EnableProtocols,
+		input.DisableProtocols,
+		input.TCPEnabled,
+		input.TLSEnabled,
+		input.QUICEnabled,
+	)
+	if err != nil {
+		return Task{}, err
 	}
 	ipFam := cur.IPFamily
 	if input.IPFamily != nil {

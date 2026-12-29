@@ -226,12 +226,18 @@ func sanitizeProtocols(input []string) []string {
 		switch strings.ToLower(strings.TrimSpace(raw)) {
 		case ProtocolTCP, "raw-tcp":
 			add(ProtocolTCP)
-		case ProtocolTLS, "tcp+tls", "tcp_tls":
+		case ProtocolTLS:
 			add(ProtocolTLS)
 		case ProtocolQUIC, "raw-quic":
 			add(ProtocolQUIC)
-		case ProtocolTCPQUIC, "both":
+		case ProtocolTCPQUIC, "tcp+quic", "both":
 			add(ProtocolTCP)
+			add(ProtocolQUIC)
+		case ProtocolTCPTLS, "tcp+tls":
+			add(ProtocolTCP)
+			add(ProtocolTLS)
+		case ProtocolTLSQUIC, "tls+quic":
+			add(ProtocolTLS)
 			add(ProtocolQUIC)
 		case ProtocolAll:
 			add(ProtocolTCP)

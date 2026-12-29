@@ -522,3 +522,92 @@ func TestConfigSyncAckAndAdminOverview(t *testing.T) {
 		t.Fatalf("public display view leaked node IP addresses: %s", string(rawPub))
 	}
 }
+
+func TestTaskGranularProtocolToggle(t *testing.T) {
+	ctx := context.Background()
+	svc := New(openTestDB(t))
+
+	a, err := svc.CreateNode(ctx, "https://ops.example.com", CreateNodeInput{Name: "sz-meg"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := svc.CreateNode(ctx, "https://ops.example.com", CreateNodeInput{Name: "hk-yunyoo"})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	task, err := svc.CreateTask(ctx, CreateTaskInput{
+		Name:          "sz-meg -> hk-yunyoo",
+		SourceAgentID: a.Node.ID,
+		TargetAgentID: b.Node.ID,
+		Protocol:      ProtocolAll,
+	})
+	if err != nil {
+		t.Fatalf("CreateTask: %v", err)
+	}
+	if task.Protocol != ProtocolAll || len(task.Protocols) != 3 {
+		t.Fatalf("expected all (3 protocols), got %s %v", task.Protocol, task.Protocols)
+	}
+
+	// Disable QUIC alone -> TCP + TLS (tcp_tls).
+	f := false
+	tr := true
+	upd, err := svc.UpdateTask(ctx, task.ID, UpdateTaskInput{QUICEnabled: &f})
+	if err != nil {
+		t.Fatalf("disable QUIC: %v", err)
+	}
+	if upd.Protocol != ProtocolTCPTLS || upd.ProtocolLabel != "TCP + TLS" || strings.Join(upd.Protocols, ",") != "tcp,tls" {
+		t.Fatalf("expected tcp_tls, got %s (%s) %v", upd.Protocol, upd.ProtocolLabel, upd.Protocols)
+	}
+
+	// Disable TCP while enabling QUIC -> TLS + QUIC (tls_quic).
+	upd, err = svc.UpdateTask(ctx, task.ID, UpdateTaskInput{TCPEnabled: &f, QUICEnabled: &tr})
+	if err != nil {
+		t.Fatalf("toggle tcp off & quic on: %v", err)
+	}
+	if upd.Protocol != ProtocolTLSQUIC || upd.ProtocolLabel != "TLS + QUIC" || strings.Join(upd.Protocols, ",") != "tls,quic" {
+		t.Fatalf("expected tls_quic, got %s (%s) %v", upd.Protocol, upd.ProtocolLabel, upd.Protocols)
+	}
+
+	// Disable TLS via disable_protocols -> QUIC only.
+	upd, err = svc.UpdateTask(ctx, task.ID, UpdateTaskInput{DisableProtocols: []string{"tls"}})
+	if err != nil {
+		t.Fatalf("disable tls: %v", err)
+	}
+	if upd.Protocol != ProtocolQUIC || strings.Join(upd.Protocols, ",") != "quic" {
+		t.Fatalf("expected quic, got %s %v", upd.Protocol, upd.Protocols)
+	}
+
+	// Disabling the last remaining protocol must fail with ErrBadInput.
+	if _, err := svc.UpdateTask(ctx, task.ID, UpdateTaskInput{QUICEnabled: &f}); !errors.Is(err, ErrBadInput) {
+		t.Fatalf("expected ErrBadInput when disabling last protocol, got %v", err)
+	}
+
+	// Enable TCP via enable_protocols -> tcp_quic.
+	upd, err = svc.UpdateTask(ctx, task.ID, UpdateTaskInput{EnableProtocols: []string{"tcp"}})
+	if err != nil {
+		t.Fatalf("enable tcp: %v", err)
+	}
+	if upd.Protocol != ProtocolTCPQUIC || strings.Join(upd.Protocols, ",") != "tcp,quic" {
+		t.Fatalf("expected tcp_quic, got %s %v", upd.Protocol, upd.Protocols)
+	}
+
+	// Set explicit protocols array ["tcp", "tls"] -> tcp_tls.
+	upd, err = svc.UpdateTask(ctx, task.ID, UpdateTaskInput{Protocols: []string{"tcp", "tls"}})
+	if err != nil {
+		t.Fatalf("set protocols array: %v", err)
+	}
+	if upd.Protocol != ProtocolTCPTLS || strings.Join(upd.Protocols, ",") != "tcp,tls" {
+		t.Fatalf("expected tcp_tls, got %s %v", upd.Protocol, upd.Protocols)
+	}
+
+	// Verify resolveTaskProtocols respects tcp_tls and tls_quic.
+	got := resolveTaskProtocols(ProtocolTCPTLS, []string{ProtocolTCP, ProtocolTLS, ProtocolQUIC}, []string{ProtocolTCP, ProtocolTLS, ProtocolQUIC})
+	if strings.Join(got, ",") != "tcp,tls" {
+		t.Fatalf("resolveTaskProtocols(tcp_tls) = %v", got)
+	}
+	got = resolveTaskProtocols(ProtocolTLSQUIC, []string{ProtocolTCP, ProtocolTLS, ProtocolQUIC}, []string{ProtocolTCP, ProtocolTLS, ProtocolQUIC})
+	if strings.Join(got, ",") != "tls,quic" {
+		t.Fatalf("resolveTaskProtocols(tls_quic) = %v", got)
+	}
+}

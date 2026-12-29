@@ -670,6 +670,15 @@ func (s *Service) GetPublicDiagTaskHistory(ctx context.Context, id int64, fromTS
 		series, scatter, stepSec, _ = s.metrics.QueryDiagHistoryAdaptive(ctx, t.ID, from, to)
 		activeDays, _ = s.metrics.QueryDiagActiveDays(ctx, t.ID)
 	}
+	if series == nil {
+		series = []metrics.DiagBucket{}
+	}
+	if scatter == nil {
+		scatter = []metrics.DiagScatter{}
+	}
+	if activeDays == nil {
+		activeDays = []string{}
+	}
 	return PublicDiagTaskHistory{
 		Task:       s.buildPublicDiagTask(ctx, t),
 		From:       from,

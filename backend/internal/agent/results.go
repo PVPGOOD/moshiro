@@ -411,9 +411,24 @@ func (s *Service) ListProbeResults(ctx context.Context, q ProbeQuery) ([]ProbeRe
 		query += ` AND attempt_id = ?`
 		args = append(args, aid)
 	}
-	if p := strings.ToLower(strings.TrimSpace(q.Protocol)); p != "" && p != ProtocolAll && p != ProtocolTCPQUIC {
-		query += ` AND protocol = ?`
-		args = append(args, normalizeReportProtocol(p))
+	if p := strings.ToLower(strings.TrimSpace(q.Protocol)); p != "" && p != ProtocolAll {
+		if parsed, ok := ParseTaskProtocolInput(p); ok {
+			protos := TaskProtocols(parsed)
+			if len(protos) == 1 {
+				query += ` AND protocol = ?`
+				args = append(args, protos[0])
+			} else if len(protos) > 1 && len(protos) < 3 {
+				placeholders := make([]string, len(protos))
+				for i, pr := range protos {
+					placeholders[i] = "?"
+					args = append(args, pr)
+				}
+				query += ` AND protocol IN (` + strings.Join(placeholders, ",") + `)`
+			}
+		} else {
+			query += ` AND protocol = ?`
+			args = append(args, normalizeReportProtocol(p))
+		}
 	}
 	if d := strings.TrimSpace(q.Direction); d != "" {
 		query += ` AND direction = ?`

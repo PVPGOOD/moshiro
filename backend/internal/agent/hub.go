@@ -226,15 +226,7 @@ func remoteHostIP(r *http.Request) string {
 }
 
 func resolveTaskProtocols(taskProto string, aProtos, bProtos []string) []string {
-	var want []string
-	switch taskProto {
-	case ProtocolAll:
-		want = []string{ProtocolTCP, ProtocolTLS, ProtocolQUIC}
-	case ProtocolTCPQUIC, "":
-		want = []string{ProtocolTCP, ProtocolQUIC}
-	default:
-		want = []string{taskProto}
-	}
+	want := TaskProtocols(taskProto)
 	has := func(list []string, p string) bool {
 		for _, item := range list {
 			if item == p {

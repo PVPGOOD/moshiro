@@ -37,6 +37,7 @@ type PublicTask struct {
 	TargetRegion      string                `json:"target_region,omitempty"`
 	Protocol          string                `json:"protocol"`
 	ProtocolLabel     string                `json:"protocol_label"`
+	Protocols         []string              `json:"protocols,omitempty"`
 	Bidirectional     bool                  `json:"bidirectional"`
 	LightEnabled      bool                  `json:"light_enabled"`
 	LightIntervalSec  int                   `json:"light_interval_sec"`
@@ -238,6 +239,7 @@ func (s *Service) ListPublicTasks(ctx context.Context) (PublicTaskListView, erro
 			TargetRegion:      nodeRegion[t.TargetAgentID],
 			Protocol:          t.Protocol,
 			ProtocolLabel:     t.ProtocolLabel,
+			Protocols:         t.Protocols,
 			Bidirectional:     t.Bidirectional,
 			LightEnabled:      t.LightEnabled,
 			LightIntervalSec:  t.LightIntervalSec,
@@ -328,6 +330,7 @@ func (s *Service) GetPublicTaskDetail(ctx context.Context, id int64, sinceHours 
 			TargetRegion:      dstNode.Region,
 			Protocol:          t.Protocol,
 			ProtocolLabel:     t.ProtocolLabel,
+			Protocols:         t.Protocols,
 			Bidirectional:     t.Bidirectional,
 			LightEnabled:      t.LightEnabled,
 			LightIntervalSec:  t.LightIntervalSec,
@@ -389,6 +392,12 @@ func (s *Service) GetPublicNodeHistory(ctx context.Context, name string, fromTS,
 		if hStep > 0 {
 			healthStepSec = int(hStep)
 		}
+	}
+	if pts == nil {
+		pts = []metrics.TelemetryPoint{}
+	}
+	if days == nil {
+		days = []string{}
 	}
 	return PublicNodeHistory{
 		Name:          node.Name,
@@ -454,6 +463,21 @@ func (s *Service) GetPublicTaskHistory(ctx context.Context, id int64, fromTS, to
 		detail.Compare = mergeLightIntoCompare(detail.Compare, lightSeries, id, hours, direction)
 	}
 	days, _ := s.metrics.ActiveProbeDays(ctx, id)
+	if series == nil {
+		series = []metrics.ProbeBucket{}
+	}
+	if bulkSeries == nil {
+		bulkSeries = []metrics.ProbeBucket{}
+	}
+	if scatter == nil {
+		scatter = []metrics.ProbeScatter{}
+	}
+	if days == nil {
+		days = []string{}
+	}
+	if detail.Recent == nil {
+		detail.Recent = []PublicProbeRun{}
+	}
 	return PublicTaskHistory{
 		Task:          detail.Task,
 		From:          from,

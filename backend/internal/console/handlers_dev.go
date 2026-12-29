@@ -76,6 +76,22 @@ func (c *Console) buildMCPServer() *mcp.Server {
 		v, _ := args[k].(bool)
 		return v
 	}
+	strSliceArg := func(args map[string]any, k string) ([]string, bool) {
+		if args == nil {
+			return nil, false
+		}
+		raw, ok := args[k].([]any)
+		if !ok {
+			return nil, false
+		}
+		out := make([]string, 0, len(raw))
+		for _, item := range raw {
+			if s, ok := item.(string); ok && strings.TrimSpace(s) != "" {
+				out = append(out, strings.TrimSpace(s))
+			}
+		}
+		return out, true
+	}
 
 	srv.Register(
 		// 安全与风险面
@@ -692,6 +708,7 @@ func (c *Console) buildMCPServer() *mcp.Server {
 				"probe_host_v4":             map[string]any{"type": "string", "description": "可选：IPv4 探测地址"},
 				"probe_host_v6":             map[string]any{"type": "string", "description": "可选：IPv6 探测地址"},
 				"probe_port":                map[string]any{"type": "number", "description": "探测端口"},
+				"protocols":                 map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "可选：节点启用的探测协议列表（tcp / tls / quic）"},
 				"heartbeat_sec":             map[string]any{"type": "number", "description": "心跳间隔秒"},
 				"max_bandwidth_mb":          map[string]any{"type": "number", "description": "带宽上限 MB/s"},
 				"max_concurrency":           map[string]any{"type": "number", "description": "并发上限"},
@@ -727,6 +744,9 @@ func (c *Console) buildMCPServer() *mcp.Server {
 				if v, ok := args["probe_port"].(float64); ok {
 					p := int(v)
 					in.ProbePort = &p
+				}
+				if protos, ok := strSliceArg(args, "protocols"); ok && len(protos) > 0 {
+					in.Protocols = protos
 				}
 				if v, ok := args["heartbeat_sec"].(float64); ok {
 					p := int(v)
@@ -849,49 +869,99 @@ func (c *Console) buildMCPServer() *mcp.Server {
 		},
 		mcp.Tool{
 			Name:        "agents_tasks_list",
-			Description: "列出所有节点互测任务（源/目标节点、协议、IP 族、周期与状态，默认精简 JSONL 输出）",
+			Description: "列出节点互测任务（支持按任务 ID 或关联节点 ID/名称筛选，返回每个任务的协议列表、IP 族、小包/大包周期与状态）",
 			Scope:       apikey.ScopeAgentsRead,
 			Group:       "agents",
 			GroupLabel:  "节点与测量",
-			InputSchema: objSchema(map[string]any{}),
-			Call: func(ctx context.Context, _ apikey.Key, _ map[string]any) (any, error) {
+			InputSchema: objSchema(map[string]any{
+				"id":        map[string]any{"type": "number", "description": "可选：按任务 ID 精准筛选"},
+				"node_id":   map[string]any{"type": "number", "description": "可选：按源或目标节点 ID 筛选关联任务"},
+				"node_name": map[string]any{"type": "string", "description": "可选：按源或目标节点名称子串筛选关联任务"},
+			}),
+			Call: func(ctx context.Context, _ apikey.Key, args map[string]any) (any, error) {
 				view, err := c.agents.ListTasks(ctx)
 				if err != nil {
 					return nil, err
 				}
-				return view.Items, nil
+				taskID := int64(intArg(args, "id", 0))
+				nodeID := int64(intArg(args, "node_id", 0))
+				nodeFilter := strings.ToLower(strings.TrimSpace(strArg(args, "node_name", "")))
+				if taskID <= 0 && nodeID <= 0 && nodeFilter == "" {
+					return view.Items, nil
+				}
+				filtered := make([]agent.Task, 0, len(view.Items))
+				for _, t := range view.Items {
+					if taskID > 0 && t.ID != taskID {
+						continue
+					}
+					if nodeID > 0 && t.SourceAgentID != nodeID && t.TargetAgentID != nodeID {
+						continue
+					}
+					if nodeFilter != "" &&
+						!strings.Contains(strings.ToLower(t.SourceAgentName), nodeFilter) &&
+						!strings.Contains(strings.ToLower(t.TargetAgentName), nodeFilter) {
+						continue
+					}
+					filtered = append(filtered, t)
+				}
+				return filtered, nil
 			},
 		},
 		mcp.Tool{
 			Name:        "agents_task_create",
-			Description: "创建节点之间的 TCP / TLS / QUIC 互测任务（支持指定 IP 族与单/双向）",
+			Description: "创建节点之间的 TCP / TLS / QUIC 互测任务（支持任意协议组合或协议数组、IP 族、单/双向及小包/大包参数，并即时同步至两端节点）",
 			Scope:       apikey.ScopeAgentsWrite,
 			Group:       "agents",
 			GroupLabel:  "节点与测量",
 			InputSchema: objSchema(map[string]any{
-				"name":            map[string]any{"type": "string", "description": "任务名称"},
-				"source_agent_id": map[string]any{"type": "number", "description": "源节点 ID"},
-				"target_agent_id": map[string]any{"type": "number", "description": "目标节点 ID"},
-				"protocol":        map[string]any{"type": "string", "description": "tcp / tls / quic / tcp_quic / all"},
-				"ip_family":       map[string]any{"type": "string", "description": "auto / ipv4 / ipv6 / dual"},
-				"bidirectional":   map[string]any{"type": "boolean", "description": "是否双向测量"},
-				"light_enabled":   map[string]any{"type": "boolean", "description": "可选：是否启用高频小包"},
-				"bulk_enabled":    map[string]any{"type": "boolean", "description": "可选：是否启用周期大包"},
-				"interval_sec":    map[string]any{"type": "number", "description": "周期秒，0 为手动"},
-				"duration_sec":    map[string]any{"type": "number", "description": "单次时长秒"},
-				"max_bytes_mb":    map[string]any{"type": "number", "description": "流量上限 MB"},
+				"name":                map[string]any{"type": "string", "description": "任务名称"},
+				"source_agent_id":     map[string]any{"type": "number", "description": "源节点 ID"},
+				"target_agent_id":     map[string]any{"type": "number", "description": "目标节点 ID"},
+				"protocol":            map[string]any{"type": "string", "description": "tcp / tls / quic / tcp_quic / tcp_tls / tls_quic / all"},
+				"protocols":           map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "可选：直接指定启用协议数组，如 [\"tcp\",\"tls\"]（优先于 protocol）"},
+				"tcp_enabled":         map[string]any{"type": "boolean", "description": "可选：是否启用 TCP 协议探测"},
+				"tls_enabled":         map[string]any{"type": "boolean", "description": "可选：是否启用 TLS 协议探测"},
+				"quic_enabled":        map[string]any{"type": "boolean", "description": "可选：是否启用 QUIC 协议探测"},
+				"ip_family":           map[string]any{"type": "string", "description": "auto / ipv4 / ipv6 / dual"},
+				"bidirectional":       map[string]any{"type": "boolean", "description": "是否双向测量"},
+				"light_enabled":       map[string]any{"type": "boolean", "description": "可选：是否启用高频小包"},
+				"light_interval_sec":  map[string]any{"type": "number", "description": "可选：小包发包间隔秒（1-60）"},
+				"light_payload_bytes": map[string]any{"type": "number", "description": "可选：小包载荷字节数（32-1200）"},
+				"bulk_enabled":        map[string]any{"type": "boolean", "description": "可选：是否启用周期大包"},
+				"interval_sec":        map[string]any{"type": "number", "description": "大包周期秒，0 为手动"},
+				"duration_sec":        map[string]any{"type": "number", "description": "单次大包时长秒"},
+				"max_bytes_mb":        map[string]any{"type": "number", "description": "大包流量上限 MB"},
 			}),
 			Call: func(ctx context.Context, key apikey.Key, args map[string]any) (any, error) {
+				protos, hasProtos := strSliceArg(args, "protocols")
+				defaultProto := agent.ProtocolAll
+				if hasProtos {
+					defaultProto = ""
+				}
 				in := agent.CreateTaskInput{
-					Name:          strArg(args, "name", ""),
-					SourceAgentID: int64(intArg(args, "source_agent_id", 0)),
-					TargetAgentID: int64(intArg(args, "target_agent_id", 0)),
-					Protocol:      strArg(args, "protocol", agent.ProtocolAll),
-					IPFamily:      strArg(args, "ip_family", agent.IPFamilyAuto),
-					Bidirectional: boolArg(args, "bidirectional"),
-					IntervalSec:   intArg(args, "interval_sec", 300),
-					DurationSec:   intArg(args, "duration_sec", 10),
-					MaxBytesMB:    intArg(args, "max_bytes_mb", 64),
+					Name:              strArg(args, "name", ""),
+					SourceAgentID:     int64(intArg(args, "source_agent_id", 0)),
+					TargetAgentID:     int64(intArg(args, "target_agent_id", 0)),
+					Protocol:          strArg(args, "protocol", defaultProto),
+					IPFamily:          strArg(args, "ip_family", agent.IPFamilyAuto),
+					Bidirectional:     boolArg(args, "bidirectional"),
+					LightIntervalSec:  intArg(args, "light_interval_sec", 0),
+					LightPayloadBytes: intArg(args, "light_payload_bytes", 0),
+					IntervalSec:       intArg(args, "interval_sec", 300),
+					DurationSec:       intArg(args, "duration_sec", 10),
+					MaxBytesMB:        intArg(args, "max_bytes_mb", 64),
+				}
+				if hasProtos {
+					in.Protocols = protos
+				}
+				if v, ok := args["tcp_enabled"].(bool); ok {
+					in.TCPEnabled = &v
+				}
+				if v, ok := args["tls_enabled"].(bool); ok {
+					in.TLSEnabled = &v
+				}
+				if v, ok := args["quic_enabled"].(bool); ok {
+					in.QUICEnabled = &v
 				}
 				if v, ok := args["light_enabled"].(bool); ok {
 					in.LightEnabled = &v
@@ -903,28 +973,39 @@ func (c *Console) buildMCPServer() *mcp.Server {
 				if err != nil {
 					return nil, err
 				}
+				if c.agentHub != nil {
+					c.agentHub.SyncNodes(ctx, task.SourceAgentID, task.TargetAgentID)
+				}
 				_ = c.audit.Record(ctx, nil, auditEvent{Action: "agent_task_created", Actor: "key:" + key.Name, Target: task.SourceAgentName + " -> " + task.TargetAgentName, Detail: task.Protocol})
 				return task, nil
 			},
 		},
 		mcp.Tool{
 			Name:        "agents_task_update",
-			Description: "更新已有节点互测任务配置（名称、协议、IP 族、单/双向、周期、启停等）",
+			Description: "更新单个节点互测任务配置：支持单独开关指定协议探测（tcp_enabled / tls_enabled / quic_enabled 或 enable_protocols / disable_protocols / protocols / protocol）、以及修改名称、IP 族、单/双向、小包/大包参数与启停，并即时下发至两端节点",
 			Scope:       apikey.ScopeAgentsWrite,
 			Group:       "agents",
 			GroupLabel:  "节点与测量",
 			InputSchema: objSchema(map[string]any{
-				"id":            map[string]any{"type": "number", "description": "任务 ID"},
-				"name":          map[string]any{"type": "string", "description": "任务名称"},
-				"protocol":      map[string]any{"type": "string", "description": "tcp / tls / quic / tcp_quic / all"},
-				"ip_family":     map[string]any{"type": "string", "description": "auto / ipv4 / ipv6 / dual"},
-				"bidirectional": map[string]any{"type": "boolean", "description": "是否双向测量"},
-				"light_enabled": map[string]any{"type": "boolean", "description": "是否启用高频小包"},
-				"bulk_enabled":  map[string]any{"type": "boolean", "description": "是否启用周期大包"},
-				"interval_sec":  map[string]any{"type": "number", "description": "周期秒，0 为手动"},
-				"duration_sec":  map[string]any{"type": "number", "description": "单次时长秒"},
-				"max_bytes_mb":  map[string]any{"type": "number", "description": "流量上限 MB"},
-				"enabled":       map[string]any{"type": "boolean", "description": "true 启用，false 暂停"},
+				"id":                  map[string]any{"type": "number", "description": "任务 ID（必填）"},
+				"name":                map[string]any{"type": "string", "description": "可选：任务名称"},
+				"protocol":            map[string]any{"type": "string", "description": "可选：直接设置协议组合（tcp / tls / quic / tcp_quic / tcp_tls / tls_quic / all）"},
+				"protocols":           map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "可选：直接设置启用的协议列表，例如 [\"tcp\",\"tls\"]"},
+				"tcp_enabled":         map[string]any{"type": "boolean", "description": "可选：单独开启或关闭该任务的 TCP 协议探测（不影响其他已启用协议）"},
+				"tls_enabled":         map[string]any{"type": "boolean", "description": "可选：单独开启或关闭该任务的 TLS 协议探测（不影响其他已启用协议）"},
+				"quic_enabled":        map[string]any{"type": "boolean", "description": "可选：单独开启或关闭该任务的 QUIC 协议探测（不影响其他已启用协议）"},
+				"enable_protocols":    map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "可选：增量开启指定协议，例如 [\"quic\"]"},
+				"disable_protocols":   map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "可选：增量关闭指定协议，例如 [\"tcp\",\"quic\"]"},
+				"ip_family":           map[string]any{"type": "string", "description": "可选：auto / ipv4 / ipv6 / dual"},
+				"bidirectional":       map[string]any{"type": "boolean", "description": "可选：是否双向测量"},
+				"light_enabled":       map[string]any{"type": "boolean", "description": "可选：是否启用高频小包"},
+				"light_interval_sec":  map[string]any{"type": "number", "description": "可选：小包发包间隔秒（1-60）"},
+				"light_payload_bytes": map[string]any{"type": "number", "description": "可选：小包载荷字节数（32-1200）"},
+				"bulk_enabled":        map[string]any{"type": "boolean", "description": "可选：是否启用周期大包"},
+				"interval_sec":        map[string]any{"type": "number", "description": "可选：大包周期秒，0 为手动"},
+				"duration_sec":        map[string]any{"type": "number", "description": "可选：单次大包时长秒"},
+				"max_bytes_mb":        map[string]any{"type": "number", "description": "可选：大包流量上限 MB"},
+				"enabled":             map[string]any{"type": "boolean", "description": "可选：true 启用任务，false 暂停任务"},
 			}),
 			Call: func(ctx context.Context, key apikey.Key, args map[string]any) (any, error) {
 				id := int64(intArg(args, "id", 0))
@@ -938,6 +1019,24 @@ func (c *Console) buildMCPServer() *mcp.Server {
 				if v, ok := args["protocol"].(string); ok {
 					in.Protocol = &v
 				}
+				if protos, ok := strSliceArg(args, "protocols"); ok {
+					in.Protocols = protos
+				}
+				if enProtos, ok := strSliceArg(args, "enable_protocols"); ok {
+					in.EnableProtocols = enProtos
+				}
+				if disProtos, ok := strSliceArg(args, "disable_protocols"); ok {
+					in.DisableProtocols = disProtos
+				}
+				if v, ok := args["tcp_enabled"].(bool); ok {
+					in.TCPEnabled = &v
+				}
+				if v, ok := args["tls_enabled"].(bool); ok {
+					in.TLSEnabled = &v
+				}
+				if v, ok := args["quic_enabled"].(bool); ok {
+					in.QUICEnabled = &v
+				}
 				if v, ok := args["ip_family"].(string); ok {
 					in.IPFamily = &v
 				}
@@ -946,6 +1045,14 @@ func (c *Console) buildMCPServer() *mcp.Server {
 				}
 				if v, ok := args["light_enabled"].(bool); ok {
 					in.LightEnabled = &v
+				}
+				if v, ok := args["light_interval_sec"].(float64); ok {
+					n := int(v)
+					in.LightIntervalSec = &n
+				}
+				if v, ok := args["light_payload_bytes"].(float64); ok {
+					n := int(v)
+					in.LightPayloadBytes = &n
 				}
 				if v, ok := args["bulk_enabled"].(bool); ok {
 					in.BulkEnabled = &v
@@ -967,18 +1074,21 @@ func (c *Console) buildMCPServer() *mcp.Server {
 				}
 				task, err := c.agents.UpdateTask(ctx, id, in)
 				if err != nil {
+					if errors.Is(err, agent.ErrBadInput) {
+						return nil, errors.New("invalid task parameters: ensure name is valid and at least one valid protocol (tcp/tls/quic) remains enabled; use enabled=false to pause the task")
+					}
 					return nil, err
 				}
 				if c.agentHub != nil {
-					c.agentHub.BroadcastConfig(ctx)
+					c.agentHub.SyncNodes(ctx, task.SourceAgentID, task.TargetAgentID)
 				}
-				_ = c.audit.Record(ctx, nil, auditEvent{Action: "agent_task_updated", Actor: "key:" + key.Name, Target: task.Name, Detail: task.StatusLabel})
+				_ = c.audit.Record(ctx, nil, auditEvent{Action: "agent_task_updated", Actor: "key:" + key.Name, Target: task.Name, Detail: task.Protocol + " / " + task.StatusLabel})
 				return task, nil
 			},
 		},
 		mcp.Tool{
 			Name:        "agents_task_delete",
-			Description: "删除指定的节点互测任务",
+			Description: "删除指定的节点互测任务并即时同步两端节点",
 			Scope:       apikey.ScopeAgentsWrite,
 			Group:       "agents",
 			GroupLabel:  "节点与测量",
@@ -990,14 +1100,18 @@ func (c *Console) buildMCPServer() *mcp.Server {
 				if id <= 0 {
 					return nil, errors.New("valid task id is required")
 				}
+				task, err := c.agents.GetTask(ctx, id)
+				if err != nil {
+					return nil, err
+				}
 				if err := c.agents.DeleteTask(ctx, id); err != nil {
 					return nil, err
 				}
 				if c.agentHub != nil {
-					c.agentHub.BroadcastConfig(ctx)
+					c.agentHub.SyncNodes(ctx, task.SourceAgentID, task.TargetAgentID)
 				}
-				_ = c.audit.Record(ctx, nil, auditEvent{Action: "agent_task_deleted", Actor: "key:" + key.Name, Target: strconv.FormatInt(id, 10)})
-				return map[string]any{"deleted": true, "id": id}, nil
+				_ = c.audit.Record(ctx, nil, auditEvent{Action: "agent_task_deleted", Actor: "key:" + key.Name, Target: task.Name})
+				return map[string]any{"deleted": true, "id": id, "name": task.Name}, nil
 			},
 		},
 		mcp.Tool{
@@ -1068,6 +1182,9 @@ func (c *Console) buildMCPServer() *mcp.Server {
 				task, err := c.agents.UpdateTask(ctx, id, agent.UpdateTaskInput{Enabled: &enabled})
 				if err != nil {
 					return nil, err
+				}
+				if c.agentHub != nil {
+					c.agentHub.SyncNodes(ctx, task.SourceAgentID, task.TargetAgentID)
 				}
 				_ = c.audit.Record(ctx, nil, auditEvent{Action: "agent_task_updated", Actor: "key:" + key.Name, Target: task.Name, Detail: task.StatusLabel})
 				return task, nil
@@ -1399,6 +1516,115 @@ func (c *Console) buildMCPServer() *mcp.Server {
 				}
 				_ = c.audit.Record(ctx, nil, auditEvent{Action: "agent_diag_task_updated", Actor: "mcp:" + k.Name, Target: updated.Name, Detail: updated.Status})
 				return updated, nil
+			},
+		},
+		mcp.Tool{
+			Name:        "agents_diag_task_update",
+			Description: "更新单个定时诊断任务配置（名称、目标、周期、协议、IP 族、端口、DNS 参数与启停，未传字段保持不变）",
+			Scope:       apikey.ScopeAgentsWrite,
+			Group:       "agents",
+			GroupLabel:  "节点与测量",
+			InputSchema: objSchema(map[string]any{
+				"id":           map[string]any{"type": "number", "description": "诊断任务 ID（必填）"},
+				"name":         map[string]any{"type": "string", "description": "可选：任务名称"},
+				"target":       map[string]any{"type": "string", "description": "可选：目标 URL / 域名 / IP"},
+				"interval_sec": map[string]any{"type": "number", "description": "可选：周期秒数（30-86400）"},
+				"ip_family":    map[string]any{"type": "string", "description": "可选：auto / ipv4 / ipv6"},
+				"protocol":     map[string]any{"type": "string", "description": "可选：h1 / h2 / h3 / udp / tcp / icmp"},
+				"port":         map[string]any{"type": "number", "description": "可选：覆盖目标端口"},
+				"server":       map[string]any{"type": "string", "description": "可选：DNS / DoT / DoH 解析器地址"},
+				"record_type":  map[string]any{"type": "string", "description": "可选：DNS 记录类型"},
+				"count":        map[string]any{"type": "number", "description": "可选：Ping 次数"},
+				"max_hops":     map[string]any{"type": "number", "description": "可选：Trace 最大跳数"},
+				"enabled":      map[string]any{"type": "boolean", "description": "可选：true 启用 / false 暂停"},
+			}),
+			Call: func(ctx context.Context, k apikey.Key, args map[string]any) (any, error) {
+				id := int64(intArg(args, "id", 0))
+				if id <= 0 {
+					return nil, errors.New("valid diag task id is required")
+				}
+				cur, err := c.agents.GetDiagTask(ctx, id)
+				if err != nil {
+					return nil, err
+				}
+				var in agent.UpdateDiagTaskInput
+				if v, ok := args["name"].(string); ok {
+					in.Name = &v
+				}
+				if v, ok := args["target"].(string); ok {
+					in.Target = &v
+				}
+				if v, ok := args["interval_sec"].(float64); ok {
+					n := int(v)
+					in.IntervalSec = &n
+				}
+				if v, ok := args["enabled"].(bool); ok {
+					in.Enabled = &v
+				}
+				params := cur.Params
+				paramsChanged := false
+				if v, ok := args["ip_family"].(string); ok {
+					params.IPFamily = strings.TrimSpace(v)
+					paramsChanged = true
+				}
+				if v, ok := args["protocol"].(string); ok {
+					params.Protocol = strings.TrimSpace(v)
+					paramsChanged = true
+				}
+				if v, ok := args["port"].(float64); ok {
+					params.Port = int(v)
+					paramsChanged = true
+				}
+				if v, ok := args["server"].(string); ok {
+					params.Server = strings.TrimSpace(v)
+					paramsChanged = true
+				}
+				if v, ok := args["record_type"].(string); ok {
+					params.RecordType = strings.TrimSpace(v)
+					paramsChanged = true
+				}
+				if v, ok := args["count"].(float64); ok {
+					params.Count = int(v)
+					paramsChanged = true
+				}
+				if v, ok := args["max_hops"].(float64); ok {
+					params.MaxHops = int(v)
+					paramsChanged = true
+				}
+				if paramsChanged {
+					in.Params = &params
+				}
+				updated, err := c.agents.UpdateDiagTask(ctx, id, in)
+				if err != nil {
+					return nil, err
+				}
+				_ = c.audit.Record(ctx, nil, auditEvent{Action: "agent_diag_task_updated", Actor: "mcp:" + k.Name, Target: updated.Name, Detail: updated.Status})
+				return updated, nil
+			},
+		},
+		mcp.Tool{
+			Name:        "agents_diag_task_delete",
+			Description: "删除指定的定时诊断任务",
+			Scope:       apikey.ScopeAgentsWrite,
+			Group:       "agents",
+			GroupLabel:  "节点与测量",
+			InputSchema: objSchema(map[string]any{
+				"id": map[string]any{"type": "number", "description": "诊断任务 ID"},
+			}),
+			Call: func(ctx context.Context, k apikey.Key, args map[string]any) (any, error) {
+				id := int64(intArg(args, "id", 0))
+				if id <= 0 {
+					return nil, errors.New("valid diag task id is required")
+				}
+				dt, err := c.agents.GetDiagTask(ctx, id)
+				if err != nil {
+					return nil, err
+				}
+				if err := c.agents.DeleteDiagTask(ctx, id); err != nil {
+					return nil, err
+				}
+				_ = c.audit.Record(ctx, nil, auditEvent{Action: "agent_diag_task_deleted", Actor: "mcp:" + k.Name, Target: dt.Name})
+				return map[string]any{"deleted": true, "id": id, "name": dt.Name}, nil
 			},
 		},
 		mcp.Tool{

@@ -1,6 +1,10 @@
 package agent
 
-import "moshiro/backend/internal/metrics"
+import (
+	"strings"
+
+	"moshiro/backend/internal/metrics"
+)
 
 const (
 	StatePending  = "pending"
@@ -19,6 +23,8 @@ const (
 	ProtocolTLS     = "tls"
 	ProtocolQUIC    = "quic"
 	ProtocolTCPQUIC = "tcp_quic"
+	ProtocolTCPTLS  = "tcp_tls"
+	ProtocolTLSQUIC = "tls_quic"
 	ProtocolAll     = "all"
 
 	IPFamilyAuto = "auto"
@@ -95,9 +101,108 @@ func ProtocolOptions() []Option {
 	return []Option{
 		{Code: ProtocolTCPQUIC, Label: "TCP + QUIC"},
 		{Code: ProtocolAll, Label: "TCP + TLS + QUIC"},
+		{Code: ProtocolTCPTLS, Label: "TCP + TLS"},
+		{Code: ProtocolTLSQUIC, Label: "TLS + QUIC"},
 		{Code: ProtocolTCP, Label: "TCP"},
 		{Code: ProtocolQUIC, Label: "QUIC"},
 		{Code: ProtocolTLS, Label: "TLS"},
+	}
+}
+
+// TaskProtocols expands a task protocol code into its canonical ordered list of individual protocols.
+func TaskProtocols(code string) []string {
+	switch strings.ToLower(strings.TrimSpace(code)) {
+	case ProtocolTCP, "raw-tcp":
+		return []string{ProtocolTCP}
+	case ProtocolTLS:
+		return []string{ProtocolTLS}
+	case ProtocolQUIC, "raw-quic":
+		return []string{ProtocolQUIC}
+	case ProtocolTCPTLS, "tcp+tls":
+		return []string{ProtocolTCP, ProtocolTLS}
+	case ProtocolTLSQUIC, "tls+quic":
+		return []string{ProtocolTLS, ProtocolQUIC}
+	case ProtocolAll:
+		return []string{ProtocolTCP, ProtocolTLS, ProtocolQUIC}
+	case ProtocolTCPQUIC, "both", "":
+		return []string{ProtocolTCP, ProtocolQUIC}
+	default:
+		return []string{ProtocolTCP, ProtocolQUIC}
+	}
+}
+
+// ParseTaskProtocolInput validates a task protocol string or composite code (e.g. "tcp", "tcp_tls", "tcp+quic", "all").
+func ParseTaskProtocolInput(raw string) (string, bool) {
+	p := strings.ToLower(strings.TrimSpace(raw))
+	switch p {
+	case ProtocolTCP, "raw-tcp":
+		return ProtocolTCP, true
+	case ProtocolTLS:
+		return ProtocolTLS, true
+	case ProtocolQUIC, "raw-quic":
+		return ProtocolQUIC, true
+	case ProtocolTCPQUIC, "tcp+quic", "both":
+		return ProtocolTCPQUIC, true
+	case ProtocolTCPTLS, "tcp+tls":
+		return ProtocolTCPTLS, true
+	case ProtocolTLSQUIC, "tls+quic":
+		return ProtocolTLSQUIC, true
+	case ProtocolAll:
+		return ProtocolAll, true
+	}
+	// Also accept comma/plus separated combinations like "tcp,tls" or "quic+tls".
+	parts := strings.FieldsFunc(p, func(r rune) bool { return r == ',' || r == '+' || r == ' ' })
+	if len(parts) > 1 {
+		return EncodeTaskProtocols(parts)
+	}
+	return "", false
+}
+
+// EncodeTaskProtocols converts a list of protocol names (tcp/tls/quic or composite aliases)
+// into a canonical task protocol code. Returns ("", false) if empty or containing unknown items.
+func EncodeTaskProtocols(protos []string) (string, bool) {
+	var hasTCP, hasTLS, hasQUIC bool
+	for _, raw := range protos {
+		switch strings.ToLower(strings.TrimSpace(raw)) {
+		case ProtocolTCP, "raw-tcp":
+			hasTCP = true
+		case ProtocolTLS:
+			hasTLS = true
+		case ProtocolQUIC, "raw-quic":
+			hasQUIC = true
+		case ProtocolTCPQUIC, "tcp+quic", "both":
+			hasTCP, hasQUIC = true, true
+		case ProtocolTCPTLS, "tcp+tls":
+			hasTCP, hasTLS = true, true
+		case ProtocolTLSQUIC, "tls+quic":
+			hasTLS, hasQUIC = true, true
+		case ProtocolAll:
+			hasTCP, hasTLS, hasQUIC = true, true, true
+		default:
+			return "", false
+		}
+	}
+	return encodeProtocolFlags(hasTCP, hasTLS, hasQUIC)
+}
+
+func encodeProtocolFlags(hasTCP, hasTLS, hasQUIC bool) (string, bool) {
+	switch {
+	case hasTCP && hasTLS && hasQUIC:
+		return ProtocolAll, true
+	case hasTCP && hasQUIC:
+		return ProtocolTCPQUIC, true
+	case hasTCP && hasTLS:
+		return ProtocolTCPTLS, true
+	case hasTLS && hasQUIC:
+		return ProtocolTLSQUIC, true
+	case hasTCP:
+		return ProtocolTCP, true
+	case hasTLS:
+		return ProtocolTLS, true
+	case hasQUIC:
+		return ProtocolQUIC, true
+	default:
+		return "", false
 	}
 }
 
@@ -924,31 +1029,32 @@ type PublicProbeLightTick struct {
 
 // Task represents a dual-track (high-frequency small-packet + periodic bulk) mutual task between two Agents.
 type Task struct {
-	ID                int64  `json:"id"`
-	Name              string `json:"name"`
-	SourceAgentID     int64  `json:"source_agent_id"`
-	SourceAgentName   string `json:"source_agent_name"`
-	TargetAgentID     int64  `json:"target_agent_id"`
-	TargetAgentName   string `json:"target_agent_name"`
-	Protocol          string `json:"protocol"`
-	ProtocolLabel     string `json:"protocol_label"`
-	IPFamily          string `json:"ip_family"`
-	Bidirectional     bool   `json:"bidirectional"`
-	LightEnabled      bool   `json:"light_enabled"`
-	LightIntervalSec  int    `json:"light_interval_sec"`
-	LightPayloadBytes int    `json:"light_payload_bytes"`
-	BulkEnabled       bool   `json:"bulk_enabled"`
-	IntervalSec       int    `json:"interval_sec"`
-	DurationSec       int    `json:"duration_sec"`
-	MaxBytesMB        int    `json:"max_bytes_mb"`
-	TaskToken         string `json:"-"`
-	Enabled           bool   `json:"enabled"`
-	Status            string `json:"status"`
-	StatusLabel       string `json:"status_label"`
-	StatusTone        string `json:"status_tone"`
-	LastRunAt         string `json:"last_run_at,omitempty"`
-	CreatedAt         string `json:"created_at"`
-	UpdatedAt         string `json:"updated_at"`
+	ID                int64    `json:"id"`
+	Name              string   `json:"name"`
+	SourceAgentID     int64    `json:"source_agent_id"`
+	SourceAgentName   string   `json:"source_agent_name"`
+	TargetAgentID     int64    `json:"target_agent_id"`
+	TargetAgentName   string   `json:"target_agent_name"`
+	Protocol          string   `json:"protocol"`
+	ProtocolLabel     string   `json:"protocol_label"`
+	Protocols         []string `json:"protocols"`
+	IPFamily          string   `json:"ip_family"`
+	Bidirectional     bool     `json:"bidirectional"`
+	LightEnabled      bool     `json:"light_enabled"`
+	LightIntervalSec  int      `json:"light_interval_sec"`
+	LightPayloadBytes int      `json:"light_payload_bytes"`
+	BulkEnabled       bool     `json:"bulk_enabled"`
+	IntervalSec       int      `json:"interval_sec"`
+	DurationSec       int      `json:"duration_sec"`
+	MaxBytesMB        int      `json:"max_bytes_mb"`
+	TaskToken         string   `json:"-"`
+	Enabled           bool     `json:"enabled"`
+	Status            string   `json:"status"`
+	StatusLabel       string   `json:"status_label"`
+	StatusTone        string   `json:"status_tone"`
+	LastRunAt         string   `json:"last_run_at,omitempty"`
+	CreatedAt         string   `json:"created_at"`
+	UpdatedAt         string   `json:"updated_at"`
 }
 
 type TaskListView struct {

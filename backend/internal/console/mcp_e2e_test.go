@@ -237,3 +237,149 @@ func TestMCPEndToEndReadWriteAndScopes(t *testing.T) {
 		t.Fatalf("unexpected migrate_run dry_run response: %s", mcpToolText(t, resp))
 	}
 }
+
+func TestMCPTaskGranularProtocolAndDiagTaskUpdate(t *testing.T) {
+	dir := t.TempDir()
+	c, err := Open(filepath.Join(dir, "moshiro.db"), false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+
+	ctx := context.Background()
+	nodeA, err := c.agents.CreateNode(ctx, "http://127.0.0.1:8080", agent.CreateNodeInput{Name: "sz-meg"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	nodeB, err := c.agents.CreateNode(ctx, "http://127.0.0.1:8080", agent.CreateNodeInput{Name: "hk-yunyoo"})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	key, err := c.apikeys.Create(ctx, "admin", apikey.CreateInput{
+		Name:   "agents-rw",
+		Scopes: []string{apikey.ScopeAgentsRead, apikey.ScopeAgentsWrite},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	mux := http.NewServeMux()
+	c.Mount(mux)
+
+	// 1. Create task via MCP with protocol=all.
+	resp, code := callMCPRPC(t, mux, key.SecretKey, "tools/call", map[string]any{
+		"name": "agents_task_create",
+		"arguments": map[string]any{
+			"name":               "sz-meg -> hk-yunyoo",
+			"source_agent_id":    nodeA.Node.ID,
+			"target_agent_id":    nodeB.Node.ID,
+			"protocol":           "all",
+			"light_interval_sec": 2,
+		},
+	})
+	if code != 200 {
+		t.Fatalf("unexpected status %d", code)
+	}
+	var created agent.Task
+	if err := json.Unmarshal([]byte(mcpToolText(t, resp)), &created); err != nil {
+		t.Fatalf("unmarshal created task: %v", err)
+	}
+	if created.Protocol != agent.ProtocolAll || created.LightIntervalSec != 2 {
+		t.Fatalf("unexpected created task: %+v", created)
+	}
+
+	// 2. Disable QUIC individually via quic_enabled=false -> tcp_tls.
+	resp, _ = callMCPRPC(t, mux, key.SecretKey, "tools/call", map[string]any{
+		"name": "agents_task_update",
+		"arguments": map[string]any{
+			"id":           created.ID,
+			"quic_enabled": false,
+		},
+	})
+	var updated agent.Task
+	if err := json.Unmarshal([]byte(mcpToolText(t, resp)), &updated); err != nil {
+		t.Fatalf("unmarshal updated task: %v", err)
+	}
+	if updated.Protocol != agent.ProtocolTCPTLS || strings.Join(updated.Protocols, ",") != "tcp,tls" {
+		t.Fatalf("expected tcp_tls after quic_enabled=false, got %+v", updated)
+	}
+
+	// 3. Disable TCP individually via tcp_enabled=false & re-enable QUIC via enable_protocols -> tls_quic.
+	resp, _ = callMCPRPC(t, mux, key.SecretKey, "tools/call", map[string]any{
+		"name": "agents_task_update",
+		"arguments": map[string]any{
+			"id":               created.ID,
+			"tcp_enabled":      false,
+			"enable_protocols": []string{"quic"},
+		},
+	})
+	if err := json.Unmarshal([]byte(mcpToolText(t, resp)), &updated); err != nil {
+		t.Fatalf("unmarshal updated task 2: %v", err)
+	}
+	if updated.Protocol != agent.ProtocolTLSQUIC || strings.Join(updated.Protocols, ",") != "tls,quic" {
+		t.Fatalf("expected tls_quic, got %+v", updated)
+	}
+
+	// 4. Filter agents_tasks_list by node_name.
+	resp, _ = callMCPRPC(t, mux, key.SecretKey, "tools/call", map[string]any{
+		"name":      "agents_tasks_list",
+		"arguments": map[string]any{"node_name": "hk-yunyoo"},
+	})
+	if txt := mcpToolText(t, resp); !strings.Contains(txt, "tls_quic") || !strings.Contains(txt, "sz-meg") {
+		t.Fatalf("expected filtered task list to contain tls_quic task, got %s", txt)
+	}
+
+	// 5. Reject disabling all remaining protocols with isError=true.
+	resp, _ = callMCPRPC(t, mux, key.SecretKey, "tools/call", map[string]any{
+		"name": "agents_task_update",
+		"arguments": map[string]any{
+			"id":                created.ID,
+			"disable_protocols": []string{"tls", "quic"},
+		},
+	})
+	if res := resp["result"].(map[string]any); res["isError"] != true {
+		t.Fatalf("expected isError=true when all protocols disabled, got %+v", resp)
+	}
+
+	// 6. Create, update, and delete a diag task via MCP.
+	resp, _ = callMCPRPC(t, mux, key.SecretKey, "tools/call", map[string]any{
+		"name": "agents_diag_task_create",
+		"arguments": map[string]any{
+			"name":         "ping-hk",
+			"agent_id":     nodeA.Node.ID,
+			"kind":         "ping",
+			"target":       "1.1.1.1",
+			"interval_sec": 300,
+			"protocol":     "icmp",
+		},
+	})
+	var dt agent.DiagTask
+	if err := json.Unmarshal([]byte(mcpToolText(t, resp)), &dt); err != nil {
+		t.Fatalf("unmarshal diag task: %v", err)
+	}
+
+	resp, _ = callMCPRPC(t, mux, key.SecretKey, "tools/call", map[string]any{
+		"name": "agents_diag_task_update",
+		"arguments": map[string]any{
+			"id":           dt.ID,
+			"protocol":     "tcp",
+			"port":         443,
+			"interval_sec": 120,
+		},
+	})
+	if err := json.Unmarshal([]byte(mcpToolText(t, resp)), &dt); err != nil {
+		t.Fatalf("unmarshal updated diag task: %v", err)
+	}
+	if dt.Params.Protocol != "tcp" || dt.Params.Port != 443 || dt.IntervalSec != 120 {
+		t.Fatalf("unexpected updated diag task: %+v", dt)
+	}
+
+	resp, _ = callMCPRPC(t, mux, key.SecretKey, "tools/call", map[string]any{
+		"name":      "agents_diag_task_delete",
+		"arguments": map[string]any{"id": dt.ID},
+	})
+	if !strings.Contains(mcpToolText(t, resp), `"deleted":true`) {
+		t.Fatalf("unexpected diag task delete response: %s", mcpToolText(t, resp))
+	}
+}

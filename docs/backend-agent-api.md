@@ -148,5 +148,5 @@
 
 - **状态 `state`**：`pending` / `online` / `degraded` / `offline` / `updating` / `disabled`
 - **工作态 `work_state`**：`idle` / `probing` / `updating` / `paused`
-- **协议 `protocol`**：`tcp` / `tls` / `quic` / `tcp_quic` / `all`
+- **协议 `protocol`**：`tcp` / `tls` / `quic` / `tcp_quic` / `tcp_tls` / `tls_quic` / `all`
 - **地址族 `ip_family`**：`auto` / `ipv4` / `ipv6` / `dual`
