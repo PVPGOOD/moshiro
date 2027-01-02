@@ -120,7 +120,7 @@ jobs:
           fi
 
   go:
-    name: Go (Linux x64)
+    name: Go CI
     needs: [changes]
     if: needs.changes.outputs.go == 'true'
     runs-on: ubuntu-latest
