@@ -40,7 +40,7 @@ type DB struct {
 	refreshMu     sync.Mutex
 	demand        chan struct{}
 	lazy          sync.Once
-	asns          map[string]ASNMeta
+	asns          *sql.DB
 	ipmap         *sql.DB
 	ipmapAPI      string
 	ipmapCache    map[netip.Addr]ipmapCacheEntry
@@ -91,7 +91,6 @@ func (d *DB) openCached() {
 		d.loadDBIPFromDisk()
 		d.loadGeoLiteFromDisk()
 		d.loadMergedIPFromDisk()
-		d.loadASNCatalogFromDisk()
 	})
 }
 
@@ -181,10 +180,10 @@ func (d *DB) shouldRefreshNow() bool {
 }
 
 func (d *DB) Refresh(ctx context.Context) error {
-	return d.downloadIndex(ctx, false, d.url, maxDownloadBytes)
+	return d.downloadIndex(ctx, ranges, d.url, maxDownloadBytes)
 }
 
-func (d *DB) LoadTSV(r io.Reader) error { return d.buildIndex(context.Background(), false, r, "", "") }
+func (d *DB) LoadTSV(r io.Reader) error { return d.buildIndex(context.Background(), ranges, r, "", "") }
 
 func scanRanges(r io.Reader, put func(...any) error) error {
 	sc := bufio.NewScanner(r)

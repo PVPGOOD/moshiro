@@ -2,6 +2,8 @@ package metrics
 
 import (
 	"context"
+	"database/sql"
+	"errors"
 	"sort"
 )
 
@@ -11,11 +13,11 @@ func (s *Store) SealMinutelyTelemetry(ctx context.Context, cutoffTS int64) (chun
 	if s == nil {
 		return 0, 0, nil
 	}
-	type pair struct {
-		nodeID int64
-		dayTS  int64
-	}
-	rows, err := s.db.QueryContext(ctx, `
+	return s.sealDays(ctx, cutoffTS, "SELECT node_id,bucket_ts FROM node_telemetry_minutely WHERE (node_id,bucket_ts) >= (?,?) AND bucket_ts < ? ORDER BY node_id,bucket_ts LIMIT 1", sealTelemetryDay)
+}
+
+func sealTelemetryDay(ctx context.Context, tx *sql.Tx, node, day, until int64) (int, error) {
+	rows, err := tx.QueryContext(ctx, `
 		SELECT node_id, bucket_ts, sample_count,
 		       cpu_sum, cpu_min, cpu_max,
 		       cpu_freq_sum, cpu_freq_min, cpu_freq_max,
@@ -24,13 +26,13 @@ func (s *Store) SealMinutelyTelemetry(ctx context.Context, cutoffTS int64) (chun
 		       proc_sum, proc_max,
 		       net_rx_sum, net_rx_max, net_tx_sum, net_tx_max
 		FROM node_telemetry_minutely
-		WHERE bucket_ts < ?
-		ORDER BY node_id ASC, bucket_ts ASC
-	`, cutoffTS)
+		WHERE node_id=? AND bucket_ts >= ? AND bucket_ts < ?
+		ORDER BY bucket_ts ASC
+	`, node, day, until)
 	if err != nil {
-		return 0, 0, err
+		return 0, err
 	}
-	grouped := make(map[pair][]MinuteRow)
+	var incoming []MinuteRow
 	for rows.Next() {
 		var nodeID, bTS, count, procSum, procMax int64
 		var cpuSum, cpuMin, cpuMax, freqSum, freqMin, freqMax float64
@@ -44,13 +46,12 @@ func (s *Store) SealMinutelyTelemetry(ctx context.Context, cutoffTS int64) (chun
 			&procSum, &procMax,
 			&rxSum, &rxMax, &txSum, &txMax); err != nil {
 			rows.Close()
-			return 0, 0, err
+			return 0, err
 		}
 		if count <= 0 {
 			count = 1
 		}
-		k := pair{nodeID: nodeID, dayTS: truncateDay(bTS)}
-		grouped[k] = append(grouped[k], MinuteRow{
+		incoming = append(incoming, MinuteRow{
 			BucketTS:    bTS,
 			SampleCount: count,
 			CPUAvgX10:   floatToX10(cpuSum / float64(count)),
@@ -75,62 +76,54 @@ func (s *Store) SealMinutelyTelemetry(ctx context.Context, cutoffTS int64) (chun
 	}
 	if err := rows.Err(); err != nil {
 		rows.Close()
-		return 0, 0, err
+		return 0, err
 	}
 	rows.Close()
 
-	for k, incoming := range grouped {
-		var existingBlob []byte
-		_ = s.db.QueryRowContext(ctx, `
+	var existingBlob []byte
+	err = tx.QueryRowContext(ctx, `
 			SELECT blob FROM telemetry_minutely_chunks WHERE node_id = ? AND chunk_ts = ?
-		`, k.nodeID, k.dayTS).Scan(&existingBlob)
+		`, node, day).Scan(&existingBlob)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return 0, err
+	}
 
-		merged := make(map[int64]MinuteRow, len(incoming))
-		if len(existingBlob) > 0 {
-			if prev, derr := DecodeTelemetryChunk(existingBlob); derr == nil {
-				for _, r := range prev {
-					merged[r.BucketTS] = r
-				}
+	merged := make(map[int64]MinuteRow, len(incoming))
+	if err == nil {
+		if prev, derr := DecodeTelemetryChunk(existingBlob); derr != nil {
+			return 0, derr
+		} else {
+			for _, r := range prev {
+				merged[r.BucketTS] = r
 			}
 		}
-		for _, r := range incoming {
-			merged[r.BucketTS] = r
-		}
-		all := make([]MinuteRow, 0, len(merged))
-		for _, r := range merged {
-			all = append(all, r)
-		}
-		sort.Slice(all, func(i, j int) bool { return all[i].BucketTS < all[j].BucketTS })
+	}
+	for _, r := range incoming {
+		merged[r.BucketTS] = r
+	}
+	all := make([]MinuteRow, 0, len(merged))
+	for _, r := range merged {
+		all = append(all, r)
+	}
+	sort.Slice(all, func(i, j int) bool { return all[i].BucketTS < all[j].BucketTS })
 
-		blob, codec, cerr := EncodeTelemetryChunk(all)
-		if cerr != nil {
-			return chunksWritten, rowsSealed, cerr
-		}
+	blob, codec, cerr := EncodeTelemetryChunk(all)
+	if cerr != nil {
+		return 0, cerr
+	}
 
-		tx, terr := s.db.BeginTx(ctx, nil)
-		if terr != nil {
-			return chunksWritten, rowsSealed, terr
-		}
-		if _, err := tx.ExecContext(ctx, `
+	if _, err := tx.ExecContext(ctx, `
 			INSERT OR REPLACE INTO telemetry_minutely_chunks (node_id, chunk_ts, count, codec, raw_bytes, blob)
 			VALUES (?, ?, ?, ?, ?, ?)
-		`, k.nodeID, k.dayTS, len(all), codec, len(blob), blob); err != nil {
-			_ = tx.Rollback()
-			return chunksWritten, rowsSealed, err
-		}
-		if _, err := tx.ExecContext(ctx, `
-			DELETE FROM node_telemetry_minutely WHERE node_id = ? AND bucket_ts >= ? AND bucket_ts < ? AND bucket_ts < ?
-		`, k.nodeID, k.dayTS, k.dayTS+DaySeconds, cutoffTS); err != nil {
-			_ = tx.Rollback()
-			return chunksWritten, rowsSealed, err
-		}
-		if err := tx.Commit(); err != nil {
-			return chunksWritten, rowsSealed, err
-		}
-		chunksWritten++
-		rowsSealed += len(incoming)
+		`, node, day, len(all), codec, len(blob), blob); err != nil {
+		return 0, err
 	}
-	return chunksWritten, rowsSealed, nil
+	if _, err := tx.ExecContext(ctx, `
+			DELETE FROM node_telemetry_minutely WHERE node_id = ? AND bucket_ts >= ? AND bucket_ts < ?
+		`, node, day, until); err != nil {
+		return 0, err
+	}
+	return len(incoming), nil
 }
 
 // DeleteTelemetryRange removes telemetry points across raw, hot minutely, chunked minutely, and hourly stores.

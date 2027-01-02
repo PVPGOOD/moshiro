@@ -18,12 +18,16 @@ import (
 
 const rangeFile = "ip2asn-combined.tsv.gz"
 
-func (d *DB) indexPath(region bool) string {
-	name := rangeFile
-	if region {
-		name = ipmapFile
-	}
-	return filepath.Join(d.cacheDir, name)
+type indexKind int
+
+const (
+	ranges indexKind = iota
+	regions
+	catalog
+)
+
+func (d *DB) indexPath(k indexKind) string {
+	return filepath.Join(d.cacheDir, [...]string{rangeFile, ipmapFile, asnCatalogFile}[k])
 }
 
 func indexDB(path string) (*sql.DB, error) {
@@ -39,16 +43,19 @@ func indexDB(path string) (*sql.DB, error) {
 	return db, nil
 }
 
-func (d *DB) indexSlot(region bool) **sql.DB {
-	if region {
+func (d *DB) indexSlot(sourceKind indexKind) **sql.DB {
+	if sourceKind == regions {
 		return &d.ipmap
+	}
+	if sourceKind == catalog {
+		return &d.asns
 	}
 	return &d.tbl
 }
 
 func (d *DB) openExisting() {
-	for _, region := range []bool{false, true} {
-		path := d.indexPath(region)
+	for _, sourceKind := range []indexKind{ranges, regions, catalog} {
+		path := d.indexPath(sourceKind)
 		src, err := os.Stat(path)
 		if err != nil {
 			continue
@@ -61,17 +68,14 @@ func (d *DB) openExisting() {
 		if err != nil {
 			continue
 		}
-		name := "ranges"
-		if region {
-			name = "regions"
-		}
+		name := [...]string{"ranges", "regions", "catalog"}[sourceKind]
 		var one int
 		if db.QueryRow("SELECT 1 FROM "+name+" LIMIT 1").Scan(&one) != nil {
 			db.Close()
 			continue
 		}
 		d.mu.Lock()
-		slot := d.indexSlot(region)
+		slot := d.indexSlot(sourceKind)
 		if *slot == nil {
 			*slot = db
 		} else {
@@ -82,24 +86,24 @@ func (d *DB) openExisting() {
 }
 
 func (d *DB) buildMissing(ctx context.Context) {
-	for _, region := range []bool{false, true} {
+	for _, sourceKind := range []indexKind{ranges, regions, catalog} {
 		d.mu.RLock()
-		ready := *d.indexSlot(region) != nil
+		ready := *d.indexSlot(sourceKind) != nil
 		d.mu.RUnlock()
 		if ready || ctx.Err() != nil {
 			continue
 		}
-		path := d.indexPath(region)
+		path := d.indexPath(sourceKind)
 		if st, err := os.Stat(path); err != nil || time.Since(st.ModTime()) >= DefaultRefresh {
 			continue
 		}
-		if err := d.importFile(ctx, region, path); err != nil {
+		if err := d.importFile(ctx, sourceKind, path); err != nil {
 			d.log.Warn("IP index unavailable", "error", err)
 		}
 	}
 }
 
-func (d *DB) downloadIndex(ctx context.Context, region bool, url string, limit int64) error {
+func (d *DB) downloadIndex(ctx context.Context, sourceKind indexKind, url string, limit int64) error {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
 		return err
@@ -134,18 +138,20 @@ func (d *DB) downloadIndex(ctx context.Context, region bool, url string, limit i
 	if n > limit {
 		return errors.New("IP database exceeds download limit")
 	}
-	return d.importFile(ctx, region, f.Name())
+	return d.importFile(ctx, sourceKind, f.Name())
 }
 
-func (d *DB) importFile(ctx context.Context, region bool, path string) error {
+func (d *DB) importFile(ctx context.Context, sourceKind indexKind, path string) error {
 	f, err := os.Open(path)
 	if err != nil {
 		return err
 	}
 	defer f.Close()
 	var r io.Reader
-	if region {
+	if sourceKind == regions {
 		r = bzip2.NewReader(f)
+	} else if sourceKind == catalog {
+		r = f
 	} else {
 		gz, err := gzip.NewReader(f)
 		if err != nil {
@@ -156,9 +162,9 @@ func (d *DB) importFile(ctx context.Context, region bool, path string) error {
 	}
 	target := ""
 	if d.cacheDir != "" {
-		target = d.indexPath(region)
+		target = d.indexPath(sourceKind)
 	}
-	return d.buildIndex(ctx, region, &indexReader{ctx: ctx, r: r, file: f}, path, target)
+	return d.buildIndex(ctx, sourceKind, &indexReader{ctx: ctx, r: r, file: f}, path, target)
 }
 
 // Bound decompression and release the input before replacing it on Windows.
@@ -185,7 +191,7 @@ func (r *indexReader) Read(p []byte) (int, error) {
 }
 
 // Build in a disposable database. Readers keep the previous generation until commit.
-func (d *DB) buildIndex(ctx context.Context, region bool, r io.Reader, source, target string) error {
+func (d *DB) buildIndex(ctx context.Context, sourceKind indexKind, r io.Reader, source, target string) error {
 	path := ":memory:"
 	if target != "" {
 		f, err := os.CreateTemp(d.cacheDir, ".ip-index-*")
@@ -210,10 +216,14 @@ func (d *DB) buildIndex(ctx context.Context, region bool, r io.Reader, source, t
 	schema := "CREATE TABLE ranges(family INTEGER,first BLOB,last BLOB,asn TEXT,country TEXT,org TEXT,PRIMARY KEY(family,first)) WITHOUT ROWID"
 	insert := "INSERT OR REPLACE INTO ranges VALUES(length(?1),?1,?2,?3,?4,?5)"
 	scan := scanRanges
-	if region {
+	if sourceKind == regions {
 		schema = "CREATE TABLE regions(ip BLOB PRIMARY KEY,score REAL,country TEXT,cc TEXT,province TEXT,city TEXT) WITHOUT ROWID"
 		insert = "INSERT INTO regions VALUES(?,?,?,?,?,?) ON CONFLICT(ip) DO UPDATE SET score=excluded.score,country=excluded.country,cc=excluded.cc,province=excluded.province,city=excluded.city WHERE excluded.score>regions.score"
 		scan = scanRegions
+	} else if sourceKind == catalog {
+		schema = "CREATE TABLE catalog(asn TEXT PRIMARY KEY,name TEXT,class TEXT,cc TEXT) WITHOUT ROWID"
+		insert = "INSERT OR REPLACE INTO catalog VALUES(?,?,?,?)"
+		scan = scanCatalog
 	}
 	if _, err = db.Exec("PRAGMA journal_mode=OFF; PRAGMA synchronous=OFF; " + schema); err != nil {
 		return err
@@ -252,6 +262,9 @@ func (d *DB) buildIndex(ctx context.Context, region bool, r io.Reader, source, t
 	if err != nil {
 		return err
 	}
+	if sourceKind == catalog && source != target && rows < 1000 {
+		return errors.New("incomplete ASN catalog")
+	}
 	if rows == 0 {
 		return errors.New("empty IP index")
 	}
@@ -273,7 +286,7 @@ func (d *DB) buildIndex(ctx context.Context, region bool, r io.Reader, source, t
 	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	slot := d.indexSlot(region)
+	slot := d.indexSlot(sourceKind)
 	if *slot != nil {
 		(*slot).Close()
 		*slot = nil

@@ -39,7 +39,7 @@ type LookupResult struct {
 
 // LookupTargets resolves domains via DNS first, then concurrently enriches all IPs using upstream sources.
 func (d *DB) LookupTargets(ctx context.Context, rawTargets []string) []LookupResult {
-	seen := make(map[string]struct{}, len(rawTargets))
+	seen := make(map[string]struct{}, min(len(rawTargets), maxLookupTargets))
 	var targets []string
 	for _, t := range rawTargets {
 		s := strings.TrimSpace(t)
@@ -74,10 +74,12 @@ func (d *DB) LookupTargets(ctx context.Context, rawTargets []string) []LookupRes
 	for _, target := range targets {
 		if addr, err := netip.ParseAddr(target); err == nil {
 			ip := addr.Unmap().String()
+			mu.Lock()
 			resolved = append(resolved, resolvedItem{query: target, ip: ip})
 			if !isNonGlobalAddr(addr.Unmap()) {
 				publicIPs = append(publicIPs, ip)
 			}
+			mu.Unlock()
 			continue
 		}
 		wg.Add(1)

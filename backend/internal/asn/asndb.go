@@ -3,9 +3,7 @@ package asn
 import (
 	"context"
 	"encoding/csv"
-	"fmt"
 	"io"
-	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -26,19 +24,6 @@ type ASNMeta struct {
 	CC    string
 }
 
-func (d *DB) loadASNCatalogFromDisk() {
-	if d.cacheDir == "" {
-		return
-	}
-	p := filepath.Join(d.cacheDir, asnCatalogFile)
-	if err := d.LoadASNCatalogFile(p); err == nil {
-		d.mu.RLock()
-		n := len(d.asns)
-		d.mu.RUnlock()
-		d.log.Info("loaded cached bgp.tools asn catalog", "entries", n)
-	}
-}
-
 func (d *DB) refreshASNCatalogIfNeeded(ctx context.Context) {
 	if d.cacheDir == "" {
 		return
@@ -52,84 +37,20 @@ func (d *DB) refreshASNCatalogIfNeeded(ctx context.Context) {
 	}
 }
 
-// RefreshASNCatalog downloads https://bgp.tools/asns.csv, atomically caches it in cacheDir, and swaps it into memory.
 func (d *DB) RefreshASNCatalog(ctx context.Context) error {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, asnCatalogDefaultURL, nil)
-	if err != nil {
-		return err
-	}
-	req.Header.Set("User-Agent", defaultHTTPUserAgent)
-	resp, err := d.client.Do(req)
-	if err != nil {
-		return err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("unexpected HTTP %d from %s", resp.StatusCode, asnCatalogDefaultURL)
-	}
-	data, err := io.ReadAll(io.LimitReader(resp.Body, maxASNCatalogBytes))
-	if err != nil {
-		return err
-	}
-	parsed, err := parseASNCatalogCSV(strings.NewReader(string(data)))
-	if err != nil {
-		return err
-	}
-	if len(parsed) < 1000 {
-		return fmt.Errorf("bgp.tools asn catalog too small: %d entries", len(parsed))
-	}
-	if d.cacheDir != "" {
-		if err := os.MkdirAll(d.cacheDir, 0o700); err == nil {
-			target := filepath.Join(d.cacheDir, asnCatalogFile)
-			tmp := target + ".tmp"
-			if writeErr := os.WriteFile(tmp, data, 0o600); writeErr == nil {
-				_ = os.Rename(tmp, target)
-			}
-		}
-	}
-	d.mu.Lock()
-	d.asns = parsed
-	d.mu.Unlock()
-	d.log.Info("refreshed bgp.tools asn catalog", "bytes", len(data), "entries", len(parsed))
-	return nil
+	return d.downloadIndex(ctx, catalog, asnCatalogDefaultURL, maxASNCatalogBytes)
 }
 
-// LoadASNCatalogFile loads a local bgp.tools asns.csv file into memory.
-func (d *DB) LoadASNCatalogFile(path string) error {
-	f, err := os.Open(path)
-	if err != nil {
-		return err
-	}
-	defer f.Close()
-	parsed, err := parseASNCatalogCSV(f)
-	if err != nil {
-		return err
-	}
-	d.mu.Lock()
-	d.asns = parsed
-	d.mu.Unlock()
-	return nil
-}
-
-// LoadASNCatalogCSV parses raw bgp.tools asns.csv data (useful for tests).
 func (d *DB) LoadASNCatalogCSV(r io.Reader) error {
-	parsed, err := parseASNCatalogCSV(r)
-	if err != nil {
-		return err
-	}
-	d.mu.Lock()
-	d.asns = parsed
-	d.mu.Unlock()
-	return nil
+	return d.buildIndex(context.Background(), catalog, r, "", "")
 }
 
 // bgp.tools/asns.csv columns: asn,name,class,cc
-func parseASNCatalogCSV(r io.Reader) (map[string]ASNMeta, error) {
+func scanCatalog(r io.Reader, put func(...any) error) error {
 	cr := csv.NewReader(r)
 	cr.FieldsPerRecord = -1
 	cr.ReuseRecord = true
 
-	out := make(map[string]ASNMeta, 130_000)
 	first := true
 	for {
 		rec, err := cr.Read()
@@ -137,7 +58,7 @@ func parseASNCatalogCSV(r io.Reader) (map[string]ASNMeta, error) {
 			break
 		}
 		if err != nil {
-			return nil, err
+			return err
 		}
 		if first {
 			first = false
@@ -167,9 +88,11 @@ func parseASNCatalogCSV(r io.Reader) (map[string]ASNMeta, error) {
 		if name == "" && class == "" {
 			continue
 		}
-		out[asn] = ASNMeta{Name: name, Class: class, CC: cc}
+		if err := put(asn, name, class, cc); err != nil {
+			return err
+		}
 	}
-	return out, nil
+	return nil
 }
 
 // LookupASNMeta returns the upstream operator name, network class (e.g. T1, Carrier, Content), and registered country for an ASN.
@@ -183,7 +106,11 @@ func (d *DB) LookupASNMeta(rawASN string) (ASNMeta, bool) {
 	}
 	d.activate()
 	d.mu.RLock()
-	meta, ok := d.asns[asn]
-	d.mu.RUnlock()
-	return meta, ok
+	defer d.mu.RUnlock()
+	if d.asns == nil {
+		return ASNMeta{}, false
+	}
+	var meta ASNMeta
+	err := d.asns.QueryRow("SELECT name,class,cc FROM catalog WHERE asn=?", asn).Scan(&meta.Name, &meta.Class, &meta.CC)
+	return meta, err == nil
 }

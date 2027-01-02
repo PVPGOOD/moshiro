@@ -48,8 +48,13 @@ func compressPayload(raw []byte, codec uint8) ([]byte, error) {
 	return buf.Bytes(), nil
 }
 
+const maxChunkBytes = 32 << 20
+
 func decompressPayload(data []byte, codec uint8) ([]byte, error) {
 	if codec == CodecRaw {
+		if len(data) > maxChunkBytes {
+			return nil, ErrCorruptChunk
+		}
 		return data, nil
 	}
 	if codec != CodecZlib {
@@ -60,10 +65,17 @@ func decompressPayload(data []byte, codec uint8) ([]byte, error) {
 		return nil, err
 	}
 	defer zr.Close()
-	return io.ReadAll(io.LimitReader(zr, 32<<20))
+	raw, err := io.ReadAll(io.LimitReader(zr, maxChunkBytes+1))
+	if len(raw) > maxChunkBytes {
+		return nil, ErrCorruptChunk
+	}
+	return raw, err
 }
 
 func wrapChunk(magic [3]byte, rawBytes []byte) ([]byte, uint8, error) {
+	if len(rawBytes) > maxChunkBytes {
+		return nil, 0, ErrCorruptChunk
+	}
 	compressed, err := compressPayload(rawBytes, CodecZlib)
 	if err != nil {
 		return nil, 0, err

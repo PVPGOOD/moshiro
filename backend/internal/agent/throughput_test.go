@@ -134,3 +134,24 @@ func TestReportTimeout(t *testing.T) {
 		}
 	}
 }
+
+func TestDueDiagIDs(t *testing.T) {
+	ctx := context.Background()
+	svc := New(openTestDB(t))
+	created, err := svc.CreateNode(ctx, "https://example.com", CreateNodeInput{Name: "test", Protocols: []string{"tcp"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC().Truncate(time.Second)
+	_, err = svc.db.ExecContext(ctx, `INSERT INTO agent_diag_tasks(id,name,agent_id,kind,last_run_at,enabled,interval_sec) VALUES
+ (1,'new',?1,'dns','',1,60),(2,'disabled',?1,'dns','',0,60),(3,'recent',?1,'dns',?2,1,60),(4,'due',?1,'dns',?3,1,60)`, created.Node.ID, now.Format(time.RFC3339), now.Add(-time.Minute).Format(time.RFC3339))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for limit, want := range map[int]string{1: "[1]", 4: "[1 4]"} {
+		ids, err := svc.dueDiagIDs(ctx, now, limit)
+		if err != nil || fmt.Sprint(ids) != want {
+			t.Fatalf("ids=%v err=%v", ids, err)
+		}
+	}
+}

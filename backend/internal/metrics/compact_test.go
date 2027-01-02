@@ -196,3 +196,33 @@ func TestTrafficFootprintAndStoragePolicy(t *testing.T) {
 		t.Fatalf("expected new metrics.db to have auto_vacuum=INCREMENTAL(2), got %d", rep.AutoVacuum)
 	}
 }
+
+func TestArchiveFailureKeepsSourceAndContinues(t *testing.T) {
+	st, err := Open(filepath.Join(t.TempDir(), "metrics.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	ctx := context.Background()
+	now := time.Now().UTC()
+	ts := truncateDay(now.Unix()) - 4*DaySeconds
+	_, err = st.db.Exec(`INSERT INTO node_telemetry_minutely(node_id,bucket_ts) VALUES(1,?1),(1,?1+86400),(2,?1)`, ts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = st.db.Exec(`CREATE TRIGGER fail_archive BEFORE DELETE ON node_telemetry_minutely WHEN OLD.node_id=1 AND OLD.bucket_ts=(SELECT min(bucket_ts) FROM node_telemetry_minutely WHERE node_id=1) BEGIN SELECT RAISE(FAIL,'test'); END`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	st.Prune(ctx, now)
+	var hot, cold int
+	if err = st.db.QueryRow(`SELECT (SELECT count(*) FROM node_telemetry_minutely),(SELECT count(*) FROM telemetry_minutely_chunks)`).Scan(&hot, &cold); err != nil || hot != 1 || cold != 2 {
+		t.Fatalf("hot=%d cold=%d err=%v", hot, cold, err)
+	}
+	if _, err = st.db.Exec("DROP TRIGGER fail_archive"); err != nil {
+		t.Fatal(err)
+	}
+	if chunks, rows, err := st.SealMinutelyTelemetry(ctx, now.Unix()); err != nil || chunks != 1 || rows != 1 {
+		t.Fatalf("retry chunks=%d rows=%d err=%v", chunks, rows, err)
+	}
+}

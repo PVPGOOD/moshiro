@@ -146,7 +146,10 @@ func (d *DB) RemoveSourceFile(code string) error {
 			d.tbl = nil
 		}
 	case "bgp_asns":
-		d.asns = nil
+		if d.asns != nil {
+			d.asns.Close()
+			d.asns = nil
+		}
 	case "ripe_ipmap":
 		if d.ipmap != nil {
 			d.ipmap.Close()
@@ -165,7 +168,7 @@ func (d *DB) RemoveSourceFile(code string) error {
 	if toClose != nil {
 		toClose.close()
 	}
-	if code == "ip2asn" || code == "ripe_ipmap" {
+	if code == "ip2asn" || code == "ripe_ipmap" || code == "bgp_asns" {
 		if err := os.Remove(filepath.Join(d.cacheDir, fileName+".sqlite")); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return err
 		}

@@ -28,6 +28,10 @@ CREATE TABLE IF NOT EXISTS agent_diag_tasks (
 );
 CREATE INDEX IF NOT EXISTS idx_diag_tasks_agent ON agent_diag_tasks(agent_id);
 
+CREATE INDEX IF NOT EXISTS idx_diag_due ON agent_diag_tasks(
+    (COALESCE(unixepoch(last_run_at),0) + interval_sec), id
+) WHERE enabled = 1;
+
 CREATE TABLE IF NOT EXISTS agent_diag_results (
 	id INTEGER PRIMARY KEY AUTOINCREMENT,
 	request_id TEXT NOT NULL DEFAULT '',
@@ -380,25 +384,23 @@ func (s *Service) DeleteDiagTask(ctx context.Context, id int64) error {
 	return nil
 }
 
-func (s *Service) ListDueDiagTasks(ctx context.Context, now time.Time) ([]DiagTask, error) {
-	view, err := s.ListDiagTasks(ctx)
+func (s *Service) dueDiagIDs(ctx context.Context, now time.Time, limit int) ([]int64, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT id FROM agent_diag_tasks
+ WHERE enabled = 1 AND COALESCE(unixepoch(last_run_at),0) + interval_sec <= ?
+ ORDER BY COALESCE(unixepoch(last_run_at),0) + interval_sec, id LIMIT ?`, now.Unix(), limit)
 	if err != nil {
 		return nil, err
 	}
-	var due []DiagTask
-	for _, t := range view.Items {
-		if !t.Enabled {
-			continue
+	defer rows.Close()
+	var ids []int64
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
 		}
-		if t.LastRunAt == "" {
-			due = append(due, t)
-			continue
-		}
-		if last, err := time.Parse(time.RFC3339, t.LastRunAt); err != nil || now.Sub(last) >= time.Duration(t.IntervalSec)*time.Second {
-			due = append(due, t)
-		}
+		ids = append(ids, id)
 	}
-	return due, nil
+	return ids, rows.Err()
 }
 
 func (s *Service) TouchDiagTaskRun(ctx context.Context, id int64, now time.Time) {

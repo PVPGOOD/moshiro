@@ -574,6 +574,7 @@ func (h *Hub) ASNDB() *asn.DB {
 }
 
 func (h *Hub) StartScheduler(ctx context.Context) {
+	slots := make(chan struct{}, 4)
 	ticker := time.NewTicker(10 * time.Second)
 	defer ticker.Stop()
 	for {
@@ -584,13 +585,18 @@ func (h *Hub) StartScheduler(ctx context.Context) {
 			if h.svc.SweepExpiredUninstalls(ctx) > 0 {
 				h.notifyDisplay()
 			}
-			diagTasks, err := h.svc.ListDueDiagTasks(ctx, now.UTC())
+			available := cap(slots) - len(slots)
+			if available == 0 {
+				continue
+			}
+			ids, err := h.svc.dueDiagIDs(ctx, now, available)
 			if err != nil {
 				continue
 			}
-			for _, dt := range diagTasks {
-				dtID := dt.ID
+			for _, dtID := range ids {
+				slots <- struct{}{}
 				go func() {
+					defer func() { <-slots }()
 					runCtx, cancel := context.WithTimeout(ctx, 70*time.Second)
 					defer cancel()
 					_, _ = h.RunDiagTask(runCtx, dtID)

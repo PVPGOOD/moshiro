@@ -63,11 +63,11 @@ func (d *DB) refreshIPMapIfNeeded(ctx context.Context) {
 }
 
 func (d *DB) RefreshIPMap(ctx context.Context) error {
-	return d.downloadIndex(ctx, true, ipmapDefaultURL, maxIPMapDownload)
+	return d.downloadIndex(ctx, regions, ipmapDefaultURL, maxIPMapDownload)
 }
 
 func (d *DB) LoadIPMapCSV(r io.Reader) error {
-	return d.buildIndex(context.Background(), true, r, "", "")
+	return d.buildIndex(context.Background(), regions, r, "", "")
 }
 
 // RIPE IPmap CSV columns:
@@ -492,6 +492,10 @@ func (d *DB) Close() {
 	if d.ipmap != nil {
 		d.ipmap.Close()
 		d.ipmap = nil
+	}
+	if d.asns != nil {
+		d.asns.Close()
+		d.asns = nil
 	}
 	readers := []*mmdbReader{d.dbip, d.geoCity, d.geoASN, d.mergedIP}
 	d.dbip = nil

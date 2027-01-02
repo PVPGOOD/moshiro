@@ -157,6 +157,16 @@ func (r *mmdbReader) lookupMap(addr netip.Addr) (map[string]any, bool) {
 }
 
 func (r *mmdbReader) decode(off, base int64) (any, int64, error) {
+	// Share a budget across nested values, including repeated pointer targets.
+	budget := 1 << 20
+	return r.decodeValue(off, base, 0, &budget)
+}
+
+func (r *mmdbReader) decodeValue(off, base int64, depth int, budget *int) (any, int64, error) {
+	*budget -= 32
+	if depth >= 32 || *budget < 0 {
+		return nil, off, fmt.Errorf("mmdb record too complex")
+	}
 	var b1 [1]byte
 	if err := r.readBytes(off, b1[:]); err != nil {
 		return nil, off, err
@@ -195,7 +205,7 @@ func (r *mmdbReader) decode(off, base int64) (any, int64, error) {
 			ptr = int64(binary.BigEndian.Uint32(buf[:4]))
 			off += 4
 		}
-		v, _, err := r.decode(base+ptr, base)
+		v, _, err := r.decodeValue(base+ptr, base, depth+1, budget)
 		return v, off, err
 	}
 	if typ == 0 {
@@ -227,6 +237,14 @@ func (r *mmdbReader) decode(off, base int64) (any, int64, error) {
 		size = 65821 + int(sbuf[0])<<16 + int(sbuf[1])<<8 + int(sbuf[2])
 		off += 3
 	}
+	cost := size
+	if typ == 7 || typ == 11 {
+		cost *= 64
+	}
+	if cost > *budget {
+		return nil, off, fmt.Errorf("mmdb record too large")
+	}
+	*budget -= cost
 	switch typ {
 	case 2: // utf8_string
 		buf := make([]byte, size)
@@ -255,12 +273,12 @@ func (r *mmdbReader) decode(off, base int64) (any, int64, error) {
 	case 7: // map
 		m := make(map[string]any, size)
 		for i := 0; i < size; i++ {
-			k, next, err := r.decode(off, base)
+			k, next, err := r.decodeValue(off, base, depth+1, budget)
 			if err != nil {
 				return nil, off, err
 			}
 			off = next
-			val, next, err := r.decode(off, base)
+			val, next, err := r.decodeValue(off, base, depth+1, budget)
 			if err != nil {
 				return nil, off, err
 			}
@@ -273,7 +291,7 @@ func (r *mmdbReader) decode(off, base int64) (any, int64, error) {
 	case 11: // array
 		arr := make([]any, size)
 		for i := 0; i < size; i++ {
-			val, next, err := r.decode(off, base)
+			val, next, err := r.decodeValue(off, base, depth+1, budget)
 			if err != nil {
 				return nil, off, err
 			}

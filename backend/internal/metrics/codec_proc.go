@@ -6,6 +6,8 @@ import (
 	"math"
 )
 
+const maxProcEntries = 500000
+
 // ProcEntry is a single process observation inside a Top-K snapshot.
 type ProcEntry struct {
 	PID        int32   `json:"pid"`
@@ -67,6 +69,9 @@ func absDiffU64(a, b uint64) uint64 {
 // EncodeProcChunk compresses Top-K process snapshots using string dictionary interning,
 // steady-state repeat flags, delta timestamps, and zlib block compression.
 func EncodeProcChunk(snaps []ProcSnapshot) ([]byte, uint8, error) {
+	if len(snaps) > 200000 {
+		return nil, 0, ErrCorruptChunk
+	}
 	dictMap := make(map[string]uint64)
 	dictList := make([]string, 0, 64)
 	intern := func(s string) uint64 {
@@ -78,9 +83,17 @@ func EncodeProcChunk(snaps []ProcSnapshot) ([]byte, uint8, error) {
 		dictList = append(dictList, s)
 		return id
 	}
+	remaining := maxProcEntries
 	for _, sn := range snaps {
+		remaining -= len(sn.Entries)
+		if remaining < 0 || len(sn.Entries) > 2048 {
+			return nil, 0, ErrCorruptChunk
+		}
 		for _, e := range sn.Entries {
 			intern(e.Comm)
+			if len(e.Comm) > 4096 || len(dictList) > 100000 {
+				return nil, 0, ErrCorruptChunk
+			}
 		}
 	}
 
@@ -151,6 +164,7 @@ func DecodeProcChunk(data []byte) ([]ProcSnapshot, error) {
 	if err != nil || snapCountU > 200000 {
 		return nil, ErrCorruptChunk
 	}
+	remaining := maxProcEntries
 	snaps := make([]ProcSnapshot, int(snapCountU))
 	var prevTS int64
 	var prevEntries []ProcEntry
@@ -170,15 +184,20 @@ func DecodeProcChunk(data []byte) ([]ProcSnapshot, error) {
 			return nil, ErrCorruptChunk
 		}
 		if flag == 1 {
+			remaining -= len(prevEntries)
+			if remaining < 0 || i == 0 {
+				return nil, ErrCorruptChunk
+			}
 			copied := make([]ProcEntry, len(prevEntries))
 			copy(copied, prevEntries)
 			snaps[i].Entries = copied
 			continue
 		}
 		ec, err := readUvarint(r)
-		if err != nil || ec > 2048 {
+		if err != nil || flag != 0 || ec > 2048 || ec > uint64(remaining) {
 			return nil, ErrCorruptChunk
 		}
+		remaining -= int(ec)
 		entries := make([]ProcEntry, int(ec))
 		for j := range entries {
 			pid, err := readVarint(r)

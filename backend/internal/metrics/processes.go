@@ -2,7 +2,9 @@ package metrics
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
+	"errors"
 	"sort"
 	"strings"
 	"time"
@@ -43,92 +45,95 @@ func (s *Store) SealProcSnapshots(ctx context.Context, cutoffTS int64) (chunksWr
 	if s == nil {
 		return 0, 0, nil
 	}
-	type pair struct {
-		nodeID int64
-		dayTS  int64
-	}
-	rows, err := s.db.QueryContext(ctx, `
+	return s.sealDays(ctx, cutoffTS, "SELECT node_id,ts FROM proc_snapshot_hot WHERE (node_id,ts) >= (?,?) AND ts < ? ORDER BY node_id,ts LIMIT 1", sealProcDay)
+}
+
+func sealProcDay(ctx context.Context, tx *sql.Tx, node, day, until int64) (int, error) {
+	rows, err := tx.QueryContext(ctx, `
 		SELECT node_id, ts, entries_json
 		FROM proc_snapshot_hot
-		WHERE ts < ?
-		ORDER BY node_id ASC, ts ASC
-	`, cutoffTS)
+		WHERE node_id=? AND ts >= ? AND ts < ?
+		ORDER BY ts ASC
+	`, node, day, until)
 	if err != nil {
-		return 0, 0, err
+		return 0, err
 	}
-	grouped := make(map[pair][]ProcSnapshot)
+	var incoming []ProcSnapshot
+	var size, count int
 	for rows.Next() {
 		var nodeID, ts int64
 		var entriesJSON string
 		if err := rows.Scan(&nodeID, &ts, &entriesJSON); err != nil {
 			rows.Close()
-			return 0, 0, err
+			return 0, err
+		}
+		size += len(entriesJSON)
+		if size > 64<<20 {
+			rows.Close()
+			return 0, ErrCorruptChunk
 		}
 		var entries []ProcEntry
 		if err := json.Unmarshal([]byte(entriesJSON), &entries); err != nil {
-			continue
+			rows.Close()
+			return 0, err
 		}
-		k := pair{nodeID: nodeID, dayTS: truncateDay(ts)}
-		grouped[k] = append(grouped[k], ProcSnapshot{TS: ts, Entries: entries})
+		count += len(entries)
+		if count > maxProcEntries {
+			rows.Close()
+			return 0, ErrCorruptChunk
+		}
+		incoming = append(incoming, ProcSnapshot{TS: ts, Entries: entries})
 	}
 	if err := rows.Err(); err != nil {
 		rows.Close()
-		return 0, 0, err
+		return 0, err
 	}
 	rows.Close()
 
-	for k, incoming := range grouped {
-		var existingBlob []byte
-		_ = s.db.QueryRowContext(ctx, `
+	var existingBlob []byte
+	err = tx.QueryRowContext(ctx, `
 			SELECT blob FROM proc_snapshot_chunks WHERE node_id = ? AND chunk_ts = ?
-		`, k.nodeID, k.dayTS).Scan(&existingBlob)
+		`, node, day).Scan(&existingBlob)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return 0, err
+	}
 
-		merged := make(map[int64]ProcSnapshot, len(incoming))
-		if len(existingBlob) > 0 {
-			if prev, derr := DecodeProcChunk(existingBlob); derr == nil {
-				for _, sn := range prev {
-					merged[sn.TS] = sn
-				}
+	merged := make(map[int64]ProcSnapshot, len(incoming))
+	if err == nil {
+		if prev, derr := DecodeProcChunk(existingBlob); derr != nil {
+			return 0, derr
+		} else {
+			for _, sn := range prev {
+				merged[sn.TS] = sn
 			}
 		}
-		for _, sn := range incoming {
-			merged[sn.TS] = sn
-		}
-		all := make([]ProcSnapshot, 0, len(merged))
-		for _, sn := range merged {
-			all = append(all, sn)
-		}
-		sort.Slice(all, func(i, j int) bool { return all[i].TS < all[j].TS })
+	}
+	for _, sn := range incoming {
+		merged[sn.TS] = sn
+	}
+	all := make([]ProcSnapshot, 0, len(merged))
+	for _, sn := range merged {
+		all = append(all, sn)
+	}
+	sort.Slice(all, func(i, j int) bool { return all[i].TS < all[j].TS })
 
-		blob, codec, cerr := EncodeProcChunk(all)
-		if cerr != nil {
-			return chunksWritten, rowsSealed, cerr
-		}
+	blob, codec, cerr := EncodeProcChunk(all)
+	if cerr != nil {
+		return 0, cerr
+	}
 
-		tx, terr := s.db.BeginTx(ctx, nil)
-		if terr != nil {
-			return chunksWritten, rowsSealed, terr
-		}
-		if _, err := tx.ExecContext(ctx, `
+	if _, err := tx.ExecContext(ctx, `
 			INSERT OR REPLACE INTO proc_snapshot_chunks (node_id, chunk_ts, count, codec, raw_bytes, blob)
 			VALUES (?, ?, ?, ?, ?, ?)
-		`, k.nodeID, k.dayTS, len(all), codec, len(blob), blob); err != nil {
-			_ = tx.Rollback()
-			return chunksWritten, rowsSealed, err
-		}
-		if _, err := tx.ExecContext(ctx, `
-			DELETE FROM proc_snapshot_hot WHERE node_id = ? AND ts >= ? AND ts < ? AND ts < ?
-		`, k.nodeID, k.dayTS, k.dayTS+DaySeconds, cutoffTS); err != nil {
-			_ = tx.Rollback()
-			return chunksWritten, rowsSealed, err
-		}
-		if err := tx.Commit(); err != nil {
-			return chunksWritten, rowsSealed, err
-		}
-		chunksWritten++
-		rowsSealed += len(incoming)
+		`, node, day, len(all), codec, len(blob), blob); err != nil {
+		return 0, err
 	}
-	return chunksWritten, rowsSealed, nil
+	if _, err := tx.ExecContext(ctx, `
+			DELETE FROM proc_snapshot_hot WHERE node_id = ? AND ts >= ? AND ts < ?
+		`, node, day, until); err != nil {
+		return 0, err
+	}
+	return len(incoming), nil
 }
 
 // ProcQueryOptions configures filtering and sorting when reading historical Top-K process snapshots.

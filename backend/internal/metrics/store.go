@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"sync"
@@ -418,12 +419,13 @@ CREATE INDEX IF NOT EXISTS idx_diag_history_ts ON diag_history(ts);
 
 // Store manages the independent 90-day time-series SQLite database (data/metrics.db).
 type Store struct {
-	writes  *sqlbatch.Writer
-	traffic trafficBuffer
-	db      *sql.DB
-	path    string
-	cancel  context.CancelFunc
-	wg      sync.WaitGroup
+	archiveMu sync.Mutex
+	writes    *sqlbatch.Writer
+	traffic   trafficBuffer
+	db        *sql.DB
+	path      string
+	cancel    context.CancelFunc
+	wg        sync.WaitGroup
 }
 
 func Open(path string) (*Store, error) {
@@ -633,11 +635,16 @@ func (s *Store) Prune(ctx context.Context, now time.Time) {
 	cutoff := nowUnix - retentionSec
 
 	// Seal cold minutely telemetry & hot process snapshots into compressed BLOB chunks before deleting hot rows.
-	_, _, _ = s.SealMinutelyTelemetry(ctx, nowUnix-hotMinSec)
-	_, _, _ = s.SealProcSnapshots(ctx, nowUnix-DaySeconds)
+	if _, _, err := s.SealMinutelyTelemetry(ctx, nowUnix-hotMinSec); err != nil && ctx.Err() == nil {
+		slog.Warn("metrics archive incomplete", "kind", "MinutelyTelemetry")
+	}
+	if _, _, err := s.SealProcSnapshots(ctx, nowUnix-DaySeconds); err != nil && ctx.Err() == nil {
+		slog.Warn("metrics archive incomplete", "kind", "ProcSnapshots")
+	}
 
 	_, _ = s.db.ExecContext(ctx, `DELETE FROM node_telemetry_raw WHERE ts < ?`, nowUnix-rawSec)
-	_, _ = s.db.ExecContext(ctx, `DELETE FROM node_telemetry_minutely WHERE bucket_ts < ?`, nowUnix-hotMinSec)
+	// Only sealDays may delete unexpired source rows, in the same transaction as the chunk.
+	_, _ = s.db.ExecContext(ctx, `DELETE FROM node_telemetry_minutely WHERE bucket_ts < ?`, cutoff)
 	_, _ = s.db.ExecContext(ctx, `DELETE FROM telemetry_minutely_chunks WHERE chunk_ts < ?`, truncateDay(cutoff))
 	_, _ = s.db.ExecContext(ctx, `DELETE FROM node_telemetry_hourly WHERE bucket_ts < ?`, cutoff)
 	_, _ = s.db.ExecContext(ctx, `DELETE FROM proc_snapshot_hot WHERE ts < ?`, nowUnix-procRetentionSec)
