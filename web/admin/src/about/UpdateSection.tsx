@@ -248,7 +248,7 @@ export function UpdateSection({
               <p className="about-hint">
                 {containerMode
                   ? '配置 GitHub 更新镜像与容器加速源（同时覆盖 Backend 与 Agent 镜像拉取）。'
-                  : '配置 GitHub 更新镜像兜底（填 off 可关闭加速仅直连）。'}
+                  : '安装和新版 Agent 更新优先使用此镜像，失败后直连。后端更新优先直连。填 off 关闭镜像。'}
               </p>
             </div>
             <button

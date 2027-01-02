@@ -529,7 +529,7 @@ export function NodesSection() {
           <motion.div key="tab-update" className="modal-split-pane" {...stepMotion}>
             <div className="modal-pane-head">
               <h3>更新策略</h3>
-              <p>控制 Agent 定时静默更新检查周期、版本通道与可选镜像 API 地址。</p>
+              <p>控制 Agent 定时静默更新检查周期、版本通道与可选的版本查询 API 地址。</p>
             </div>
             {node && (
               <div className="modal-split-meta">
@@ -568,8 +568,8 @@ export function NodesSection() {
               </label>
             </div>
             <label className="notify-field">
-              <span>自定义更新 API 地址（可选）</span>
-              <input placeholder="留空采用默认 GitHub Releases API" value={updateDownloadBase} onChange={e => setUpdateDownloadBase(e.target.value)} />
+              <span>自定义仓库 API 地址（镜像请在系统更新中设置）</span>
+              <input placeholder="留空使用默认 API，请勿填写镜像前缀" value={updateDownloadBase} onChange={e => setUpdateDownloadBase(e.target.value)} />
             </label>
           </motion.div>
         )}

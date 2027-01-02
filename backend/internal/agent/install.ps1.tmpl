@@ -48,19 +48,20 @@ if ($GitHubMirror) {
   if ($GitHubMirror -notmatch '^https?://') { $GitHubMirror = "https://$GitHubMirror" }
   if (-not $GitHubMirror.EndsWith('/')) { $GitHubMirror = "$GitHubMirror/" }
 }
+if ($GitHubMirror -and $GitHubMirror -notmatch '^https?://[a-zA-Z0-9._:\[\]-]+(/[a-zA-Z0-9._/-]*)?\z') { throw 'GitHub 镜像地址无效' }
+$MirrorArg = if ($GitHubMirror) { " -github-mirror=$GitHubMirror" } else { ' -github-mirror=off' }
 New-Item -ItemType Directory -Force -Path $InstallDir | Out-Null
 
 function Download-MoshiroFile([string]$Url, [string]$Dest) {
-  try {
-    Invoke-WebRequest @ProxyOptions -Uri $Url -OutFile $Dest -UseBasicParsing
-  } catch {
-    if ($GitHubMirror -and $Url.StartsWith('https://github.com/')) {
-      Write-Host "Direct download failed, retrying via mirror..."
+  if ($GitHubMirror -and $Url.StartsWith('https://github.com/')) {
+    try {
       Invoke-WebRequest @ProxyOptions -Uri "$GitHubMirror$Url" -OutFile $Dest -UseBasicParsing
-    } else {
-      throw
+      return
+    } catch {
+      Write-Host '镜像下载失败，尝试直连'
     }
   }
+  Invoke-WebRequest @ProxyOptions -Uri $Url -OutFile $Dest -UseBasicParsing
 }
 
 $Arch = if ([Environment]::Is64BitOperatingSystem) {
@@ -175,7 +176,7 @@ try {
     $Replaced = $true
     if ($GlobalInstall) {
       $ImagePath = '"{0}" -service -backend "{1}"' -f $AgentExe, $Backend
-      $ImagePath += $ProxyArg
+      $ImagePath += $ProxyArg + $MirrorArg
       if ($Previous) {
         $svc = Get-CimInstance -ClassName Win32_Service -Filter "Name='MoshiroAgent'"
         $result = Invoke-CimMethod -InputObject $svc -MethodName Change -Arguments @{PathName=$ImagePath;StartMode='Automatic'}
@@ -186,7 +187,7 @@ try {
       & sc.exe failure $ServiceName reset= 86400 actions= restart/5000/restart/15000/restart/60000 | Out-Null
       if ($LASTEXITCODE -ne 0) { throw '设置服务恢复策略失败' }
     } else {
-      $Action = New-ScheduledTaskAction -Execute $AgentExe -Argument (('-user-task -backend "{0}"' -f $Backend) + $ProxyArg)
+      $Action = New-ScheduledTaskAction -Execute $AgentExe -Argument (('-user-task -backend "{0}"' -f $Backend) + $ProxyArg + $MirrorArg)
       $Trigger = New-ScheduledTaskTrigger -AtLogOn -User $Identity.Name
       $Principal = New-ScheduledTaskPrincipal -UserId $Identity.Name -LogonType Interactive -RunLevel Limited
       $Settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit ([TimeSpan]::Zero) -RestartCount 5 -RestartInterval (New-TimeSpan -Minutes 1) -MultipleInstances IgnoreNew

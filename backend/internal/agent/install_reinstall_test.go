@@ -134,14 +134,22 @@ test "$(cat agent)" = new
 func TestProxyPersistence(t *testing.T) {
 	sh := RenderShellScript("https://example.com", "mst_test")
 	ps := RenderPowerShellScript("https://example.com", "mst_test")
-	for _, want := range []string{"curl --proxy", `enroll -backend "$BACKEND"$PROXY_ARG`, `ExecStart="$BIN_PATH" -backend "$BACKEND" -credential-file "$SECRET"$PROXY_ARG`, `command_args="-backend $BACKEND -credential-file $SECRET$PROXY_ARG"`, `procd_set_param command "$BIN_PATH" -backend "$BACKEND" -credential-file "$SECRET"$PROXY_ARG`, "<string>-backend-proxy=$PROXY</string>"} {
+	for _, want := range []string{"curl --proxy", `enroll -backend "$BACKEND"$PROXY_ARG`, `ExecStart="$BIN_PATH" -backend "$BACKEND" -credential-file "$SECRET"$PROXY_ARG`, `command_args="-backend $BACKEND -credential-file $SECRET$PROXY_ARG $MIRROR_ARG"`, `procd_set_param command "$BIN_PATH" -backend "$BACKEND" -credential-file "$SECRET"$PROXY_ARG`, "<string>-backend-proxy=$PROXY</string>"} {
 		if !strings.Contains(sh, want) {
 			t.Errorf("missing %s", want)
 		}
 	}
-	for _, want := range []string{"Invoke-WebRequest @ProxyOptions", "Invoke-RestMethod @ProxyOptions", "$ImagePath += $ProxyArg", "-f $Backend) + $ProxyArg", "enroll -backend $Backend @EnrollProxy"} {
+	for _, want := range []string{"Invoke-WebRequest @ProxyOptions", "Invoke-RestMethod @ProxyOptions", "$ImagePath += $ProxyArg", "-f $Backend) + $ProxyArg + $MirrorArg", "enroll -backend $Backend @EnrollProxy"} {
 		if !strings.Contains(ps, want) {
 			t.Errorf("missing %s", want)
 		}
+	}
+}
+
+func TestServiceMirrorArguments(t *testing.T) {
+	sh := RenderShellScriptWithMirror("https://example.com", "mst_test", "https://mirror.example.com/")
+	ps := RenderPowerShellScriptWithMirror("https://example.com", "mst_test", "https://mirror.example.com/")
+	if strings.Count(sh, "$MIRROR_ARG") != 4 || strings.Count(ps, "+ $MirrorArg") != 2 {
+		t.Fatal("missing service arguments")
 	}
 }

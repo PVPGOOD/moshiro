@@ -427,8 +427,12 @@ func (c *Console) buildMCPServer() *mcp.Server {
 				"mirror":        map[string]any{"type": "string", "description": "可选，容器加速镜像域名，默认 docker.qwq.lu"},
 				"github_mirror": map[string]any{"type": "string", "description": "可选，GitHub 更新镜像前缀，默认 https://gh.qwq.lu/，填 off 关闭"},
 			}),
-			Call: func(_ context.Context, _ apikey.Key, args map[string]any) (any, error) {
-				return c.updater.SetContainerPolicy(strArg(args, "policy", "auto"), strArg(args, "mirror", ""), strArg(args, "github_mirror", ""))
+			Call: func(ctx context.Context, _ apikey.Key, args map[string]any) (any, error) {
+				snap, err := c.updater.SetContainerPolicy(strArg(args, "policy", "auto"), strArg(args, "mirror", ""), strArg(args, "github_mirror", ""))
+				if err == nil {
+					c.agentHub.BroadcastConfig(ctx)
+				}
+				return snap, err
 			},
 		},
 

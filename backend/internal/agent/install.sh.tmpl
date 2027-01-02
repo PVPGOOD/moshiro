@@ -42,6 +42,10 @@ if [ -n "$GITHUB_MIRROR" ]; then
   esac
 fi
 
+case "$GITHUB_MIRROR" in
+  *[!a-zA-Z0-9_./:\[\]-]*) echo "GitHub 镜像地址无效" >&2; exit 1 ;;
+esac
+MIRROR_ARG="-github-mirror=${GITHUB_MIRROR:-off}"
 SERVICE_MODE="user"
 if [ "$(id -u)" = 0 ]; then SERVICE_MODE=system; fi
 WORK_DIR=""
@@ -109,23 +113,19 @@ trap cleanup EXIT
 download_file() {
   url="$1"
   dest="$2"
-  if fetch_url -fsSL "$url" -o "$dest"; then
-    return 0
-  fi
   if [ -n "$GITHUB_MIRROR" ]; then
     case "$url" in
       https://github.com/*|https://api.github.com/*)
-        echo "Direct download failed, retrying via mirror..."
-        fetch_url -fsSL "${GITHUB_MIRROR}${url}" -o "$dest"
-        return $?
+        if fetch_url -fsSL --connect-timeout 10 --speed-limit 1 --speed-time 45 "${GITHUB_MIRROR}${url}" -o "$dest"; then return 0; fi
+        echo "镜像下载失败，尝试直连"
         ;;
     esac
   fi
-  return 1
+  fetch_url -fsSL --connect-timeout 10 --speed-limit 1 --speed-time 45 "$url" -o "$dest"
 }
 
 detect_local_version() {
-  if [ ! -x "$BIN_PATH" ] || ! "$BIN_PATH" -h 2>&1 | grep -q -- "-credential-file"; then
+  if [ ! -x "$BIN_PATH" ] || ! "$BIN_PATH" -h 2>&1 | grep -q -- "-github-mirror"; then
     return 0
   fi
   ver="$("$BIN_PATH" -version 2>/dev/null | head -n 1 | tr -d '\r' || true)"
@@ -142,9 +142,15 @@ detect_local_version() {
 
 detect_latest_version() {
   tag=""
-  api_json="$(fetch_url -fsSL --max-time 8 "$RELEASE_API_URL" 2>/dev/null || true)"
-  if [ -z "$api_json" ] && [ -n "$GITHUB_MIRROR" ]; then
-    api_json="$(fetch_url -fsSL --max-time 8 "${GITHUB_MIRROR}${RELEASE_API_URL}" 2>/dev/null || true)"
+  api_json=""
+  case "$RELEASE_API_URL" in
+    https://api.github.com/*)
+      if [ -n "$GITHUB_MIRROR" ]; then
+        api_json="$(fetch_url -fsSL --max-time 8 "${GITHUB_MIRROR}${RELEASE_API_URL}" 2>/dev/null || true)"
+      fi ;;
+  esac
+  if [ -z "$api_json" ]; then
+    api_json="$(fetch_url -fsSL --max-time 8 "$RELEASE_API_URL" 2>/dev/null || true)"
   fi
   if [ -n "$api_json" ]; then
     tag="$(printf '%s' "$api_json" | sed -n 's/.*"tag_name"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -n 1 || true)"
@@ -244,7 +250,7 @@ BACKUP_CREATED=0
 if [ "${MOSHIRO_FORCE_DOWNLOAD:-0}" = "1" ]; then
   NEED_BINARY=1
 else
-  if [ ! -x "$BIN_PATH" ] || ! "$BIN_PATH" -h 2>&1 | grep -q -- "-credential-file"; then
+  if [ -z "$LOCAL_VERSION" ]; then
     NEED_BINARY=1
   else
     TARGET_VERSION="$(detect_latest_version)"
@@ -297,7 +303,7 @@ if [ "$NEED_BINARY" -eq 1 ]; then
   STAGE_BIN="$(mktemp "$INSTALL_DIR/.moshiro-agent.new.XXXXXX")"
   cp -f "${WORK_DIR}/${ENTRY}" "$STAGE_BIN"
   chmod 0755 "$STAGE_BIN"
-  "$STAGE_BIN" -h 2>&1 | grep -q -- '-credential-file' || fail_install failed "下载的 Agent 不支持单文件启动"
+  "$STAGE_BIN" -h 2>&1 | grep -q -- '-github-mirror' || fail_install failed "下载的 Agent 不支持镜像参数"
   mv -f "$STAGE_BIN" "$BIN_PATH"
   STAGE_BIN=""
   RESTORE_BINARY="$BACKUP_CREATED"
@@ -309,7 +315,7 @@ fi
 echo "[3/4] Node enrollment"
 LAST_STAGE=enrolling
 report_step enrolling 75 "正在认领节点"
-"$BIN_PATH" -h 2>&1 | grep -q -- '-credential-file' || fail_install failed "发行包版本过旧，请使用支持单文件启动的 Agent"
+"$BIN_PATH" -h 2>&1 | grep -q -- '-github-mirror' || fail_install failed "发行包版本过旧，请使用支持镜像参数的 Agent"
 CREDENTIAL="$(printf '%s\n' "$TOKEN" | "$BIN_PATH" enroll -backend "$BACKEND"$PROXY_ARG)" || fail_install failed "节点认领失败"
 [ -n "$CREDENTIAL" ] || fail_install failed "未收到节点凭据"
 
@@ -340,7 +346,7 @@ Wants=network-online.target
 [Service]
 Type=simple
 $UNIT_CREDENTIAL
-ExecStart="$BIN_PATH" -backend "$BACKEND" -credential-file "$SECRET"$PROXY_ARG
+ExecStart="$BIN_PATH" -backend "$BACKEND" -credential-file "$SECRET"$PROXY_ARG $MIRROR_ARG
 Restart=always
 RestartSec=5
 Environment=MOSHIRO_SUPERVISED=1
@@ -356,7 +362,7 @@ EOF
 #!/sbin/openrc-run
 description="Moshiro Agent"
 command="$BIN_PATH"
-command_args="-backend $BACKEND -credential-file $SECRET$PROXY_ARG"
+command_args="-backend $BACKEND -credential-file $SECRET$PROXY_ARG $MIRROR_ARG"
 supervisor=supervise-daemon
 respawn_delay=5
 respawn_max=0
@@ -375,7 +381,7 @@ STOP=10
 USE_PROCD=1
 start_service() {
     procd_open_instance
-    procd_set_param command "$BIN_PATH" -backend "$BACKEND" -credential-file "$SECRET"$PROXY_ARG
+    procd_set_param command "$BIN_PATH" -backend "$BACKEND" -credential-file "$SECRET"$PROXY_ARG $MIRROR_ARG
     procd_set_param env MOSHIRO_SUPERVISED=1
     procd_set_param respawn 3600 5 5
     procd_close_instance
@@ -392,6 +398,7 @@ EOF
   <key>ProgramArguments</key><array>
     <string>$XML_BIN</string>
     <string>-backend</string><string>$BACKEND</string>$PROXY_XML
+    <string>$MIRROR_ARG</string>
     <string>-credential-env</string>
   </array>
   <key>EnvironmentVariables</key><dict>

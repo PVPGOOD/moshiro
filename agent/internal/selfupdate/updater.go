@@ -33,6 +33,8 @@ type Status struct {
 type Config struct {
 	CurrentVersion string
 	APIBase        string
+	GitHubMirror   string
+	IdleTimeout    time.Duration
 	BinaryPath     string
 	HTTPClient     *http.Client
 	OnStatus       func(Status)
@@ -50,7 +52,11 @@ func New(cfg Config) *Updater {
 		cfg.APIBase = DefaultAPIBase
 	}
 	if cfg.HTTPClient == nil {
-		cfg.HTTPClient = &http.Client{Timeout: 2 * time.Minute}
+		cfg.HTTPClient = &http.Client{}
+	}
+	cfg.GitHubMirror = initialMirror(cfg.GitHubMirror)
+	if cfg.IdleTimeout <= 0 {
+		cfg.IdleTimeout = 45 * time.Second
 	}
 	if cfg.BinaryPath == "" {
 		cfg.BinaryPath, _ = os.Executable()
@@ -73,21 +79,19 @@ func New(cfg Config) *Updater {
 	return &Updater{cfg: cfg}
 }
 
-func (u *Updater) SetAPIBase(base string) {
+func (u *Updater) SetSources(base, mirror string) {
 	u.mu.Lock()
 	defer u.mu.Unlock()
+	if mirror != "" {
+		u.cfg.GitHubMirror = normalizeMirror(mirror)
+	}
 	trimmed := strings.TrimRight(strings.TrimSpace(base), "/")
-	if trimmed == "" {
+	// A GitHub proxy prefix cannot serve /releases directly.
+	if trimmed == "" || trimmed == strings.TrimRight(u.cfg.GitHubMirror, "/") || trimmed == strings.TrimRight(defaultGitHubMirror, "/") {
 		u.cfg.APIBase = DefaultAPIBase
 	} else {
 		u.cfg.APIBase = trimmed
 	}
-}
-
-func (u *Updater) apiBase() string {
-	u.mu.Lock()
-	defer u.mu.Unlock()
-	return u.cfg.APIBase
 }
 
 func (u *Updater) emit(st Status) {
@@ -113,6 +117,7 @@ func (u *Updater) CheckAndApply(ctx context.Context, force bool, targetVersion s
 		return errors.New("update already in progress")
 	}
 	u.run = true
+	job := Updater{cfg: u.cfg}
 	u.mu.Unlock()
 	defer func() {
 		u.mu.Lock()
@@ -120,8 +125,11 @@ func (u *Updater) CheckAndApply(ctx context.Context, force bool, targetVersion s
 		u.mu.Unlock()
 	}()
 
-	u.emit(Status{State: "checking", Progress: 5, TargetVersion: targetVersion, Message: "正在检查新版本"})
+	// Freeze the API and mirror for the whole download and verification.
+	return job.apply(ctx, force, targetVersion)
+}
 
+func (u *Updater) apply(ctx context.Context, force bool, targetVersion string) error {
 	rel, err := u.fetchRelease(ctx, targetVersion)
 	if err != nil {
 		u.emit(Status{State: "failed", Progress: 0, TargetVersion: targetVersion, Message: err.Error()})
@@ -138,9 +146,7 @@ func (u *Updater) CheckAndApply(ctx context.Context, force bool, targetVersion s
 		return err
 	}
 
-	u.emit(Status{State: "downloading", Progress: 15, TargetVersion: rel.TagName, Message: "正在下载校验信息与安装包"})
-
-	expectedHash, err := u.fetchExpectedSHA256(ctx, sumsURL, assetName)
+	expectedHash, err := u.fetchExpectedSHA256(ctx, sumsURL, assetName, rel.TagName)
 	if err != nil {
 		u.emit(Status{State: "failed", Progress: 0, TargetVersion: rel.TagName, Message: err.Error()})
 		return err
@@ -196,30 +202,24 @@ func (u *Updater) CheckAndApply(ctx context.Context, force bool, targetVersion s
 }
 
 func (u *Updater) fetchRelease(ctx context.Context, targetVersion string) (releaseInfo, error) {
-	base := strings.TrimRight(u.apiBase(), "/")
+	base := strings.TrimRight(u.cfg.APIBase, "/")
 	endpoint := base + "/releases/latest"
 	if v := strings.TrimSpace(targetVersion); v != "" {
 		endpoint = base + "/releases/tags/" + v
 	}
-	resp, err := doGETWithMirror(ctx, u.cfg.HTTPClient, endpoint, func(req *http.Request) {
-		req.Header.Set("Accept", "application/vnd.github+json")
-		req.Header.Set("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36")
-	})
-	if err != nil {
-		return releaseInfo{}, err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return releaseInfo{}, fmt.Errorf("release check HTTP %d", resp.StatusCode)
-	}
 	var rel releaseInfo
-	if err := json.NewDecoder(io.LimitReader(resp.Body, 512*1024)).Decode(&rel); err != nil {
-		return releaseInfo{}, err
-	}
-	if rel.TagName == "" {
-		return releaseInfo{}, errors.New("release missing tag_name")
-	}
-	return rel, nil
+	err := u.fetch(ctx, endpoint, "查询版本", Status{State: "checking", Progress: 5, TargetVersion: targetVersion}, func(r idleReader, _ string) error {
+		var next releaseInfo
+		if err := json.NewDecoder(io.LimitReader(r, 512*1024)).Decode(&next); err != nil {
+			return err
+		}
+		if next.TagName == "" || targetVersion != "" && next.TagName != strings.TrimSpace(targetVersion) {
+			return errors.New("版本信息不匹配")
+		}
+		rel = next
+		return nil
+	})
+	return rel, err
 }
 
 func selectAssets(rel releaseInfo, goos, goarch string) (name, url, sumsURL string, err error) {
@@ -257,56 +257,39 @@ func selectAssets(rel releaseInfo, goos, goarch string) (name, url, sumsURL stri
 	return name, url, sumsURL, nil
 }
 
-func (u *Updater) fetchExpectedSHA256(ctx context.Context, sumsURL, assetName string) (string, error) {
-	resp, err := doGETWithMirror(ctx, u.cfg.HTTPClient, sumsURL, func(req *http.Request) {
-		req.Header.Set("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36")
-	})
-	if err != nil {
-		return "", err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return "", fmt.Errorf("download SHA256SUMS HTTP %d", resp.StatusCode)
-	}
-	body, err := io.ReadAll(io.LimitReader(resp.Body, 64*1024))
-	if err != nil {
-		return "", err
-	}
-	for _, line := range strings.Split(string(body), "\n") {
-		fields := strings.Fields(line)
-		if len(fields) >= 2 && strings.TrimPrefix(fields[1], "*") == assetName {
-			return fields[0], nil
+func (u *Updater) fetchExpectedSHA256(ctx context.Context, sumsURL, assetName, tag string) (string, error) {
+	var hash string
+	err := u.fetch(ctx, sumsURL, "下载校验文件", Status{State: "downloading", Progress: 10, TargetVersion: tag}, func(r idleReader, _ string) error {
+		body, err := io.ReadAll(io.LimitReader(r, 64*1024))
+		if err != nil {
+			return err
 		}
-	}
-	return "", fmt.Errorf("checksum entry not found for %s", assetName)
+		for _, line := range strings.Split(string(body), "\n") {
+			fields := strings.Fields(line)
+			if len(fields) >= 2 && strings.TrimPrefix(fields[1], "*") == assetName {
+				if b, err := hex.DecodeString(fields[0]); err != nil || len(b) != sha256.Size {
+					return errors.New("校验值格式无效")
+				}
+				hash = fields[0]
+				return nil
+			}
+		}
+		return fmt.Errorf("缺少 %s 的校验值", assetName)
+	})
+	return hash, err
 }
 
 func (u *Updater) downloadFile(ctx context.Context, downloadURL, dest, tag string) (string, error) {
-	hash, err := u.downloadFileOnce(ctx, downloadURL, dest, tag)
-	if err == nil || ctx.Err() != nil {
-		return hash, err
-	}
-	alt := mirrorURL(downloadURL)
-	if alt == "" {
-		return "", err
-	}
-	return u.downloadFileOnce(ctx, alt, dest, tag)
+	var hash string
+	err := u.fetch(ctx, downloadURL, "下载安装包", Status{State: "downloading", Progress: 15, TargetVersion: tag}, func(r idleReader, label string) error {
+		var err error
+		hash, err = u.saveArchive(r, dest, tag, label)
+		return err
+	})
+	return hash, err
 }
 
-func (u *Updater) downloadFileOnce(ctx context.Context, downloadURL, dest, tag string) (string, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, downloadURL, nil)
-	if err != nil {
-		return "", err
-	}
-	req.Header.Set("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36")
-	resp, err := u.cfg.HTTPClient.Do(req)
-	if err != nil {
-		return "", err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return "", fmt.Errorf("download asset HTTP %d", resp.StatusCode)
-	}
+func (u *Updater) saveArchive(r idleReader, dest, tag, label string) (string, error) {
 	f, err := os.Create(dest)
 	if err != nil {
 		return "", err
@@ -314,13 +297,20 @@ func (u *Updater) downloadFileOnce(ctx context.Context, downloadURL, dest, tag s
 	defer f.Close()
 
 	h := sha256.New()
-	total := resp.ContentLength
+	total := r.size
+	const maxArchiveBytes = 256 << 20
+	if total > maxArchiveBytes {
+		return "", errors.New("安装包过大")
+	}
 	var downloaded int64
 	lastPct := 15
 	buf := make([]byte, 32*1024)
 	for {
-		n, rerr := resp.Body.Read(buf)
+		n, rerr := r.Read(buf)
 		if n > 0 {
+			if downloaded+int64(n) > maxArchiveBytes {
+				return "", errors.New("安装包过大")
+			}
 			if _, werr := f.Write(buf[:n]); werr != nil {
 				return "", werr
 			}
@@ -330,7 +320,7 @@ func (u *Updater) downloadFileOnce(ctx context.Context, downloadURL, dest, tag s
 				pct := 15 + int(downloaded*70/total)
 				if pct >= lastPct+10 && pct <= 85 {
 					lastPct = pct
-					u.emit(Status{State: "downloading", Progress: pct, TargetVersion: tag, Message: "正在下载新版本"})
+					u.emit(Status{State: "downloading", Progress: pct, TargetVersion: tag, Message: "下载安装包（" + label + "）"})
 				}
 			}
 		}

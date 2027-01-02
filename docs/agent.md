@@ -44,7 +44,8 @@ exec moshiro-agent -backend "$BACKEND" -credential-env
 | `-credential`、`-credential-env`、`-credential-file` | 三选一，直接传入、读取环境变量 `MOSHIRO_CREDENTIAL`、读取只含凭据的文件 |
 | `-listen` | 本地只读 API，默认 `127.0.0.1:19401`，仅允许环回地址 |
 | `-check` | 只检查服务端连通性 |
-| `-update-api` | 覆盖更新接口地址 |
+| `-update-api` | 覆盖仓库 API 根地址，供查询发行版本使用 |
+| `-github-mirror` | 首次同步前的 GitHub 镜像前缀，`off` 表示直连 |
 | `-audit-collect=false` | 关闭本机变更审计 |
 | `-allow-ops-patch`、`-allow-shell-exec`、`-allow-shell-reboot` | 本机运维权限，默认关闭，服务端不能通过配置同步开启 |
 | `-ops-helper-path`、`-ops-helper-socket`、`-ops-allowed-packages` | 本机辅助程序、套接字、允许升级的包名列表（逗号分隔） |
@@ -84,6 +85,12 @@ curl --proxy http://127.0.0.1:7890 --noproxy '' -fsSL https://example.com/Ab3De 
 ```
 
 安装器下载和认领均使用该代理，并将 `-backend-proxy=http://127.0.0.1:7890` 写入服务启动参数。该参数也适用于 `enroll` 和 `-check`。运行期仅管理连接使用此参数，不修改系统代理、对端探测或自更新下载策略。系统服务须在用户未登录时也能访问代理。
+
+### GitHub 更新镜像
+
+安装器将镜像前缀或 `off` 写入服务启动参数。Agent 启动时使用 `-github-mirror`，未指定时读取 `MOSHIRO_GITHUB_MIRROR`，再使用内置默认值。连接后以管理端「更新源与镜像加速」通过 WSS 下发的设置为准。保存后在线节点自动同步，进行中的更新沿用开始时的线路配置。
+
+安装脚本与新版 Agent 优先通过镜像访问 GitHub，失败时直连。版本信息、校验文件和安装包分别尝试。Agent 单次请求连续 45 秒没有数据时切换线路或报告失败，持续收到数据时不再受两分钟总时长限制。自定义仓库 API 独立配置，非 GitHub 地址不会拼接镜像前缀。只使用可信镜像，安装包及其校验文件可能来自同一来源。
 
 ### 进程权限
 

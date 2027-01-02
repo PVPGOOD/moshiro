@@ -128,6 +128,7 @@ func (c *Console) setContainerPolicy(r *http.Request) (httpx.Result, error) {
 	if err != nil {
 		return httpx.Result{}, httpx.NewError(http.StatusBadRequest, "invalid_container_policy")
 	}
+	c.agentHub.BroadcastConfig(r.Context())
 	_ = c.audit.Record(r.Context(), nil, auditEvent{Action: "container_policy_updated", Actor: actor.Username, Detail: snap.ContainerPullPolicy})
 	return httpx.OK(snap), nil
 }

@@ -332,3 +332,22 @@ func TestReleaseNotesPersistAcrossRestartAndCancelDoesNotFail(t *testing.T) {
 		t.Fatalf("expected hydrated release notes after restart, got %+v", hydrated)
 	}
 }
+
+func TestMirrorOffSurvivesRestart(t *testing.T) {
+	t.Cleanup(func() { setRuntimeGitHubMirror("", false) })
+	cfg := Config{DBPath: filepath.Join(t.TempDir(), "db"), RuntimeMode: "managed"}
+	s := New(cfg)
+	defer s.Close()
+	if _, err := s.SetContainerPolicy(update.ContainerPullAuto, "", "https://user:password@example.com/"); err == nil {
+		t.Fatal("accepted credentials")
+	}
+	if _, err := s.SetContainerPolicy(update.ContainerPullAuto, "", "off"); err != nil {
+		t.Fatal(err)
+	}
+	setRuntimeGitHubMirror("", false)
+	next := New(cfg)
+	defer next.Close()
+	if next.GitHubMirror() != "" || next.Status().GithubMirror != "" {
+		t.Fatal("disabled mirror restored")
+	}
+}

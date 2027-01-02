@@ -23,6 +23,7 @@ type Request struct {
 
 // Config 仅用于内存中的启动参数和服务端下发的运行配置。
 type Config struct {
+	GitHubMirror           string   `json:"-"`
 	BackendProxy           string   `json:"-"`
 	BackendURL             string   `json:"backend_url,omitempty"`
 	NodeID                 int64    `json:"node_id"`

@@ -3,8 +3,10 @@ package updater
 import (
 	"encoding/json"
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"time"
 
@@ -231,6 +233,8 @@ func (s *Service) syncRuntimeMirrorsLocked() {
 	}
 }
 
+var validMirrorURL = regexp.MustCompile(`^https?://[a-zA-Z0-9._:\[\]-]+(/[a-zA-Z0-9._/-]*)?$`)
+
 // SetContainerPolicy persists the container image pull strategy (auto/mirror/direct),
 // container mirror registry host (default docker.qwq.lu), and optional GitHub mirror prefix (default https://gh.qwq.lu/).
 func (s *Service) SetContainerPolicy(policy, mirror, ghMirror string) (update.Snapshot, error) {
@@ -251,7 +255,15 @@ func (s *Service) SetContainerPolicy(policy, mirror, ghMirror string) (update.Sn
 	nextGH := curGH
 	if strings.TrimSpace(ghMirror) != "" {
 		nextGH = normalizeGitHubMirror(ghMirror)
-		setRuntimeGitHubMirror(ghMirror, true)
+		if nextGH != "" {
+			parsed, err := url.Parse(nextGH)
+			if err != nil || parsed.Hostname() == "" || !validMirrorURL.MatchString(nextGH) {
+				return s.snapshotViewLocked(), fmt.Errorf("invalid GitHub mirror")
+			}
+		}
+	}
+	if nextGH == "" {
+		nextGH = "off"
 	}
 	cfg := containerPullConfig{
 		Policy:       normPolicy,
@@ -264,6 +276,7 @@ func (s *Service) SetContainerPolicy(policy, mirror, ghMirror string) (update.Sn
 			return s.snapshotViewLocked(), err
 		}
 	}
+	setRuntimeGitHubMirror(nextGH, true)
 	s.logf("INFO", fmt.Sprintf("更新镜像与加速配置: 策略=%s, container=%s, github=%s", update.ContainerPullPolicyLabel(normPolicy), nextMirror, nextGH))
 	return s.snapshotViewLocked(), nil
 }

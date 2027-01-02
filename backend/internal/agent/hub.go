@@ -72,6 +72,7 @@ type ConfigSyncPayload struct {
 	UpdateCheckIntervalMin int             `json:"update_check_interval_min"`
 	UpdateChannel          string          `json:"update_channel"`
 	UpdatePinnedVersion    string          `json:"update_pinned_version,omitempty"`
+	GitHubMirror           string          `json:"github_mirror,omitempty"`
 	UpdateDownloadBase     string          `json:"update_download_base,omitempty"`
 	UpdatePaused           bool            `json:"update_paused"`
 	Paused                 bool            `json:"paused"`
@@ -150,6 +151,7 @@ type Hub struct {
 	svc            *Service
 	asnDB          *asn.DB
 	isUpdatePaused func() bool
+	githubMirror   func() string
 
 	mu               sync.RWMutex
 	conns            map[int64]*agentConn
@@ -368,6 +370,12 @@ func (h *Hub) configPayload(node Node, nodeMap map[int64]Node, tasks []Task) Con
 	}
 	cfg := nodeConfig(node)
 	cfg.UpdatePaused = h.isUpdatePaused()
+	if h.githubMirror != nil {
+		cfg.GitHubMirror = h.githubMirror()
+		if cfg.GitHubMirror == "" {
+			cfg.GitHubMirror = "off"
+		}
+	}
 	cfg.PeerGrants = grants
 	cfg.ProbeSchedules = schedules
 	return cfg
@@ -403,6 +411,9 @@ func nodeConfig(node Node) ConfigSyncPayload {
 		Paused:                 node.Paused,
 	}
 }
+
+// SetMirrorSource binds the global update policy before the hub starts.
+func (h *Hub) SetMirrorSource(source func() string) { h.githubMirror = source }
 
 func (h *Hub) IsConnected(id int64) bool {
 	h.mu.RLock()

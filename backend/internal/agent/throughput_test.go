@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -309,4 +310,47 @@ func TestLiveProcesses(t *testing.T) {
 	if _, err = h.RequestProcSnapshot(ctx, id, 0); err != ErrProcessDenied {
 		t.Fatal("cached result leaked")
 	}
+}
+
+func TestMirrorBroadcast(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	db := openTestDB(t)
+	db.SetMaxOpenConns(1)
+	svc := New(db)
+	h := NewHub(svc, nil)
+	var mirror atomic.Value
+	mirror.Store("https://mirror.example.com/")
+	h.SetMirrorSource(func() string { return mirror.Load().(string) })
+	srv := httptest.NewTLSServer(http.HandlerFunc(h.HandleConnect))
+	defer srv.Close()
+	node, err := svc.CreateNode(ctx, srv.URL, CreateNodeInput{Name: "mirror"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	en, err := svc.Enroll(ctx, srv.URL, EnrollInput{Token: node.Install.Token})
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, _, err := websocket.Dial(ctx, srv.URL, &websocket.DialOptions{HTTPClient: srv.Client(), HTTPHeader: http.Header{"Authorization": {"Bearer " + en.Credential}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.CloseNow()
+	if err = c.Write(ctx, websocket.MessageText, []byte(`{"v":1,"type":"agent.hello","payload":{}}`)); err != nil {
+		t.Fatal(err)
+	}
+	check := func(want string) {
+		t.Helper()
+		_, b, err := c.Read(ctx)
+		var env Envelope
+		var cfg ConfigSyncPayload
+		if err != nil || json.Unmarshal(b, &env) != nil || env.Type != "config.sync" || json.Unmarshal(env.Payload, &cfg) != nil || cfg.GitHubMirror != want || cfg.ConfigVersion != 1 {
+			t.Fatalf("want mirror %q got %q version %d err %v", want, cfg.GitHubMirror, cfg.ConfigVersion, err)
+		}
+	}
+	check("https://mirror.example.com/")
+	mirror.Store("")
+	h.BroadcastConfig(ctx)
+	check("off")
 }

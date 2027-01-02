@@ -98,6 +98,7 @@ type ConfigSyncPayload struct {
 	UpdateCheckIntervalMin int               `json:"update_check_interval_min"`
 	UpdateChannel          string            `json:"update_channel"`
 	UpdatePinnedVersion    string            `json:"update_pinned_version,omitempty"`
+	GitHubMirror           string            `json:"github_mirror,omitempty"`
 	UpdateDownloadBase     string            `json:"update_download_base,omitempty"`
 	UpdatePaused           bool              `json:"update_paused"`
 	Paused                 bool              `json:"paused"`
@@ -395,8 +396,11 @@ func (rs *runtimeState) applyConfig(ctx context.Context, next ConfigSyncPayload)
 	cliBase := rs.cliUpdateAPIBase
 	rs.mu.Unlock()
 
-	if cliBase == "" && rs.updater != nil {
-		rs.updater.SetAPIBase(cfgSnap.UpdateDownloadBase)
+	if rs.updater != nil {
+		if cliBase == "" {
+			cliBase = cfgSnap.UpdateDownloadBase
+		}
+		rs.updater.SetSources(cliBase, next.GitHubMirror)
 	}
 	if intervalChanged {
 		select {
@@ -545,6 +549,7 @@ func Run(ctx context.Context, cfg enroll.Config, api *localapi.Server, opts Opti
 	rs.updater = selfupdate.New(selfupdate.Config{
 		CurrentVersion: buildinfo.Version,
 		APIBase:        effectiveUpdateBase,
+		GitHubMirror:   cfg.GitHubMirror,
 		OnStatus: func(st selfupdate.Status) {
 			api.UpdateStatus(func(s *localapi.Snapshot) {
 				s.UpdateState = st.State

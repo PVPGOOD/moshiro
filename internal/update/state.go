@@ -176,7 +176,7 @@ type Snapshot struct {
 	ContainerPullPolicyLabel   string              `json:"container_pull_policy_label,omitempty"`
 	ContainerPullPolicyOptions []PolicyOption      `json:"container_pull_policy_options,omitempty"`
 	ContainerMirror            string              `json:"container_mirror,omitempty"`
-	GithubMirror               string              `json:"github_mirror,omitempty"`
+	GithubMirror               string              `json:"github_mirror"`
 	DeadlineAt                 string              `json:"deadline_at,omitempty"`
 	HasLogs                    bool                `json:"has_logs,omitempty"`
 	CheckedAt                  string              `json:"checked_at,omitempty"`

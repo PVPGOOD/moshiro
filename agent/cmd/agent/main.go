@@ -54,6 +54,7 @@ func main() {
 	env := flag.Bool("credential-env", false, "从 MOSHIRO_CREDENTIAL 读取节点凭据")
 	file := flag.String("credential-file", "", "从受限文件读取节点凭据")
 	listen := flag.String("listen", defaultListen(), "本地 API 环回地址")
+	flag.StringVar(&cfg.GitHubMirror, "github-mirror", os.Getenv("MOSHIRO_GITHUB_MIRROR"), "首次同步前的 GitHub 镜像前缀，off 关闭")
 	update := flag.String("update-api", os.Getenv("MOSHIRO_UPDATE_API"), "更新 API 地址")
 	flag.BoolVar(&cfg.AllowOpsPatch, "allow-ops-patch", false, "允许包升级")
 	flag.BoolVar(&cfg.AllowShellExec, "allow-shell-exec", false, "允许远程命令")
