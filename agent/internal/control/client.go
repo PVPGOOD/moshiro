@@ -133,7 +133,8 @@ type LightBatchPayload struct {
 }
 
 type Options struct {
-	UpdateAPIBase string
+	MirrorOverride string
+	UpdateAPIBase  string
 }
 
 func detectRuntimeMode() string {
@@ -170,6 +171,7 @@ type runtimeState struct {
 	mu               sync.RWMutex
 	cfg              enroll.Config
 	cliUpdateAPIBase string
+	mirrorOverride   string
 	updatePaused     bool
 	updateWakeCh     chan struct{}
 	hbWakeCh         chan struct{}
@@ -400,7 +402,11 @@ func (rs *runtimeState) applyConfig(ctx context.Context, next ConfigSyncPayload)
 		if cliBase == "" {
 			cliBase = cfgSnap.UpdateDownloadBase
 		}
-		rs.updater.SetSources(cliBase, next.GitHubMirror)
+		mirror := next.GitHubMirror
+		if rs.mirrorOverride != "" {
+			mirror = rs.mirrorOverride
+		}
+		rs.updater.SetSources(cliBase, mirror)
 	}
 	if intervalChanged {
 		select {
@@ -513,6 +519,9 @@ func Run(ctx context.Context, cfg enroll.Config, api *localapi.Server, opts Opti
 
 	probeSrv := probe.NewServer()
 	defer probeSrv.Close()
+	if opts.MirrorOverride != "" {
+		cfg.GitHubMirror = opts.MirrorOverride
+	}
 	effectiveUpdateBase := strings.TrimSpace(opts.UpdateAPIBase)
 	if effectiveUpdateBase == "" {
 		effectiveUpdateBase = strings.TrimSpace(cfg.UpdateDownloadBase)
@@ -520,6 +529,7 @@ func Run(ctx context.Context, cfg enroll.Config, api *localapi.Server, opts Opti
 	rs := &runtimeState{
 		cfg:              cfg,
 		cliUpdateAPIBase: strings.TrimSpace(opts.UpdateAPIBase),
+		mirrorOverride:   opts.MirrorOverride,
 		updateWakeCh:     make(chan struct{}, 1),
 		hbWakeCh:         make(chan struct{}, 1),
 		probeSrv:         probeSrv,

@@ -66,11 +66,36 @@ func main() {
 	service := flag.Bool("service", false, "作为 Windows 系统服务运行")
 	userTask := flag.Bool("user-task", false, "作为 Windows 当前用户登录任务运行")
 	version := flag.Bool("version", false, "显示版本")
+	validate := flag.Bool("check-overrides", false, "校验可执行文件同目录的 moshiro-agent.json")
 	check := flag.Bool("check", false, "只检查服务端连通性")
 	flag.Parse()
 	if *version {
 		fmt.Println(buildinfo.Version)
 		return
+	}
+	local, loadErr := localOverrides()
+	if loadErr != nil {
+		if *validate || *check {
+			log.Fatalf("%s 校验失败：%v", overrideName, loadErr)
+		}
+		log.Printf("忽略 %s，使用服务参数：%v", overrideName, loadErr)
+	}
+	if *validate {
+		if local.present {
+			fmt.Println("moshiro-agent.json 校验通过")
+		} else {
+			fmt.Println("未找到 moshiro-agent.json，使用服务参数")
+		}
+		return
+	}
+	if local.proxy != nil {
+		cfg.BackendProxy = *local.proxy
+	}
+	if local.listen != "" {
+		*listen = local.listen
+	}
+	if local.api != "" {
+		*update = local.api
 	}
 	if flag.NArg() != 0 || !validBackend(cfg.BackendURL) {
 		log.Fatal("请通过 -backend 指定有效的 HTTP(S) 服务端地址")
@@ -112,7 +137,9 @@ func main() {
 	if *userTask {
 		os.Setenv("MOSHIRO_SUPERVISED", "task")
 	}
-	run := func(ctx context.Context) error { return serve(ctx, cfg, *listen, *update) }
+	run := func(ctx context.Context) error {
+		return serve(ctx, cfg, *listen, control.Options{UpdateAPIBase: *update, MirrorOverride: local.mirror})
+	}
 	if *service {
 		if err := runService(run); err != nil {
 			log.Fatal(err)
@@ -194,7 +221,7 @@ func exchange(args []string, in io.Reader, out io.Writer) error {
 	return err
 }
 
-func serve(ctx context.Context, cfg enroll.Config, listen, update string) error {
+func serve(ctx context.Context, cfg enroll.Config, listen string, opts control.Options) error {
 	addr, err := net.ResolveTCPAddr("tcp", listen)
 	if err != nil || !addr.IP.IsLoopback() {
 		return fmt.Errorf("本地 API 必须监听环回地址")
@@ -211,7 +238,7 @@ func serve(ctx context.Context, cfg enroll.Config, listen, update string) error 
 			log.Printf("本地接口异常: %v", err)
 		}
 	}()
-	control.Run(ctx, cfg, api, control.Options{UpdateAPIBase: update})
+	control.Run(ctx, cfg, api, opts)
 	return nil
 }
 func checkBackend(client *http.Client, backend string) error {

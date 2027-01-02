@@ -37,6 +37,9 @@ func parseCLIArgs(raw []string) (cliOptions, error) {
 	opts := cliOptions{
 		listenAddr: defaultListen(),
 	}
+	if local, err := localOverrides(); err == nil && local.listen != "" {
+		opts.listenAddr = local.listen
+	}
 	for i := 0; i < len(raw); i++ {
 		arg := raw[i]
 		switch {

@@ -92,6 +92,31 @@ curl --proxy http://127.0.0.1:7890 --noproxy '' -fsSL https://example.com/Ab3De 
 
 安装脚本与新版 Agent 优先通过镜像访问 GitHub，失败时直连。版本信息、校验文件和安装包分别尝试。Agent 单次请求连续 45 秒没有数据时切换线路或报告失败，持续收到数据时不再受两分钟总时长限制。自定义仓库 API 独立配置，非 GitHub 地址不会拼接镜像前缀。只使用可信镜像，安装包及其校验文件可能来自同一来源。
 
+### 本机启动覆盖
+
+在实际可执行文件旁创建可选的 `moshiro-agent.json`。Linux 和 macOS 系统级默认路径为 `/opt/moshiro-agent.json`。Windows 当前用户安装时为 `%LOCALAPPDATA%\Programs\Moshiro\Agent\moshiro-agent.json`，全局安装时为 `%ProgramFiles%\Moshiro\Agent\moshiro-agent.json`。安装器不会自动创建该文件。更新时仅替换程序，保留本机设置。
+
+```json
+{
+  "backend-proxy": "http://127.0.0.1:7890",
+  "github-mirror": "https://mirror.example.com/",
+  "listen": "127.0.0.1:19401"
+}
+```
+
+只写需要覆盖的字段，示例地址请换成目标机器可用的地址。启动时读取一次，修改后重启服务。文件优先于服务参数和对应的后台设置。删除字段再重启可恢复原有策略。
+
+| 字段 | 用途 |
+| --- | --- |
+| `backend-proxy` | 管理连接 HTTP 代理，填 `off` 取消启动参数中的代理。不影响安装器和探测。 |
+| `github-mirror` | 固定本机 GitHub HTTPS 镜像前缀，填 `off` 仅直连。省略时跟随后台。 |
+| `update-api` | 自定义 HTTPS 仓库 API 根地址，Agent 自动追加版本查询路径。通常省略。 |
+| `listen` | 本地 API 的环回 IP 与端口，状态和健康检查命令会自动读取。 |
+
+使用 Agent 的 `-check-overrides` 选项离线检查文件。文件必须是 UTF-8 普通文件，最大 16 KiB，不能是软链接。只支持表中字段，不能设置服务端地址、凭据或执行权限。校验失败时服务忽略整份文件并记录警告。
+
+系统级安装仍需管理员维护文件，无需改服务定义。Linux 和 macOS 使用服务账户或 root 所有的文件，建议权限 0600，不允许组或其他用户写入。Windows 用户级安装允许当前用户写入，系统服务的文件所有者和写入权限应限于 SYSTEM 和 Administrators。只使用可信更新源。
+
 ### 进程权限
 
 管理端在节点配置的「进程」页分别开启实时查看、启动参数摘要和历史采集。三项默认关闭。实时查看也授权具有遥测读取权限的 MCP。管理员页面每 3 秒请求一次，多个查看者共享 2 秒内的采样，离开页面停止。每次最多传输约 480 KiB，超限时优先显示 CPU 和内存占用高的进程。首次采样后才能计算速率，系统权限不足时部分指标可能为零。
