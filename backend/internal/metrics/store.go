@@ -4,12 +4,14 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"sync"
 	"time"
 
 	_ "modernc.org/sqlite"
+	"moshiro/backend/internal/sqlbatch"
 )
 
 const (
@@ -416,10 +418,12 @@ CREATE INDEX IF NOT EXISTS idx_diag_history_ts ON diag_history(ts);
 
 // Store manages the independent 90-day time-series SQLite database (data/metrics.db).
 type Store struct {
-	db     *sql.DB
-	path   string
-	cancel context.CancelFunc
-	wg     sync.WaitGroup
+	writes  *sqlbatch.Writer
+	traffic trafficBuffer
+	db      *sql.DB
+	path    string
+	cancel  context.CancelFunc
+	wg      sync.WaitGroup
 }
 
 func Open(path string) (*Store, error) {
@@ -472,8 +476,9 @@ func Open(path string) (*Store, error) {
 		_, _ = db.Exec(stmt)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	s := &Store{db: db, path: path, cancel: cancel}
-	s.wg.Add(1)
+	s := &Store{writes: sqlbatch.New(db), db: db, path: path, cancel: cancel}
+	s.wg.Add(2)
+	go s.trafficLoop(ctx)
 	go s.pruneLoop(ctx)
 	return s, nil
 }
@@ -592,7 +597,7 @@ func (s *Store) Close() error {
 		s.cancel()
 	}
 	s.wg.Wait()
-	return s.db.Close()
+	return errors.Join(s.flushTraffic(true), s.db.Close())
 }
 
 func (s *Store) pruneLoop(ctx context.Context) {

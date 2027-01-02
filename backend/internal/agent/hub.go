@@ -2,9 +2,11 @@ package agent
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net"
 	"net/http"
 	"strings"
@@ -82,11 +84,12 @@ type LightBatchPayload struct {
 }
 
 type agentConn struct {
-	nodeID   int64
-	conn     *websocket.Conn
-	remoteIP string
-	writeMu  sync.Mutex
-	onBytes  func(nodeID int64, rxRaw, txRaw int64)
+	nodeID     int64
+	conn       *websocket.Conn
+	remoteIP   string
+	writeMu    sync.Mutex
+	lastConfig [sha256.Size]byte
+	onBytes    func(nodeID int64, rxRaw, txRaw int64)
 }
 
 func (ac *agentConn) writeEnvelope(ctx context.Context, msgType string, payload any) error {
@@ -105,9 +108,19 @@ func (ac *agentConn) writeEnvelope(ctx context.Context, msgType string, payload 
 	}
 	ac.writeMu.Lock()
 	defer ac.writeMu.Unlock()
+	var digest [sha256.Size]byte
+	if msgType == "config.sync" {
+		digest = sha256.Sum256(raw)
+		if digest == ac.lastConfig {
+			return nil
+		}
+	}
 	wctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	err = ac.conn.Write(wctx, websocket.MessageText, frame)
+	if err == nil && msgType == "config.sync" {
+		ac.lastConfig = digest
+	}
 	if err == nil && ac.onBytes != nil {
 		ac.onBytes(ac.nodeID, 0, int64(len(frame)))
 	}
@@ -133,6 +146,9 @@ type Hub struct {
 	runningTasks     map[int64]bool
 	runningDiagTasks map[int64]bool
 
+	configMu    sync.Mutex
+	pendingMu   sync.Mutex
+	pending     map[int64]bool
 	subMu       sync.Mutex
 	displaySubs map[chan struct{}]struct{}
 	probeSubs   map[chan []PublicProbeLightTick]struct{}
@@ -294,25 +310,12 @@ func (h *Hub) buildSchedule(task Task, sender, receiver Node, direction string, 
 	}, true
 }
 
-func (h *Hub) buildNodeProbePlan(ctx context.Context, node Node) ([]PeerGrant, []ProbeSchedule) {
-	taskView, err := h.svc.ListTasks(ctx)
-	if err != nil || len(taskView.Items) == 0 {
-		return nil, nil
-	}
-	nodeView, err := h.svc.ListNodes(ctx)
-	if err != nil {
-		return nil, nil
-	}
-	nodeMap := make(map[int64]Node, len(nodeView.Items))
-	for _, n := range nodeView.Items {
-		nodeMap[n.ID] = n
-	}
-
+func (h *Hub) configPayload(node Node, nodeMap map[int64]Node, tasks []Task) ConfigSyncPayload {
 	var grants []PeerGrant
 	var schedules []ProbeSchedule
 	seenGrant := make(map[int64]bool)
 
-	for _, t := range taskView.Items {
+	for _, t := range tasks {
 		if !t.Enabled || t.TaskToken == "" {
 			continue
 		}
@@ -346,11 +349,6 @@ func (h *Hub) buildNodeProbePlan(ctx context.Context, node Node) ([]PeerGrant, [
 			}
 		}
 	}
-	return grants, schedules
-}
-
-func (h *Hub) configPayload(ctx context.Context, node Node) ConfigSyncPayload {
-	grants, schedules := h.buildNodeProbePlan(ctx, node)
 	cpuFreqOn := node.CPUFreqEnabled
 	hp := node.HealthProbeSec
 	return ConfigSyncPayload{
@@ -396,37 +394,116 @@ func (h *Hub) Disconnect(id int64) {
 	}
 }
 
-func (h *Hub) PushConfig(ctx context.Context, node Node) {
-	h.mu.RLock()
-	ac := h.conns[node.ID]
-	h.mu.RUnlock()
-	if ac == nil {
-		return
+// 合并集中上线和地址变更，每轮仅加载一次任务及节点快照。
+func (h *Hub) queueConfig(id int64) {
+	h.pendingMu.Lock()
+	defer h.pendingMu.Unlock()
+	if h.pending == nil {
+		h.pending = make(map[int64]bool)
+		time.AfterFunc(75*time.Millisecond, func() {
+			h.configMu.Lock()
+			defer h.configMu.Unlock()
+			h.pendingMu.Lock()
+			changed := h.pending
+			h.pending = nil
+			h.pendingMu.Unlock()
+			h.syncConfigLocked(context.Background(), changed, true)
+		})
 	}
-	_ = ac.writeEnvelope(ctx, "config.sync", h.configPayload(ctx, node))
+	h.pending[id] = true
+}
+
+func (h *Hub) PushConfig(ctx context.Context, node Node) {
+	h.syncConfig(ctx, map[int64]bool{node.ID: true}, true)
 }
 
 func (h *Hub) SyncNodes(ctx context.Context, ids ...int64) {
-	seen := make(map[int64]bool, len(ids))
+	targets := make(map[int64]bool, len(ids))
 	for _, id := range ids {
-		if id <= 0 || seen[id] {
-			continue
-		}
-		seen[id] = true
-		if n, err := h.svc.GetNode(ctx, id); err == nil && !n.Disabled {
-			h.PushConfig(ctx, n)
-		}
+		targets[id] = true
 	}
+	h.syncConfig(ctx, targets, false)
 }
 
 func (h *Hub) BroadcastConfig(ctx context.Context) {
-	view, err := h.svc.ListNodes(ctx)
+	h.syncConfig(ctx, nil, false)
+}
+
+// 仅将直接向变更节点发起探测的发送端加入同步范围，避免沿任务链扩散。
+func configTargets(tasks []Task, changed map[int64]bool, peers bool) map[int64]bool {
+	if !peers {
+		return changed
+	}
+	targets := make(map[int64]bool, len(changed))
+	for id := range changed {
+		targets[id] = true
+	}
+	for _, t := range tasks {
+		if !t.Enabled {
+			continue
+		}
+		if changed[t.TargetAgentID] {
+			targets[t.SourceAgentID] = true
+		}
+		if t.Bidirectional && changed[t.SourceAgentID] {
+			targets[t.TargetAgentID] = true
+		}
+	}
+	return targets
+}
+
+func (h *Hub) syncConfig(ctx context.Context, changed map[int64]bool, peers bool) {
+	h.configMu.Lock()
+	defer h.configMu.Unlock()
+	h.syncConfigLocked(ctx, changed, peers)
+}
+
+func (h *Hub) syncConfigLocked(ctx context.Context, changed map[int64]bool, peers bool) {
+	tasks, err := h.svc.ListTasks(ctx)
 	if err != nil {
+		slog.Error("读取探测计划失败", "err", err)
 		return
 	}
-	for _, n := range view.Items {
-		if !n.Disabled {
-			h.PushConfig(ctx, n)
+	nodes, err := h.svc.listNodeRows(ctx)
+	if err != nil {
+		slog.Error("读取节点配置失败", "err", err)
+		return
+	}
+	targets := configTargets(tasks.Items, changed, peers)
+	byID := make(map[int64]Node, len(nodes))
+	byNode := make(map[int64][]Task)
+	for _, n := range nodes {
+		byID[n.ID] = n
+	}
+	for _, t := range tasks.Items {
+		if !t.Enabled {
+			continue
+		}
+		byNode[t.SourceAgentID] = append(byNode[t.SourceAgentID], t)
+		byNode[t.TargetAgentID] = append(byNode[t.TargetAgentID], t)
+	}
+	// 限制并行发送数量，避免单条慢连接阻塞其余节点。
+	var sends sync.WaitGroup
+	slots := make(chan struct{}, 16)
+	defer sends.Wait()
+	for _, n := range nodes {
+		if ctx.Err() != nil {
+			return
+		}
+		if n.Disabled || (targets != nil && !targets[n.ID]) {
+			continue
+		}
+		h.mu.RLock()
+		ac := h.conns[n.ID]
+		h.mu.RUnlock()
+		if ac != nil {
+			slots <- struct{}{}
+			sends.Go(func() {
+				defer func() { <-slots }()
+				if err := ac.writeEnvelope(ctx, "config.sync", h.configPayload(n, byID, byNode[n.ID])); err != nil {
+					slog.Warn("配置下发失败", "node_id", n.ID, "err", err)
+				}
+			})
 		}
 	}
 }
@@ -1027,7 +1104,7 @@ func (h *Hub) HandleConnect(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{
-		CompressionMode: websocket.CompressionContextTakeover,
+		CompressionMode: websocket.CompressionNoContextTakeover,
 	})
 	if err != nil {
 		return
@@ -1040,13 +1117,13 @@ func (h *Hub) HandleConnect(w http.ResponseWriter, r *http.Request) {
 		}
 		nowTS := time.Now().UTC().Unix()
 		// From Backend perspective, rxRaw is ingress to Backend (egress from Agent).
-		_ = ms.RecordTrafficDelta(context.Background(), metrics.TrafficDelta{
+		ms.BufferTraffic(metrics.TrafficDelta{
 			NodeID:    0,
 			TS:        nowTS,
 			CtrlRawRx: rxRaw,
 			CtrlRawTx: txRaw,
 		})
-		_ = ms.RecordTrafficDelta(context.Background(), metrics.TrafficDelta{
+		ms.BufferTraffic(metrics.TrafficDelta{
 			NodeID:    nodeID,
 			TS:        nowTS,
 			CtrlRawRx: txRaw,
@@ -1056,11 +1133,12 @@ func (h *Hub) HandleConnect(w http.ResponseWriter, r *http.Request) {
 	ac := &agentConn{nodeID: node.ID, conn: conn, remoteIP: remoteHostIP(r), onBytes: recordCtrl}
 
 	h.mu.Lock()
-	if prev := h.conns[node.ID]; prev != nil {
-		_ = prev.conn.Close(websocket.StatusGoingAway, "replaced by new connection")
-	}
+	prev := h.conns[node.ID]
 	h.conns[node.ID] = ac
 	h.mu.Unlock()
+	if prev != nil {
+		_ = prev.conn.CloseNow()
+	}
 
 	defer func() {
 		h.mu.Lock()
@@ -1072,10 +1150,28 @@ func (h *Hub) HandleConnect(w http.ResponseWriter, r *http.Request) {
 		h.notifyDisplay()
 	}()
 
-	// Push current config + peer grants + autonomous probe schedules immediately.
-	_ = ac.writeEnvelope(r.Context(), "config.sync", h.configPayload(r.Context(), node))
-	// Refresh any peer nodes that depend on this node's newly connected remote IP.
-	go h.BroadcastConfig(context.Background())
+	h.queueConfig(node.ID)
+	refreshAddress := func(v4, v6 string, tel *Telemetry) {
+		if tel != nil {
+			if v4 == "" {
+				v4 = tel.PublicIPv4
+			}
+			if v6 == "" {
+				v6 = tel.PublicIPv6
+			}
+		}
+		v4 = sanitizePublicIP(v4, false)
+		v6 = sanitizePublicIP(v6, true)
+		if (v4 != "" && v4 != node.PublicIPv4) || (v6 != "" && v6 != node.PublicIPv6) {
+			if v4 != "" {
+				node.PublicIPv4 = v4
+			}
+			if v6 != "" {
+				node.PublicIPv6 = v6
+			}
+			h.queueConfig(node.ID)
+		}
+	}
 
 	for {
 		_, data, err := conn.Read(r.Context())
@@ -1091,19 +1187,27 @@ func (h *Hub) HandleConnect(w http.ResponseWriter, r *http.Request) {
 		case "agent.hello":
 			var p HelloPayload
 			if json.Unmarshal(env.Payload, &p) == nil {
-				_ = h.svc.RecordHello(r.Context(), node.ID, p)
+				if h.svc.RecordHello(r.Context(), node.ID, p) == nil {
+					refreshAddress(p.PublicIPv4, p.PublicIPv6, p.Telemetry)
+				}
 				h.notifyDisplay()
-				go h.BroadcastConfig(context.Background())
 			}
 		case "agent.heartbeat":
 			var p HeartbeatPayload
 			if json.Unmarshal(env.Payload, &p) == nil {
-				_ = h.svc.RecordHeartbeatPayload(r.Context(), node.ID, p)
+				if h.svc.RecordHeartbeatPayload(r.Context(), node.ID, p) == nil {
+					refreshAddress(p.PublicIPv4, p.PublicIPv6, p.Telemetry)
+				}
 				h.notifyDisplay()
 			}
 		case "config.ack":
 			var p ConfigAckPayload
 			if json.Unmarshal(env.Payload, &p) == nil {
+				if p.Error != "" {
+					ac.writeMu.Lock()
+					ac.lastConfig = [sha256.Size]byte{}
+					ac.writeMu.Unlock()
+				}
 				_ = h.svc.RecordConfigAck(r.Context(), node.ID, p)
 			}
 		case "update.status":
@@ -1122,7 +1226,7 @@ func (h *Hub) HandleConnect(w http.ResponseWriter, r *http.Request) {
 				if ms := h.svc.Metrics(); ms != nil {
 					// Account approximate light-probe wire bytes (default 64B payload + ~48B header per observation).
 					estBytes := int64(len(batch.Samples)) * 112
-					_ = ms.RecordTrafficDelta(r.Context(), metrics.TrafficDelta{
+					ms.BufferTraffic(metrics.TrafficDelta{
 						NodeID:  node.ID,
 						TS:      time.Now().UTC().Unix(),
 						ProbeRx: estBytes,
@@ -1148,13 +1252,15 @@ func (h *Hub) HandleConnect(w http.ResponseWriter, r *http.Request) {
 						})
 					}
 					h.notifyProbeTicks(ticks)
+				} else {
+					slog.Error("轻量探测批次写入失败", "node_id", node.ID, "err", err)
 				}
 			}
 		case "probe.report":
 			var rep ProbeReport
 			if json.Unmarshal(env.Payload, &rep) == nil {
 				if ms := h.svc.Metrics(); ms != nil && (rep.BytesSent > 0 || rep.BytesReceived > 0) {
-					_ = ms.RecordTrafficDelta(r.Context(), metrics.TrafficDelta{
+					ms.BufferTraffic(metrics.TrafficDelta{
 						NodeID:  node.ID,
 						TS:      time.Now().UTC().Unix(),
 						ProbeTx: rep.BytesSent,
@@ -1167,6 +1273,8 @@ func (h *Hub) HandleConnect(w http.ResponseWriter, r *http.Request) {
 						"protocol":   rep.Protocol,
 						"direction":  rep.Direction,
 					})
+				} else {
+					slog.Error("探测结果写入失败", "node_id", node.ID, "err", err)
 				}
 			}
 		case "proc.report":

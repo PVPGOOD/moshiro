@@ -73,11 +73,12 @@
 ### `GET /api/v1/agent/connect`
 
 - **鉴权**：`Authorization: Bearer msa_<hex>`
-- **传输压缩**：支持 RFC 7692 `permessage-deflate`（`CompressionContextTakeover`）对心跳、遥测、探测报告与 Trace 结果透明无损压缩。
+- **传输压缩**：支持 RFC 7692 `permessage-deflate`（`CompressionNoContextTakeover`）对心跳、遥测、探测报告与 Trace 结果透明无损压缩。
 - **连接规则**：
   - 每个节点同时仅保留一条活跃连接，新连接上线会关闭旧连接。
   - 断连后指数退避 + 随机抖动重连：`1s → 2s → 4s → ... → 30s`。
-  - 心跳超时阈值：`45s`（推荐按 `heartbeat_sec` 发送，默认 `15s`）。
+  - 心跳随遥测批次发送。新节点默认每秒采样，每 10 秒上报一次，轻量探测默认每 3 秒上报一次。离线阈值取 45 秒和两倍遥测上报周期中的较大值。
+  - 节点上线及地址变更在 75 毫秒窗口内合并，配置同步覆盖当前节点及直接依赖它的发送端。同一连接跳过内容相同的配置，重连后重新下发。
 
 ### 通用消息信封
 

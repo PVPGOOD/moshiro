@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"moshiro/backend/internal/metrics"
+	"moshiro/backend/internal/sqlbatch"
 )
 
 const Schema = `
@@ -26,7 +27,7 @@ CREATE TABLE IF NOT EXISTS agent_nodes (
 	protocols_json TEXT NOT NULL DEFAULT '["tcp","tls","quic"]',
 	heartbeat_sec INTEGER NOT NULL DEFAULT 15,
 	telemetry_sample_sec INTEGER NOT NULL DEFAULT 1,
-	telemetry_report_sec INTEGER NOT NULL DEFAULT 3,
+	telemetry_report_sec INTEGER NOT NULL DEFAULT 10,
 	light_report_sec INTEGER NOT NULL DEFAULT 3,
 	cpu_freq_enabled INTEGER NOT NULL DEFAULT 1,
 	proc_sample_sec INTEGER NOT NULL DEFAULT 60,
@@ -130,12 +131,13 @@ var (
 )
 
 type Service struct {
+	writes  *sqlbatch.Writer
 	db      *sql.DB
 	metrics *metrics.Store
 }
 
 func New(db *sql.DB) *Service {
-	return &Service{db: db}
+	return &Service{writes: sqlbatch.New(db), db: db}
 }
 
 func (s *Service) SetMetrics(st *metrics.Store) {
@@ -258,7 +260,7 @@ func clampFreqDefaults(sampleSec, reportSec, lightReportSec int) (int, int, int)
 		sampleSec = 30
 	}
 	if reportSec < 1 {
-		reportSec = 3
+		reportSec = 10
 	} else if reportSec > 60 {
 		reportSec = 60
 	}

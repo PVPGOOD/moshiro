@@ -2,6 +2,7 @@ package metrics
 
 import (
 	"context"
+	"database/sql"
 	"math"
 	"sort"
 	"strings"
@@ -44,111 +45,106 @@ func (s *Store) RecordProbeLightBatch(ctx context.Context, samples []ProbeLightS
 	if s == nil || len(samples) == 0 {
 		return nil
 	}
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	rawStmt, err := tx.PrepareContext(ctx, `
+	return s.writes.Do(ctx, func(ctx context.Context, tx *sql.Tx) error {
+		rawStmt, err := tx.PrepareContext(ctx, `
 		INSERT INTO probe_light_raw (
 			task_id, protocol, ip_family, direction, ts, seq, ok, rtt_ms, connect_ms, retrans
 		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(task_id, protocol, ip_family, direction, ts, seq) DO UPDATE SET
 			ok = excluded.ok, rtt_ms = excluded.rtt_ms, connect_ms = excluded.connect_ms, retrans = excluded.retrans
 	`)
-	if err != nil {
-		_ = tx.Rollback()
-		return err
-	}
-	defer rawStmt.Close()
-
-	type aggKey struct {
-		taskID   int64
-		proto    string
-		fam      string
-		dir      string
-		bucketTS int64
-	}
-	type aggAcc struct {
-		total      int
-		ok         int
-		rtts       []float64
-		rttSum     float64
-		jitterSum  float64
-		connectSum float64
-		retransSum int64
-	}
-	minAgg := make(map[aggKey]*aggAcc)
-	hourAgg := make(map[aggKey]*aggAcc)
-	type streamKey struct {
-		taskID int64
-		proto  string
-		fam    string
-		dir    string
-	}
-	lastRTT := make(map[streamKey]float64)
-
-	addTo := func(m map[aggKey]*aggAcc, k aggKey, ok bool, rtt, jitter, connMS float64, retrans int64) {
-		a := m[k]
-		if a == nil {
-			a = &aggAcc{}
-			m[k] = a
-		}
-		a.total++
-		if ok {
-			a.ok++
-			a.rtts = append(a.rtts, rtt)
-			a.rttSum += rtt
-			a.jitterSum += jitter
-		}
-		if connMS > 0 {
-			a.connectSum += connMS
-		}
-		a.retransSum += retrans
-	}
-
-	nowUnix := time.Now().UTC().Unix()
-	for _, sm := range samples {
-		if sm.TaskID <= 0 {
-			continue
-		}
-		proto := strings.ToLower(strings.TrimSpace(sm.Protocol))
-		if proto != "tcp" && proto != "tls" && proto != "quic" {
-			continue
-		}
-		fam := strings.ToLower(strings.TrimSpace(sm.IPFamily))
-		if fam != "ipv4" && fam != "ipv6" {
-			fam = "ipv4"
-		}
-		dir := strings.TrimSpace(sm.Direction)
-		if dir == "" {
-			dir = "a_to_b"
-		}
-		ts := sm.TS
-		if ts <= 0 {
-			ts = nowUnix
-		}
-		okInt := 0
-		var jitter float64
-		if sm.OK {
-			okInt = 1
-			sk := streamKey{sm.TaskID, proto, fam, dir}
-			if prev, exists := lastRTT[sk]; exists && prev > 0 {
-				jitter = math.Abs(sm.RTTMS - prev)
-			}
-			lastRTT[sk] = sm.RTTMS
-		}
-		if _, err := rawStmt.ExecContext(ctx, sm.TaskID, proto, fam, dir, ts, sm.Seq, okInt, sm.RTTMS, sm.ConnectMS, sm.RetransDelta); err != nil {
-			_ = tx.Rollback()
+		if err != nil {
 			return err
 		}
-		mk := aggKey{sm.TaskID, proto, fam, dir, truncateMinute(ts)}
-		hk := aggKey{sm.TaskID, proto, fam, dir, truncateHour(ts)}
-		addTo(minAgg, mk, sm.OK, sm.RTTMS, jitter, sm.ConnectMS, sm.RetransDelta)
-		addTo(hourAgg, hk, sm.OK, sm.RTTMS, jitter, sm.ConnectMS, sm.RetransDelta)
-	}
+		defer rawStmt.Close()
 
-	upsertRollup := func(table string, data map[aggKey]*aggAcc) error {
-		stmt, err := tx.PrepareContext(ctx, `
+		type aggKey struct {
+			taskID   int64
+			proto    string
+			fam      string
+			dir      string
+			bucketTS int64
+		}
+		type aggAcc struct {
+			total      int
+			ok         int
+			rtts       []float64
+			rttSum     float64
+			jitterSum  float64
+			connectSum float64
+			retransSum int64
+		}
+		minAgg := make(map[aggKey]*aggAcc)
+		hourAgg := make(map[aggKey]*aggAcc)
+		type streamKey struct {
+			taskID int64
+			proto  string
+			fam    string
+			dir    string
+		}
+		lastRTT := make(map[streamKey]float64)
+
+		addTo := func(m map[aggKey]*aggAcc, k aggKey, ok bool, rtt, jitter, connMS float64, retrans int64) {
+			a := m[k]
+			if a == nil {
+				a = &aggAcc{}
+				m[k] = a
+			}
+			a.total++
+			if ok {
+				a.ok++
+				a.rtts = append(a.rtts, rtt)
+				a.rttSum += rtt
+				a.jitterSum += jitter
+			}
+			if connMS > 0 {
+				a.connectSum += connMS
+			}
+			a.retransSum += retrans
+		}
+
+		nowUnix := time.Now().UTC().Unix()
+		for _, sm := range samples {
+			if sm.TaskID <= 0 {
+				continue
+			}
+			proto := strings.ToLower(strings.TrimSpace(sm.Protocol))
+			if proto != "tcp" && proto != "tls" && proto != "quic" {
+				continue
+			}
+			fam := strings.ToLower(strings.TrimSpace(sm.IPFamily))
+			if fam != "ipv4" && fam != "ipv6" {
+				fam = "ipv4"
+			}
+			dir := strings.TrimSpace(sm.Direction)
+			if dir == "" {
+				dir = "a_to_b"
+			}
+			ts := sm.TS
+			if ts <= 0 {
+				ts = nowUnix
+			}
+			okInt := 0
+			var jitter float64
+			if sm.OK {
+				okInt = 1
+				sk := streamKey{sm.TaskID, proto, fam, dir}
+				if prev, exists := lastRTT[sk]; exists && prev > 0 {
+					jitter = math.Abs(sm.RTTMS - prev)
+				}
+				lastRTT[sk] = sm.RTTMS
+			}
+			if _, err := rawStmt.ExecContext(ctx, sm.TaskID, proto, fam, dir, ts, sm.Seq, okInt, sm.RTTMS, sm.ConnectMS, sm.RetransDelta); err != nil {
+				return err
+			}
+			mk := aggKey{sm.TaskID, proto, fam, dir, truncateMinute(ts)}
+			hk := aggKey{sm.TaskID, proto, fam, dir, truncateHour(ts)}
+			addTo(minAgg, mk, sm.OK, sm.RTTMS, jitter, sm.ConnectMS, sm.RetransDelta)
+			addTo(hourAgg, hk, sm.OK, sm.RTTMS, jitter, sm.ConnectMS, sm.RetransDelta)
+		}
+
+		upsertRollup := func(table string, data map[aggKey]*aggAcc) error {
+			stmt, err := tx.PrepareContext(ctx, `
 			INSERT INTO `+table+` (
 				task_id, protocol, ip_family, direction, bucket_ts,
 				total_count, ok_count, rtt_sum, rtt_min, rtt_max, rtt_p95, rtt_p99,
@@ -166,39 +162,38 @@ func (s *Store) RecordProbeLightBatch(ctx context.Context, samples []ProbeLightS
 				connect_sum = `+table+`.connect_sum + excluded.connect_sum,
 				retrans_sum = `+table+`.retrans_sum + excluded.retrans_sum
 		`)
-		if err != nil {
-			return err
-		}
-		defer stmt.Close()
-		for k, a := range data {
-			var rMin, rMax, rP95, rP99 float64
-			if len(a.rtts) > 0 {
-				sort.Float64s(a.rtts)
-				rMin = a.rtts[0]
-				rMax = a.rtts[len(a.rtts)-1]
-				rP95 = percentileFloat(a.rtts, 95)
-				rP99 = percentileFloat(a.rtts, 99)
-			}
-			if _, err := stmt.ExecContext(ctx,
-				k.taskID, k.proto, k.fam, k.dir, k.bucketTS,
-				a.total, a.ok, a.rttSum, rMin, rMax, rP95, rP99,
-				a.jitterSum, a.connectSum, a.retransSum,
-			); err != nil {
+			if err != nil {
 				return err
 			}
+			defer stmt.Close()
+			for k, a := range data {
+				var rMin, rMax, rP95, rP99 float64
+				if len(a.rtts) > 0 {
+					sort.Float64s(a.rtts)
+					rMin = a.rtts[0]
+					rMax = a.rtts[len(a.rtts)-1]
+					rP95 = percentileFloat(a.rtts, 95)
+					rP99 = percentileFloat(a.rtts, 99)
+				}
+				if _, err := stmt.ExecContext(ctx,
+					k.taskID, k.proto, k.fam, k.dir, k.bucketTS,
+					a.total, a.ok, a.rttSum, rMin, rMax, rP95, rP99,
+					a.jitterSum, a.connectSum, a.retransSum,
+				); err != nil {
+					return err
+				}
+			}
+			return nil
+		}
+
+		if err := upsertRollup("probe_light_minutely", minAgg); err != nil {
+			return err
+		}
+		if err := upsertRollup("probe_light_hourly", hourAgg); err != nil {
+			return err
 		}
 		return nil
-	}
-
-	if err := upsertRollup("probe_light_minutely", minAgg); err != nil {
-		_ = tx.Rollback()
-		return err
-	}
-	if err := upsertRollup("probe_light_hourly", hourAgg); err != nil {
-		_ = tx.Rollback()
-		return err
-	}
-	return tx.Commit()
+	})
 }
 
 // QueryProbeLightAdaptive queries high-frequency small-packet RTT / jitter / loss / tail series

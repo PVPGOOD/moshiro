@@ -32,9 +32,9 @@
 | 状态 `code` | 标签 `label` | 语义 `tone` | 说明 |
 | --- | --- | --- | --- |
 | `pending` | 待接入 | `warning` | 已预登记，等待一键安装兑换凭据 |
-| `online` | 在线 | `success` | WSS 已连接且心跳正常（`< 45s`） |
+| `online` | 在线 | `success` | WSS 已连接且心跳正常（未超过离线阈值） |
 | `degraded` | 异常 | `warning` | 连接在线，但探测端口未就绪或连续异常 |
-| `offline` | 离线 | `danger` | 已认领节点断连或心跳超时（`>= 45s`） |
+| `offline` | 离线 | `danger` | 已认领节点断连或心跳超时（超过 45 秒与两倍遥测上报周期中的较大值） |
 | `updating` | 更新中 | `info` | 正在下载校验或应用自更新 |
 | `disabled` | 已禁用 | `neutral` | 管理员禁用，立即断开 WSS 并拒绝重连 |
 
