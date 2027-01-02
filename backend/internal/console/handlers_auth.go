@@ -17,7 +17,7 @@ func (c *Console) systemStatus(_ *http.Request) (httpx.Result, error) {
 	}), nil
 }
 
-func (c *Console) initialize(r *http.Request) (httpx.Result, error) {
+func (c *Console) initialize(r *http.Request, guest bool) (httpx.Result, error) {
 	if c.system.State() != system.StateInitializing {
 		return httpx.Result{}, mapMemberError(system.ErrAlreadyInitialized)
 	}
@@ -39,6 +39,9 @@ func (c *Console) initialize(r *http.Request) (httpx.Result, error) {
 	email := normalizeEmail(input.Email)
 	if !validEmail(email) {
 		return httpx.Result{}, mapMemberError(errInvalidEmail)
+	}
+	if guest && (input.AdminOrigin != "" || input.DisplayOrigin != "") {
+		return httpx.Result{}, httpx.ErrBadRequest
 	}
 	adminOrigin, err := system.NormalizeOrigin(input.AdminOrigin)
 	if err != nil {
@@ -83,6 +86,9 @@ func (c *Console) initialize(r *http.Request) (httpx.Result, error) {
 	}
 	c.notify.SetAdminOrigin(adminOrigin)
 	logging.SetActor(ctx, m.Username)
+	if guest {
+		return httpx.Created(map[string]string{"status": "ok"}), nil
+	}
 	if err := c.sessions.RenewToken(ctx); err != nil {
 		return httpx.Result{}, err
 	}

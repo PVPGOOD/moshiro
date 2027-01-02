@@ -260,7 +260,7 @@ func handleMigrateCommand(args []string) error {
 	return err
 }
 
-func buildAPIMux(management *console.Console) http.Handler {
+func buildAPIMux(management *console.Console, guest bool) http.Handler {
 	api := http.NewServeMux()
 	health := func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json; charset=utf-8")
@@ -275,7 +275,11 @@ func buildAPIMux(management *console.Console) http.Handler {
 	}
 	api.HandleFunc("GET /api/healthz", health)
 	api.HandleFunc("GET /api/v1/display/healthz", health)
-	management.Mount(api)
+	if guest {
+		management.MountGuest(api)
+	} else {
+		management.Mount(api)
+	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// Gate both REST and SSE before dispatch, including escaped URL segments.
 		p := path.Clean(r.URL.Path)
@@ -375,7 +379,7 @@ func routes(webDir string, management *console.Console, trusted []*net.IPNet) ht
 
 func routesDynamic(resolveWebDir func() string, management *console.Console, trusted []*net.IPNet) http.Handler {
 	mux := http.NewServeMux()
-	api := buildAPIMux(management)
+	api := buildAPIMux(management, false)
 	mux.Handle("/api/", logging.LogRequests(traffic.AttachClient(trusted, management.OriginGuard(api))))
 	mux.Handle("/", newStaticHandler(resolveWebDir, false))
 	return mux
@@ -385,8 +389,21 @@ func routesDynamic(resolveWebDir func() string, management *console.Console, tru
 // blocking /api/v1/admin/*, /api/v1/agent/*, and /api/v1/mcp so the guest port can be exposed directly via Tunnel.
 func guestRoutes(resolveWebDir func() string, management *console.Console, trusted []*net.IPNet) http.Handler {
 	mux := http.NewServeMux()
-	api := buildAPIMux(management)
-	guarded := allowAPIOnly(management.OriginGuard(api), isGuestAPIPath)
+	api := buildAPIMux(management, true)
+	guarded := allowAPIOnly(management.OriginGuard(api), func(p string) bool {
+		if path.Clean(p) == "/api/v1/auth/initialize" && management.SystemState() != system.StateInitializing {
+			return false
+		}
+		return isGuestAPIPath(p)
+	})
+	mux.HandleFunc("GET /setup", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
+		if management.SystemState() != system.StateInitializing {
+			http.NotFound(w, r)
+			return
+		}
+		http.Redirect(w, r, "/", http.StatusFound)
+	})
 	mux.Handle("/api/", logging.LogRequests(traffic.AttachClient(trusted, guarded)))
 	mux.Handle("/", newStaticHandler(resolveWebDir, false))
 	return mux
@@ -396,7 +413,7 @@ func guestRoutes(resolveWebDir func() string, management *console.Console, trust
 // suitable for binding to a separate domain or private Cloudflare Tunnel.
 func adminRoutes(resolveAdminDir func() string, management *console.Console, trusted []*net.IPNet) http.Handler {
 	mux := http.NewServeMux()
-	api := buildAPIMux(management)
+	api := buildAPIMux(management, false)
 	guarded := allowAPIOnly(management.OriginGuard(api), isAdminAPIPath)
 	mux.Handle("/api/", logging.LogRequests(traffic.AttachClient(trusted, guarded)))
 	mux.Handle("/", newStaticHandler(resolveAdminDir, true))

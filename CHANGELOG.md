@@ -6,6 +6,8 @@
 
 ### 新增
 
+- 展示端首页支持直接创建首个管理员。双端口部署下限制公网初始化频率，初始化成功后关闭展示端设置入口。
+
 - Agent 改为命令行启动，节点身份、配置和探测计划由 Backend 下发。支持 systemd、OpenRC、launchd、procd 和 Windows SCM，新增 macOS 双架构 Agent 包。Linux 和 macOS 系统级安装直接使用可执行文件 `/opt/moshiro`，Windows 支持当前用户和全局两种安装范围。
 
 ### 移除

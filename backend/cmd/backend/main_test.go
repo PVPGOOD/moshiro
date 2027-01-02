@@ -322,3 +322,43 @@ func TestDualPortAgentOriginUsesAdminDomain(t *testing.T) {
 		t.Fatalf("expected install URL to use MOSHIRO_AGENT_ORIGIN override, got %s", bodyEnv)
 	}
 }
+
+func TestGuestSetup(t *testing.T) {
+	c, err := console.Open(filepath.Join(t.TempDir(), "main.db"), false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	h := guestRoutes(func() string { return "" }, c, nil)
+	post := func(ip, claim string, want int) {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodPost, "/api/v1/auth/initialize", strings.NewReader(`{"claim_code":"`+claim+`","username":"owner","email":"owner@example.com","password":"owner12345"}`))
+		req.RemoteAddr = ip + ":1234"
+		req.Header.Set("Content-Type", "application/json")
+		res := httptest.NewRecorder()
+		h.ServeHTTP(res, req)
+		if res.Code != want || len(res.Result().Cookies()) != 0 || strings.Contains(res.Body.String(), "owner") {
+			t.Fatalf("unexpected guest response %d, want %d", res.Code, want)
+		}
+	}
+	check := func(want int) {
+		t.Helper()
+		res := httptest.NewRecorder()
+		h.ServeHTTP(res, httptest.NewRequest(http.MethodGet, "/setup", nil))
+		if res.Code != want {
+			t.Fatalf("setup %d, want %d", res.Code, want)
+		}
+	}
+	check(302)
+	code := c.ClaimCode()
+	for range 5 {
+		post("192.0.2.1", "wrong", 403)
+	}
+	post("192.0.2.1", code, 429)
+	post("192.0.2.2", code, 201)
+	check(404)
+	post("192.0.2.2", code, 404)
+	if c.ClaimCode() != "" {
+		t.Fatal("claim still active")
+	}
+}

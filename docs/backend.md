@@ -20,7 +20,7 @@
 
 ## 身份、会话与权限
 
-- **初始化**：首次启动在日志打印一次性认领码 `claim_code`，通过管理端 `/setup`（`POST /api/v1/auth/initialize`）创建首个管理员。
+- **初始化**：首次启动在日志打印一次性认领码 `claim_code`，在展示端首页或管理端 `/setup` 创建首个管理员。双端口模式下，展示端的 `POST /api/v1/auth/initialize` 仅在首次设置期间可用，不签发管理会话，不设置跨域来源。完成后展示端自动进入监控页。
 - **密码与会话**：使用 Argon2id 哈希密码；使用 SCS 管理会话并持久化到 SQLite（`moshiro_session` Cookie，`HttpOnly`、`SameSite=Lax`，默认 `Secure=true`、14 天有效期、`Persist=false`）。本地开发可通过 `-secure-cookies=false` 关闭 HTTPS 要求。
 - **角色模型**：`admin`（全部管理操作）与 `viewer`（只读查看）。新注册成员默认为 `viewer`，角色变更与审计记录在同一事务内提交，且至少保留一名管理员。
 - **API Key 与 MCP Scope**：`backend/internal/apikey/` 签发独立密钥（仅存哈希），覆盖 `overview:read`、`traffic:read`、`audit:read`、`update:read/write`、`notify:read/write`、`agents:read/write`、`telemetry:read/write`、`accounting:read/write` 与 `storage:read/write`。

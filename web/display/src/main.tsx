@@ -7,7 +7,7 @@ import { formatBytesRate, formatRangeReadout, resolveTimeRange, type ProbeMetric
 import { DiagDetailView } from './components/DiagDetailView'
 import { NodeCard } from './components/NodeCard'
 import { NodeDetailView } from './components/NodeDetailView'
-import { SetupPending } from './components/SetupPending'
+import { SetupForm } from './components/SetupForm'
 import { TaskDetailView } from './components/TaskDetailView'
 import { backendTone, formatBytes } from './format'
 import {
@@ -86,6 +86,7 @@ function App() {
     applyTheme(next)
   }
 
+  const setupActive = useRef(false)
   const activeRefresh = useRef<AbortController | null>(null)
   const refresh = useCallback(async () => {
     if (activeRefresh.current) return
@@ -100,6 +101,7 @@ function App() {
       const health = await hRes.json()
       if (activeRefresh.current !== controller) return
       if (health.status !== 'ok') throw new Error('health')
+      setupActive.current = health.state === 'initializing'
       setBackendState(health.state)
       setBackendLabel(health.state_label)
       if (health.state === 'initializing') {
@@ -119,7 +121,7 @@ function App() {
       if (tRes.ok) setTasksData((await tRes.json()) as TasksResponse)
       if (dRes.ok) setDiagTasksData((await dRes.json()) as DiagTasksResponse)
     } catch {
-      if (activeRefresh.current === controller) {
+      if (activeRefresh.current === controller && !setupActive.current) {
         setBackendState('offline')
         setBackendLabel('连接失败')
       }
@@ -468,7 +470,7 @@ function App() {
         {backendState === 'checking' ? (
           <main className="setup-pending" role="status"><p className="muted-note">{backendLabel}…</p></main>
         ) : (
-          <SetupPending label={backendLabel} refreshing={refreshing} onRefresh={() => void refresh()} />
+          <SetupForm />
         )}
       </>
     )

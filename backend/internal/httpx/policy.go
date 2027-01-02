@@ -8,6 +8,8 @@ import (
 	"time"
 
 	"golang.org/x/time/rate"
+
+	"moshiro/backend/internal/logging"
 )
 
 // RatePreset selects a per-(route, client IP) token bucket profile.
@@ -18,6 +20,7 @@ const (
 	RateRead
 	RateWrite
 	RateAuthStrict
+	RateSetup
 )
 
 type rateProfile struct {
@@ -29,6 +32,7 @@ var rateProfiles = map[RatePreset]rateProfile{
 	RateRead:       {perSec: 30, burst: 100},
 	RateWrite:      {perSec: 4, burst: 12},
 	RateAuthStrict: {perSec: 2, burst: 10},
+	RateSetup:      {perSec: rate.Every(30 * time.Second), burst: 5},
 }
 
 // Sensitive classifies a high-risk endpoint for traffic alerting and audit correlation.
@@ -107,7 +111,14 @@ func (l *RateLimiter) Allow(route string, r *http.Request, preset RatePreset) bo
 		return true
 	}
 	now := time.Now()
-	key := route + "|" + clientIP(r)
+	ip := clientIP(r)
+	if preset == RateSetup {
+		// AttachClient resolves the caller behind the configured trusted proxy.
+		if resolved, _ := logging.Client(r.Context()); resolved != "" {
+			ip = resolved
+		}
+	}
+	key := route + "|" + ip
 
 	l.mu.Lock()
 	defer l.mu.Unlock()
