@@ -374,22 +374,3 @@ jobs:
           tags: ${{ steps.meta.outputs.tags }}
           cache-from: type=gha,scope=docker-${{ matrix.component }}
           cache-to: type=gha,scope=docker-${{ matrix.component }},mode=max
-
-  cleanup:
-    name: Cleanup workflow artifacts
-    if: ${{ !failure() && !cancelled() && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/') }}
-    needs: [release, container]
-    runs-on: ubuntu-latest
-    permissions:
-      actions: write
-    steps:
-      - name: Delete temporary release artifacts
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-          RUN_ID: ${{ github.run_id }}
-        run: |
-          ids=$(gh api --paginate "repos/${GH_REPO}/actions/runs/${RUN_ID}/artifacts" --jq '.artifacts[].id')
-          for id in $ids; do
-            gh api -X DELETE "repos/${GH_REPO}/actions/artifacts/${id}"
-          done
