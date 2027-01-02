@@ -130,3 +130,18 @@ test "$(cat agent)" = new
 		t.Fatalf("%v %s", err, out)
 	}
 }
+
+func TestProxyPersistence(t *testing.T) {
+	sh := RenderShellScript("https://example.com", "mst_test")
+	ps := RenderPowerShellScript("https://example.com", "mst_test")
+	for _, want := range []string{"curl --proxy", `enroll -backend "$BACKEND"$PROXY_ARG`, `ExecStart="$BIN_PATH" -backend "$BACKEND" -credential-file "$SECRET"$PROXY_ARG`, `command_args="-backend $BACKEND -credential-file $SECRET$PROXY_ARG"`, `procd_set_param command "$BIN_PATH" -backend "$BACKEND" -credential-file "$SECRET"$PROXY_ARG`, "<string>-backend-proxy=$PROXY</string>"} {
+		if !strings.Contains(sh, want) {
+			t.Errorf("missing %s", want)
+		}
+	}
+	for _, want := range []string{"Invoke-WebRequest @ProxyOptions", "Invoke-RestMethod @ProxyOptions", "$ImagePath += $ProxyArg", "-f $Backend) + $ProxyArg", "enroll -backend $Backend @EnrollProxy"} {
+		if !strings.Contains(ps, want) {
+			t.Errorf("missing %s", want)
+		}
+	}
+}

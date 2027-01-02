@@ -1036,3 +1036,25 @@ func (c *Console) listAgentDiagResults(r *http.Request) (httpx.Result, error) {
 	}
 	return httpx.OK(map[string]any{"items": items}), nil
 }
+
+func (c *Console) liveProcesses(r *http.Request) (httpx.Result, error) {
+	if _, err := c.requireAdminActor(r.Context()); err != nil {
+		return httpx.Result{}, err
+	}
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil || id <= 0 {
+		return httpx.Result{}, httpx.NewError(400, "invalid_request")
+	}
+	snap, err := c.agentHub.RequestProcSnapshot(r.Context(), id, 0)
+	switch {
+	case errors.Is(err, agent.ErrProcessDenied):
+		return httpx.Result{}, httpx.NewError(403, "process_denied")
+	case errors.Is(err, agent.ErrOffline):
+		return httpx.Result{}, httpx.NewError(409, "agent_offline")
+	case errors.Is(err, agent.ErrNotFound):
+		return httpx.Result{}, httpx.NewError(404, "not_found")
+	case err != nil:
+		return httpx.Result{}, httpx.NewError(504, "process_unavailable")
+	}
+	return httpx.OK(snap), nil
+}

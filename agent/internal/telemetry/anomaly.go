@@ -191,13 +191,13 @@ func (d *AnomalyDetector) Evaluate(now time.Time, tk Tick, diskAwaitMS float64) 
 	return
 }
 
-// BuildAnomalyEvent snapshots current host signals + Top-K processes (with sanitized cmdline & state)
+// BuildAnomalyEvent snapshots current host signals + Top-K processes (without command lines)
 // right at the moment a spike, sustained load, or oscillation fires.
 func (c *Collector) BuildAnomalyEvent(tk Tick, kind, severity, reason string, peak float64, topK int, rawTicks []Tick) AnomalyEvent {
-	if topK <= 0 {
-		topK = 10
+	var procs ProcSnapshot
+	if topK > 0 {
+		procs = c.CollectTopProcesses(topK)
 	}
-	procs := c.CollectTopProcesses(topK)
 	c.mu.Lock()
 	h := c.buildHealthLocked(time.Now())
 	c.mu.Unlock()

@@ -824,6 +824,9 @@ type Node struct {
 	TelemetryReportSec     int                     `json:"telemetry_report_sec"`
 	LightReportSec         int                     `json:"light_report_sec"`
 	CPUFreqEnabled         bool                    `json:"cpu_freq_enabled"`
+	ProcLive               bool                    `json:"proc_live"`
+	ProcCmd                bool                    `json:"proc_cmd"`
+	ProcHistory            bool                    `json:"proc_history"`
 	ProcSampleSec          int                     `json:"proc_sample_sec"`
 	ProcTopK               int                     `json:"proc_top_k"`
 	HealthProbeSec         int                     `json:"health_probe_sec"`

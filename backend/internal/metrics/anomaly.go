@@ -136,8 +136,8 @@ func (s *Store) RecordAnomalyEvent(ctx context.Context, ev AnomalyEvent) (int64,
 		ev.TS = time.Now().UTC().Unix()
 	}
 	procsJSON := "[]"
-	if len(ev.Processes) > 0 {
-		if b, err := json.Marshal(ev.Processes); err == nil {
+	if len(ev.Processes) > 0 && s.allowProcesses(ctx, ev.NodeID) {
+		if b, err := json.Marshal(historyEntries(ev.Processes)); err == nil {
 			procsJSON = string(b)
 		}
 	}
@@ -225,8 +225,9 @@ func (s *Store) QueryAnomalyEvents(ctx context.Context, nodeID, fromTS, toTS int
 		}
 		ev.KindLabel = AnomalyKindLabel(ev.Kind)
 		ev.TimeISO = time.Unix(ev.TS, 0).UTC().Format(time.RFC3339)
-		if procsJSON != "" && procsJSON != "[]" {
+		if procsJSON != "" && procsJSON != "[]" && s.allowProcesses(ctx, ev.NodeID) {
 			_ = json.Unmarshal([]byte(procsJSON), &ev.Processes)
+			ev.Processes = historyEntries(ev.Processes)
 		}
 		if len(ticksBlob) > 0 {
 			ev.RawTicks = decompressTicks(ticksBlob)

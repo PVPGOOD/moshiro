@@ -1,5 +1,15 @@
 & {
 $ErrorActionPreference = 'Stop'
+$ProxyOptions = @{}
+$ProxyArg = ''
+$EnrollProxy = @()
+$ProxyUrl = [string](Get-Variable -Name MoshiroProxy -ValueOnly -ErrorAction SilentlyContinue)
+if ($ProxyUrl) {
+  if ($ProxyUrl -cnotmatch '^http://[a-zA-Z0-9.-]+:([0-9]{1,5})\z' -or [int]$Matches[1] -lt 1 -or [int]$Matches[1] -gt 65535) { throw '代理格式应为 http://主机:端口' }
+  $ProxyOptions.Proxy = $ProxyUrl
+  $ProxyArg = " -backend-proxy=$ProxyUrl"
+  $EnrollProxy = @("-backend-proxy=$ProxyUrl")
+}
 $Backend = '@@BACKEND@@'
 $Token = '@@TOKEN@@'
 $Scope = $env:MOSHIRO_INSTALL_SCOPE
@@ -42,11 +52,11 @@ New-Item -ItemType Directory -Force -Path $InstallDir | Out-Null
 
 function Download-MoshiroFile([string]$Url, [string]$Dest) {
   try {
-    Invoke-WebRequest -Uri $Url -OutFile $Dest -UseBasicParsing
+    Invoke-WebRequest @ProxyOptions -Uri $Url -OutFile $Dest -UseBasicParsing
   } catch {
     if ($GitHubMirror -and $Url.StartsWith('https://github.com/')) {
       Write-Host "Direct download failed, retrying via mirror..."
-      Invoke-WebRequest -Uri "$GitHubMirror$Url" -OutFile $Dest -UseBasicParsing
+      Invoke-WebRequest @ProxyOptions -Uri "$GitHubMirror$Url" -OutFile $Dest -UseBasicParsing
     } else {
       throw
     }
@@ -62,7 +72,7 @@ $Arch = if ([Environment]::Is64BitOperatingSystem) {
 $AgentExe = Join-Path $InstallDir 'moshiro-agent.exe'
 function Report-Step([string]$Step,[int]$Progress,[string]$Message) {
   $body = @{step=$Step;progress=$Progress;message=$Message} | ConvertTo-Json -Compress
-  try { Invoke-RestMethod -Uri "$Backend/api/v1/agent/install/$Token/status" -Method Post -ContentType 'application/json; charset=utf-8' -Body ([Text.Encoding]::UTF8.GetBytes($body)) -TimeoutSec 4 | Out-Null } catch {}
+  try { Invoke-RestMethod @ProxyOptions -Uri "$Backend/api/v1/agent/install/$Token/status" -Method Post -ContentType 'application/json; charset=utf-8' -Body ([Text.Encoding]::UTF8.GetBytes($body)) -TimeoutSec 4 | Out-Null } catch {}
 }
 function Get-InstalledAgent {
   # A detached updater can outlive its scheduled task. Never stop a different install.
@@ -165,6 +175,7 @@ try {
     $Replaced = $true
     if ($GlobalInstall) {
       $ImagePath = '"{0}" -service -backend "{1}"' -f $AgentExe, $Backend
+      $ImagePath += $ProxyArg
       if ($Previous) {
         $svc = Get-CimInstance -ClassName Win32_Service -Filter "Name='MoshiroAgent'"
         $result = Invoke-CimMethod -InputObject $svc -MethodName Change -Arguments @{PathName=$ImagePath;StartMode='Automatic'}
@@ -175,7 +186,7 @@ try {
       & sc.exe failure $ServiceName reset= 86400 actions= restart/5000/restart/15000/restart/60000 | Out-Null
       if ($LASTEXITCODE -ne 0) { throw '设置服务恢复策略失败' }
     } else {
-      $Action = New-ScheduledTaskAction -Execute $AgentExe -Argument ('-user-task -backend "{0}"' -f $Backend)
+      $Action = New-ScheduledTaskAction -Execute $AgentExe -Argument (('-user-task -backend "{0}"' -f $Backend) + $ProxyArg)
       $Trigger = New-ScheduledTaskTrigger -AtLogOn -User $Identity.Name
       $Principal = New-ScheduledTaskPrincipal -UserId $Identity.Name -LogonType Interactive -RunLevel Limited
       $Settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit ([TimeSpan]::Zero) -RestartCount 5 -RestartInterval (New-TimeSpan -Minutes 1) -MultipleInstances IgnoreNew
@@ -188,7 +199,7 @@ try {
       Set-Acl -Path $ServiceKey -AclObject $acl
     }
     Report-Step enrolling 75 '正在认领节点'
-    $Credential = $Token | & $AgentExe enroll -backend $Backend
+    $Credential = $Token | & $AgentExe enroll -backend $Backend @EnrollProxy
     if ($LASTEXITCODE -ne 0 -or $Credential -notmatch '^msa_[0-9a-f]{48}$') { throw '节点认领失败' }
     if ($GlobalInstall) {
       New-ItemProperty -Path $ServiceKey -Name Credential -Value $Credential -PropertyType String -Force | Out-Null

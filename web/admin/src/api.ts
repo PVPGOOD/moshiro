@@ -557,7 +557,15 @@ export type DisplayTelemetryFields = {
   health: boolean
 }
 
-export type AgentNode = {
+export type ProcessSnapshot = {
+  ts: number
+  total: number
+  entries: { pid: number; ppid?: number; comm: string; cmdline?: string; cpu_percent: number; rss_bytes: number; threads?: number; io_read_bps?: number; io_write_bps?: number }[]
+}
+
+export type ProcessPolicy = { proc_live: boolean; proc_cmd: boolean; proc_history: boolean; proc_sample_sec: number; proc_top_k: number }
+
+export type AgentNode = ProcessPolicy & {
   id: number
   name: string
   region: string
@@ -1147,7 +1155,8 @@ export const api = {
     request<DisplayTelemetryFields>('admin/agents/display-config', { method: 'PATCH', body }),
   createAgent: (body: { name: string; region: string; probe_host: string; probe_host_v4?: string; probe_host_v6?: string; probe_port: number; protocols: string[]; heartbeat_sec: number; telemetry_sample_sec?: number; telemetry_report_sec?: number; light_report_sec?: number; max_bandwidth_mb: number; max_concurrency: number; auto_update?: boolean; update_check_interval_min?: number; update_channel?: string; update_pinned_version?: string; update_download_base?: string }) =>
     request<CreatedAgentNode>('admin/agents', { method: 'POST', body }),
-  updateAgent: (id: number, body: Partial<{ name: string; region: string; probe_host: string; probe_host_v4: string; probe_host_v6: string; probe_port: number; protocols: string[]; heartbeat_sec: number; telemetry_sample_sec: number; telemetry_report_sec: number; light_report_sec: number; max_bandwidth_mb: number; max_concurrency: number; auto_update: boolean; update_check_interval_min: number; update_channel: string; update_pinned_version: string; update_download_base: string; paused: boolean; disabled: boolean; display_fields: DisplayTelemetryFields; reset_display_fields: boolean }>) =>
+  processes: (id: number, signal: AbortSignal) => request<ProcessSnapshot>(`admin/agents/${id}/processes`, { signal, timeoutMs: 10000 }),
+  updateAgent: (id: number, body: Partial<ProcessPolicy & { name: string; region: string; probe_host: string; probe_host_v4: string; probe_host_v6: string; probe_port: number; protocols: string[]; heartbeat_sec: number; telemetry_sample_sec: number; telemetry_report_sec: number; light_report_sec: number; max_bandwidth_mb: number; max_concurrency: number; auto_update: boolean; update_check_interval_min: number; update_channel: string; update_pinned_version: string; update_download_base: string; paused: boolean; disabled: boolean; display_fields: DisplayTelemetryFields; reset_display_fields: boolean }>) =>
     request<AgentNode>(`admin/agents/${id}`, { method: 'PATCH', body }),
   rotateAgentToken: (id: number) => request<CreatedAgentNode>(`admin/agents/${id}/token`, { method: 'POST' }),
   triggerAgentUpdate: (id: number, body: { force?: boolean; target_version?: string } = {}) =>

@@ -80,6 +80,10 @@ func TestMCPEndToEndReadWriteAndScopes(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	enabled := true
+	if _, err := c.agents.UpdateNode(ctx, node.Node.ID, agent.UpdateNodeInput{ProcHistory: &enabled}); err != nil {
+		t.Fatal(err)
+	}
 	// Seed legacy & unmanaged files + 2-month old sealed telemetry/proc/traffic data.
 	_ = os.WriteFile(filepath.Join(dir, "ip2region.xdb"), []byte("old-ip2region"), 0o600)
 	_ = os.MkdirAll(filepath.Join(dir, "web-staging"), 0o700)

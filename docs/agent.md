@@ -69,7 +69,27 @@ Linux 和 macOS 系统级安装直接将可执行文件写入 `/opt/moshiro`。�
 
 Windows 安装脚本提示选择范围，直接回车或输入 `1` 安装给当前用户，输入 `2` 为所有用户安装。用户级需要登录会话，注销后停止。全局服务开机运行。无人值守时可预设 `$env:MOSHIRO_INSTALL_SCOPE = 'user'` 或 `'system'`。更换范围前先卸载旧实例，避免端口冲突。
 
-macOS 的 plist 通过环境变量提供凭据，请勿分享文件内容或完整的 launchctl 输出。当前 macOS 支持控制连接和节点探测，CPU、内存、进程等遥测及路由追踪尚未实现。
+macOS 的 plist 通过环境变量提供凭据，请勿分享文件内容或完整的 launchctl 输出。
+
+### 安装代理
+
+在安装指令面板填写目标机器可访问的 HTTP 代理，例如 `http://127.0.0.1:7890`。仅支持不含凭据的主机名或 IPv4 与端口。下列命令中的地址为示例，实际使用面板生成的短链。
+
+```sh
+curl --proxy http://127.0.0.1:7890 --noproxy '' -fsSL https://example.com/Ab3De | MOSHIRO_BACKEND_PROXY=http://127.0.0.1:7890 sh
+```
+
+```powershell
+& { $MoshiroProxy = 'http://127.0.0.1:7890'; irm -Proxy $MoshiroProxy https://example.com/Xy7Za | iex }
+```
+
+安装器下载和认领均使用该代理，并将 `-backend-proxy=http://127.0.0.1:7890` 写入服务启动参数。该参数也适用于 `enroll` 和 `-check`。运行期仅管理连接使用此参数，不修改系统代理、对端探测或自更新下载策略。系统服务须在用户未登录时也能访问代理。
+
+### 进程权限
+
+管理端在节点配置的「进程」页分别开启实时查看、启动参数摘要和历史采集。三项默认关闭。实时查看也授权具有遥测读取权限的 MCP。管理员页面每 3 秒请求一次，多个查看者共享 2 秒内的采样，离开页面停止。每次最多传输约 480 KiB，超限时优先显示 CPU 和内存占用高的进程。首次采样后才能计算速率，系统权限不足时部分指标可能为零。
+
+历史采集独立开启，按遥测上报周期检查采样间隔，异常事件也可附带 Top-K。历史记录不返回启动参数。关闭历史采集会停止写入并隐藏已有历史，原记录仍按保留策略清理。
 
 ### 迁移和检查
 
@@ -136,7 +156,7 @@ macOS 的 plist 通过环境变量提供凭据，请勿分享文件内容或完�
 | Backend → Agent | `probe.trigger` | 通知发送端发起双栈 TCP / TLS / QUIC 探测 |
 | Agent → Backend | `probe.report` / `probe.ack` | 上报分方向分栈探测结果（幂等去重）并确认落库 |
 | Agent → Backend | `probe.light_batch` | 批量上报轻量探测样本 |
-| Agent → Backend | `proc.report` / `proc.snapshot.result` | 上报周期/按需 Top-K 进程快照 |
+| Agent → Backend | `proc.report` / `proc.snapshot.result` | 按授权上报历史 Top-K 或临时实时进程列表 |
 | Backend → Agent | `proc.snapshot` | 请求立即采集进程快照 |
 | Backend → Agent | `diag.run` | 触发即时或周期诊断（`http` / `dns` / `dot` / `doh` / `pmtu` / `ping` / `trace`） |
 | Agent → Backend | `diag.event` / `diag.result` | 实时流式诊断事件与最终结构化结果 |

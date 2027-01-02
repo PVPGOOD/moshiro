@@ -123,7 +123,7 @@ func scanNode(scanner interface{ Scan(dest ...any) error }, now time.Time) (Node
 	var autoUpdate, paused, disabled, probeReady, tcpReady, quicReady, cpuFreqOn int
 	err := scanner.Scan(
 		&n.ID, &n.Name, &n.Region, &n.ProbeHost, &n.ProbeHostV4, &n.ProbeHostV6, &n.ProbePort, &protocolsJSON,
-		&n.HeartbeatSec, &n.TelemetrySampleSec, &n.TelemetryReportSec, &n.LightReportSec, &cpuFreqOn, &n.ProcSampleSec, &n.ProcTopK, &n.HealthProbeSec, &n.MaxBandwidthMB, &n.MaxConcurrency,
+		&n.HeartbeatSec, &n.TelemetrySampleSec, &n.TelemetryReportSec, &n.LightReportSec, &cpuFreqOn, &n.ProcLive, &n.ProcCmd, &n.ProcHistory, &n.ProcSampleSec, &n.ProcTopK, &n.HealthProbeSec, &n.MaxBandwidthMB, &n.MaxConcurrency,
 		&autoUpdate, &n.UpdateCheckIntervalMin, &n.UpdateChannel, &n.UpdatePinnedVersion, &n.UpdateDownloadBase,
 		&paused, &disabled, &probeReady, &tcpReady, &quicReady, &n.QUICALPN, &n.QUICError,
 		&n.PublicIPv4, &n.PublicIPv6,
@@ -187,7 +187,7 @@ func scanNode(scanner interface{ Scan(dest ...any) error }, now time.Time) (Node
 
 const selectNodeCols = `
 	id, name, region, probe_host, probe_host_v4, probe_host_v6, probe_port, protocols_json,
-	heartbeat_sec, telemetry_sample_sec, telemetry_report_sec, light_report_sec, cpu_freq_enabled, proc_sample_sec, proc_top_k, health_probe_sec, max_bandwidth_mb, max_concurrency,
+	heartbeat_sec, telemetry_sample_sec, telemetry_report_sec, light_report_sec, cpu_freq_enabled,proc_live,proc_cmd,proc_history, proc_sample_sec, proc_top_k, health_probe_sec, max_bandwidth_mb, max_concurrency,
 	auto_update, update_check_interval_min, update_channel, update_pinned_version, update_download_base,
 	paused, disabled, probe_ready, tcp_ready, quic_ready, quic_alpn, quic_error,
 	public_ipv4, public_ipv6,
@@ -468,6 +468,9 @@ type UpdateNodeInput struct {
 	TelemetryReportSec     *int                    `json:"telemetry_report_sec,omitempty"`
 	LightReportSec         *int                    `json:"light_report_sec,omitempty"`
 	CPUFreqEnabled         *bool                   `json:"cpu_freq_enabled,omitempty"`
+	ProcLive               *bool                   `json:"proc_live"`
+	ProcCmd                *bool                   `json:"proc_cmd"`
+	ProcHistory            *bool                   `json:"proc_history"`
 	ProcSampleSec          *int                    `json:"proc_sample_sec,omitempty"`
 	ProcTopK               *int                    `json:"proc_top_k,omitempty"`
 	HealthProbeSec         *int                    `json:"health_probe_sec,omitempty"`
@@ -546,6 +549,18 @@ func (s *Service) UpdateNodeAndSync(ctx context.Context, id int64, input UpdateN
 	if input.CPUFreqEnabled != nil {
 		next.CPUFreqEnabled = *input.CPUFreqEnabled
 	}
+	if input.ProcLive != nil {
+		next.ProcLive = *input.ProcLive
+	}
+	if input.ProcCmd != nil {
+		next.ProcCmd = *input.ProcCmd
+	}
+	if !next.ProcLive {
+		next.ProcCmd = false
+	}
+	if input.ProcHistory != nil {
+		next.ProcHistory = *input.ProcHistory
+	}
 	if input.ProcSampleSec != nil {
 		next.ProcSampleSec = *input.ProcSampleSec
 		if next.ProcSampleSec < 0 {
@@ -553,6 +568,9 @@ func (s *Service) UpdateNodeAndSync(ctx context.Context, id int64, input UpdateN
 		} else if next.ProcSampleSec > 3600 {
 			next.ProcSampleSec = 3600
 		}
+	}
+	if next.ProcSampleSec == 0 {
+		next.ProcHistory = false
 	}
 	if input.ProcTopK != nil {
 		next.ProcTopK = *input.ProcTopK
@@ -624,13 +642,13 @@ func (s *Service) UpdateNodeAndSync(ctx context.Context, id int64, input UpdateN
 	_, err = tx.ExecContext(ctx, `
 		UPDATE agent_nodes SET
 			name = ?, region = ?, probe_host = ?, probe_host_v4 = ?, probe_host_v6 = ?, probe_port = ?, protocols_json = ?,
-			heartbeat_sec = ?, telemetry_sample_sec = ?, telemetry_report_sec = ?, light_report_sec = ?, cpu_freq_enabled = ?, proc_sample_sec = ?, proc_top_k = ?, health_probe_sec = ?, max_bandwidth_mb = ?, max_concurrency = ?,
+			heartbeat_sec = ?, telemetry_sample_sec = ?, telemetry_report_sec = ?, light_report_sec = ?, cpu_freq_enabled = ?,proc_live=?,proc_cmd=?,proc_history=?, proc_sample_sec = ?, proc_top_k = ?, health_probe_sec = ?, max_bandwidth_mb = ?, max_concurrency = ?,
 			auto_update = ?, update_check_interval_min = ?, update_channel = ?, update_pinned_version = ?, update_download_base = ?,
 			config_version = ?, config_sync_error = ?,
 			paused = ?, disabled = ?, display_fields_json = ?, updated_at = ?
 		WHERE id = ?
 	`, next.Name, next.Region, next.ProbeHost, next.ProbeHostV4, next.ProbeHostV6, next.ProbePort, string(protocolsJSON),
-		next.HeartbeatSec, next.TelemetrySampleSec, next.TelemetryReportSec, next.LightReportSec, boolToInt(next.CPUFreqEnabled),
+		next.HeartbeatSec, next.TelemetrySampleSec, next.TelemetryReportSec, next.LightReportSec, boolToInt(next.CPUFreqEnabled), next.ProcLive, next.ProcCmd, next.ProcHistory,
 		next.ProcSampleSec, next.ProcTopK, next.HealthProbeSec, next.MaxBandwidthMB, next.MaxConcurrency,
 		autoInt, next.UpdateCheckIntervalMin, next.UpdateChannel, next.UpdatePinnedVersion, next.UpdateDownloadBase,
 		next.ConfigVersion, next.ConfigSyncError, pausedInt, disabledInt, displayFieldsJSON, nowStr, id)

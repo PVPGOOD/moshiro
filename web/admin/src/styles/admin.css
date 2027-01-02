@@ -427,3 +427,12 @@
     border: 0;
   }
 }
+
+.process-view { min-width: 0; display: grid; gap: .75rem; grid-template-columns: minmax(0, 1fr); }
+.process-tools { display: flex; align-items: center; gap: .6rem; flex-wrap: wrap; }
+.process-tools input { flex: 1; min-width: 8rem; max-width: 100%; }
+.process-view .traffic-table-wrap { overflow: auto; max-height: 43vh; }
+.process-view th { position: sticky; top: 0; background: var(--md-sys-color-surface-container-low); }
+.process-view th button { font: inherit; color: inherit; background: transparent; border: 0; cursor: pointer; min-height: 2.25rem; }
+.process-view td { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.process-view td small { display: block; white-space: normal; overflow-wrap: anywhere; max-width: 19rem; color: var(--md-sys-color-on-surface-variant); }

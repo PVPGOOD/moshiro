@@ -86,6 +86,9 @@ type ConfigSyncPayload struct {
 	TelemetryReportSec     int               `json:"telemetry_report_sec,omitempty"`
 	LightReportSec         int               `json:"light_report_sec,omitempty"`
 	CPUFreqEnabled         *bool             `json:"cpu_freq_enabled,omitempty"`
+	ProcLive               bool              `json:"proc_live"`
+	ProcCmd                bool              `json:"proc_cmd"`
+	ProcHistory            bool              `json:"proc_history"`
 	ProcSampleSec          int               `json:"proc_sample_sec,omitempty"`
 	ProcTopK               int               `json:"proc_top_k,omitempty"`
 	HealthProbeSec         *int              `json:"health_probe_sec,omitempty"`
@@ -354,6 +357,9 @@ func (rs *runtimeState) applyConfig(ctx context.Context, next ConfigSyncPayload)
 			rs.collector.SetCPUFreqEnabled(v)
 		}
 	}
+	rs.cfg.ProcLive = next.ProcLive
+	rs.cfg.ProcCmd = next.ProcLive && next.ProcCmd
+	rs.cfg.ProcHistory = next.ProcHistory && next.ProcSampleSec > 0
 	if next.ProcSampleSec >= 0 {
 		rs.cfg.ProcSampleSec = next.ProcSampleSec
 	}
@@ -639,13 +645,21 @@ func Run(ctx context.Context, cfg enroll.Config, api *localapi.Server, opts Opti
 }
 
 func (rs *runtimeState) connectOnce(ctx context.Context, endpoint string) (int, error) {
-	rs.mu.RLock()
+	rs.mu.Lock()
 	cred := rs.cfg.Credential
-	rs.mu.RUnlock()
+	proxy := rs.cfg.BackendProxy
+	// Wait for this connection's policy before sending any process information.
+	rs.cfg.ProcLive, rs.cfg.ProcCmd, rs.cfg.ProcHistory = false, false, false
+	rs.mu.Unlock()
+	tr, err := enroll.BackendTransport(proxy)
+	if err != nil {
+		return 0, err
+	}
 
 	dialCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	conn, resp, err := websocket.Dial(dialCtx, endpoint, &websocket.DialOptions{
+		HTTPClient: &http.Client{Transport: tr, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }},
 		HTTPHeader: http.Header{
 			"Authorization": {"Bearer " + cred},
 		},
@@ -757,10 +771,10 @@ func (rs *runtimeState) connectOnce(ctx context.Context, endpoint string) (int, 
 				go func() {
 					rs.mu.RLock()
 					topK := rs.cfg.ProcTopK
-					rs.mu.RUnlock()
-					if topK < 10 {
-						topK = 10
+					if !rs.cfg.ProcHistory {
+						topK = 0
 					}
+					rs.mu.RUnlock()
 					ev := rs.collector.BuildAnomalyEvent(tk, kind, sev, reason, peak, topK, ticks)
 					_ = rs.send(hbCtx, "anomaly.event", ev)
 				}()
@@ -844,11 +858,12 @@ func (rs *runtimeState) connectOnce(ctx context.Context, endpoint string) (int, 
 			}
 			batch = batch[:0]
 			rs.mu.RLock()
+			history := rs.cfg.ProcHistory
 			procSec := rs.cfg.ProcSampleSec
 			procTopK := rs.cfg.ProcTopK
 			rs.mu.RUnlock()
-			if procSec <= 0 {
-				procSec = 60
+			if !history || procSec <= 0 {
+				continue
 			}
 			if procTopK <= 0 {
 				procTopK = 10
@@ -863,6 +878,7 @@ func (rs *runtimeState) connectOnce(ctx context.Context, endpoint string) (int, 
 		}
 	}()
 
+	procSlot := make(chan struct{}, 1)
 	for {
 		_, data, err := conn.Read(ctx)
 		if err != nil {
@@ -917,19 +933,34 @@ func (rs *runtimeState) connectOnce(ctx context.Context, endpoint string) (int, 
 		case "proc.snapshot":
 			var req struct {
 				RequestID string `json:"request_id"`
-				TopK      int    `json:"top_k"`
+				Command   bool   `json:"command"`
+				Version   int    `json:"version"`
 			}
-			if json.Unmarshal(env.Payload, &req) == nil {
+			if json.Unmarshal(env.Payload, &req) == nil && req.RequestID != "" && len(req.RequestID) < 80 {
+				select {
+				case procSlot <- struct{}{}:
+				default:
+					continue
+				}
 				go func() {
-					topK := req.TopK
-					if topK <= 0 {
-						topK = 20
+					defer func() { <-procSlot }()
+					rs.mu.RLock()
+					allowed := rs.cfg.ProcLive && rs.cfg.ConfigVersion == req.Version
+					cmd := rs.cfg.ProcCmd && req.Command
+					rs.mu.RUnlock()
+					var snap telemetry.ProcSnapshot
+					if allowed {
+						snap = rs.collector.LiveProcesses(cmd)
+						rs.mu.RLock()
+						allowed = rs.cfg.ProcLive && rs.cfg.ConfigVersion == req.Version && (!cmd || rs.cfg.ProcCmd)
+						rs.mu.RUnlock()
+						if !allowed {
+							snap = telemetry.ProcSnapshot{}
+						}
 					}
-					snap := rs.collector.CollectTopProcesses(topK)
-					_ = rs.send(ctx, "proc.snapshot.result", map[string]any{
-						"request_id": req.RequestID,
-						"snapshot":   snap,
-					})
+					if hbCtx.Err() == nil {
+						_ = rs.send(hbCtx, "proc.snapshot.result", map[string]any{"request_id": req.RequestID, "snapshot": snap, "allowed": allowed})
+					}
 				}()
 			}
 		case "host.snapshot":
@@ -940,11 +971,7 @@ func (rs *runtimeState) connectOnce(ctx context.Context, endpoint string) (int, 
 			}
 			if json.Unmarshal(env.Payload, &req) == nil {
 				go func() {
-					topK := req.TopK
-					if topK <= 0 {
-						topK = 20
-					}
-					snap := rs.collector.CollectHostSnapshot(topK, req.RunBench)
+					snap := rs.collector.CollectHostSnapshot(0, req.RunBench)
 					_ = rs.send(ctx, "host.snapshot.result", map[string]any{
 						"request_id": req.RequestID,
 						"snapshot":   snap,

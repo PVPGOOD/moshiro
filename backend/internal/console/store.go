@@ -591,5 +591,21 @@ func migrateStore(db *sql.DB) error {
 			return err
 		}
 	}
+	if version < 16 {
+		for _, col := range []string{"proc_live", "proc_cmd", "proc_history"} {
+			var exists bool
+			if err := tx.QueryRow("SELECT EXISTS(SELECT 1 FROM pragma_table_info('agent_nodes') WHERE name=?)", col).Scan(&exists); err != nil {
+				return err
+			}
+			if !exists {
+				if _, err := tx.Exec("ALTER TABLE agent_nodes ADD COLUMN " + col + " INTEGER NOT NULL DEFAULT 0"); err != nil {
+					return err
+				}
+			}
+		}
+		if _, err := tx.Exec("PRAGMA user_version = 16"); err != nil {
+			return err
+		}
+	}
 	return tx.Commit()
 }

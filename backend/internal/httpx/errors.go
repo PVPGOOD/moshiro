@@ -60,6 +60,9 @@ func WriteJSON(w http.ResponseWriter, code int, value any) {
 }
 
 var errorMessages = map[string]string{
+	"process_denied":             "未允许查看进程或配置尚未同步。",
+	"agent_offline":              "节点不在线。",
+	"process_unavailable":        "获取进程列表超时，请稍后重试。",
 	"authentication_required":    "会话已结束，请重新登录。",
 	"administrator_required":     "此账号没有管理权限。",
 	"invalid_credentials":        "用户名或密码有误。",

@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/url"
 	"runtime"
+	"strconv"
 	"strings"
 )
 
@@ -22,6 +23,7 @@ type Request struct {
 
 // Config 仅用于内存中的启动参数和服务端下发的运行配置。
 type Config struct {
+	BackendProxy           string   `json:"-"`
 	BackendURL             string   `json:"backend_url,omitempty"`
 	NodeID                 int64    `json:"node_id"`
 	Name                   string   `json:"name"`
@@ -34,6 +36,9 @@ type Config struct {
 	TelemetryReportSec     int      `json:"telemetry_report_sec,omitempty"`
 	LightReportSec         int      `json:"light_report_sec,omitempty"`
 	CPUFreqEnabled         *bool    `json:"cpu_freq_enabled,omitempty"`
+	ProcLive               bool     `json:"proc_live"`
+	ProcCmd                bool     `json:"proc_cmd"`
+	ProcHistory            bool     `json:"proc_history"`
 	ProcSampleSec          int      `json:"proc_sample_sec,omitempty"`
 	ProcTopK               int      `json:"proc_top_k,omitempty"`
 	HealthProbeSec         int      `json:"health_probe_sec,omitempty"`
@@ -93,4 +98,22 @@ func Run(ctx context.Context, client *http.Client, backendURL, token, version, c
 	}
 	cfg.BackendURL = base
 	return cfg, nil
+}
+
+// BackendTransport is private to enrollment, connectivity checks and WSS.
+func BackendTransport(raw string) (http.RoundTripper, error) {
+	if raw == "" {
+		return nil, nil
+	}
+	u, err := url.Parse(raw)
+	if err != nil || u.Scheme != "http" || u.Hostname() == "" || u.Port() == "" || u.User != nil || u.Path != "" || u.RawQuery != "" || u.Fragment != "" {
+		return nil, fmt.Errorf("代理格式应为 http://主机:端口")
+	}
+	port, err := strconv.Atoi(u.Port())
+	if err != nil || port < 1 || port > 65535 {
+		return nil, fmt.Errorf("代理端口无效")
+	}
+	tr := http.DefaultTransport.(*http.Transport).Clone()
+	tr.Proxy = http.ProxyURL(u)
+	return tr, nil
 }

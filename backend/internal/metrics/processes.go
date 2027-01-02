@@ -19,17 +19,29 @@ func truncateDay(ts int64) int64 {
 	return ts - (ts % DaySeconds)
 }
 
+func (s *Store) allowProcesses(ctx context.Context, id int64) bool {
+	return s.ProcessHistoryAllowed == nil || s.ProcessHistoryAllowed(ctx, id)
+}
+
+func historyEntries(entries []ProcEntry) []ProcEntry {
+	out := append([]ProcEntry(nil), entries[:min(len(entries), 50)]...)
+	for i := range out {
+		out[i].Cmdline = ""
+	}
+	return out
+}
+
 // RecordProcSnapshot saves a Top-K process snapshot in the hot table.
 // Older snapshots are sealed into compressed proc_snapshot_chunks blobs by SealProcSnapshots.
 func (s *Store) RecordProcSnapshot(ctx context.Context, nodeID int64, snap ProcSnapshot) error {
-	if s == nil || nodeID <= 0 || len(snap.Entries) == 0 {
+	if s == nil || nodeID <= 0 || len(snap.Entries) == 0 || !s.allowProcesses(ctx, nodeID) {
 		return nil
 	}
 	ts := snap.TS
 	if ts <= 0 {
 		ts = time.Now().UTC().Unix()
 	}
-	raw, err := json.Marshal(snap.Entries)
+	raw, err := json.Marshal(historyEntries(snap.Entries))
 	if err != nil {
 		return err
 	}
@@ -151,7 +163,7 @@ type ProcQueryOptions struct {
 // QueryProcHistory streams daily compressed chunks and hot rows, filtering PID/Name/Limit
 // during decode so multi-month queries stay low-memory.
 func (s *Store) QueryProcHistory(ctx context.Context, opt ProcQueryOptions) ([]ProcSnapshot, error) {
-	if s == nil || opt.NodeID <= 0 {
+	if s == nil || opt.NodeID <= 0 || !s.allowProcesses(ctx, opt.NodeID) {
 		return []ProcSnapshot{}, nil
 	}
 	nameFilter := strings.ToLower(strings.TrimSpace(opt.Name))
@@ -174,6 +186,7 @@ func (s *Store) QueryProcHistory(ctx context.Context, opt ProcQueryOptions) ([]P
 			if nameFilter != "" && !strings.Contains(strings.ToLower(e.Comm), nameFilter) {
 				continue
 			}
+			e.Cmdline = ""
 			filtered = append(filtered, e)
 		}
 		if len(filtered) == 0 {

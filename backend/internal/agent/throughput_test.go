@@ -230,3 +230,83 @@ func TestAutomaticTargetPolicy(t *testing.T) {
 		}
 	}
 }
+
+func TestLiveProcesses(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	db := openTestDB(t)
+	db.SetMaxOpenConns(1)
+	svc := New(db)
+	h := NewHub(svc, nil)
+	srv := httptest.NewTLSServer(http.HandlerFunc(h.HandleConnect))
+	defer srv.Close()
+	node, err := svc.CreateNode(ctx, srv.URL, CreateNodeInput{Name: "live"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := node.Node.ID
+	if _, err = h.RequestProcSnapshot(ctx, id, 0); err != ErrProcessDenied || node.Node.ProcHistory {
+		t.Fatal("must default to private")
+	}
+	enabled := true
+	if _, err = svc.UpdateNode(ctx, id, UpdateNodeInput{ProcLive: &enabled}); err != nil {
+		t.Fatal(err)
+	}
+	en, err := svc.Enroll(ctx, srv.URL, EnrollInput{Token: node.Install.Token})
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, _, err := websocket.Dial(ctx, srv.URL, &websocket.DialOptions{HTTPClient: srv.Client(), HTTPHeader: http.Header{"Authorization": {"Bearer " + en.Credential}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.CloseNow()
+	if err = c.Write(ctx, websocket.MessageText, []byte(`{"v":1,"type":"agent.hello","payload":{}}`)); err != nil {
+		t.Fatal(err)
+	}
+	read := func(kind string) json.RawMessage {
+		t.Helper()
+		_, b, err := c.Read(ctx)
+		var env Envelope
+		if err != nil || json.Unmarshal(b, &env) != nil || env.Type != kind {
+			t.Fatalf("want %s, got %s, %v", kind, env.Type, err)
+		}
+		return env.Payload
+	}
+	var cfg ConfigSyncPayload
+	if json.Unmarshal(read("config.sync"), &cfg) != nil || !cfg.ProcLive || cfg.ProcCmd {
+		t.Fatal("incorrect policy")
+	}
+	results := make(chan error, 2)
+	for range 2 {
+		go func() {
+			s, err := h.RequestProcSnapshot(ctx, id, 0)
+			if err == nil && (len(s.Entries) != 1 || s.Entries[0].Cmdline != "") {
+				err = fmt.Errorf("unfiltered result")
+			}
+			results <- err
+		}()
+	}
+	var req struct {
+		ID string `json:"request_id"`
+	}
+	if json.Unmarshal(read("proc.snapshot"), &req) != nil || req.ID == "" {
+		t.Fatal("no request")
+	}
+	reply := fmt.Sprintf(`{"v":1,"type":"proc.snapshot.result","payload":{"request_id":%q,"allowed":true,"snapshot":{"ts":1,"entries":[{"pid":1,"cmdline":"hidden"}]}}}`, req.ID)
+	if err = c.Write(ctx, websocket.MessageText, []byte(reply)); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if err = <-results; err != nil {
+			t.Fatal(err)
+		}
+	}
+	enabled = false
+	if _, err = svc.UpdateNode(ctx, id, UpdateNodeInput{ProcLive: &enabled}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = h.RequestProcSnapshot(ctx, id, 0); err != ErrProcessDenied {
+		t.Fatal("cached result leaked")
+	}
+}

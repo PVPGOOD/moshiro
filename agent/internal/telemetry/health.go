@@ -264,7 +264,10 @@ func (c *Collector) CollectHostSnapshot(topK int, runBench bool) HostSnapshot {
 		c.mu.Unlock()
 	}
 	tel := c.Collect()
-	procs := c.CollectTopProcesses(topK)
+	var procs ProcSnapshot
+	if topK > 0 {
+		procs = c.CollectTopProcesses(topK)
+	}
 	return HostSnapshot{
 		TS:        time.Now().UTC().Unix(),
 		Telemetry: tel,

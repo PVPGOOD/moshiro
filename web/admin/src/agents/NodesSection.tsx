@@ -1,3 +1,5 @@
+import { ProcessView } from './ProcessView'
+import type { ProcessPolicy } from '../api'
 import { UpdateFailure } from './UpdateFailure'
 import { useEffect, useState, type FormEvent } from 'react'
 import { AnimatePresence, motion } from 'motion/react'
@@ -17,12 +19,13 @@ const DISPLAY_FIELD_ITEMS: readonly { key: keyof DisplayTelemetryFields; label: 
   { key: 'health', label: '主机健康与延迟', desc: '虚拟机争抢评估、CPU 调度抖动、内存延迟与磁盘读写/fsync' },
 ]
 
-type NodeModalTab = 'basic' | 'probe' | 'update' | 'display'
+type NodeModalTab = 'basic' | 'probe' | 'update' | 'display' | 'processes'
 
 const EDIT_TABS: readonly { id: NodeModalTab; title: string; desc: string }[] = [
   { id: 'basic', title: '基本与网络', desc: '名称、端口与双栈地址' },
   { id: 'probe', title: '探测与限速', desc: '协议、带宽与采样控制' },
   { id: 'update', title: '更新策略', desc: '静默更新、周期与通道' },
+  { id: 'processes', title: '进程', desc: '实时查看与历史采集' },
   { id: 'display', title: '访客展示', desc: '单节点遥测可见性' },
 ]
 
@@ -40,9 +43,17 @@ export function NodesSection() {
   const [query, setQuery] = useState('')
   const [createOpen, setCreateOpen] = useState(false)
   const [displayOpen, setDisplayOpen] = useState(false)
+  const [policy, setPolicy] = useState<ProcessPolicy>({ proc_live: false, proc_cmd: false, proc_history: false, proc_sample_sec: 60, proc_top_k: 10 })
+  const [proxy, setProxy] = useState('')
+  const port = /^http:\/\/[a-zA-Z0-9.-]+:([0-9]{1,5})$/.exec(proxy)?.[1]
+  const invalidProxy = !!proxy && (!port || Number(port) < 1 || Number(port) > 65535)
   const [editing, setEditing] = useState<AgentNode | null>(null)
   const [modalTab, setModalTab] = useState<NodeModalTab>('basic')
   const [installInfo, setInstallInfo] = useState<{ name: string; cmds: AgentInstallCommands } | null>(null)
+  const shell = installInfo?.cmds.shell_cmd ?? ''
+  const ps = installInfo?.cmds.powershell_cmd ?? ''
+  const shellCmd = invalidProxy ? '' : proxy ? shell.replace('curl ', `curl --proxy '${proxy}' --noproxy '' `).replace('| sh', `| MOSHIRO_BACKEND_PROXY='${proxy}' sh`) : shell
+  const psCmd = invalidProxy ? '' : proxy ? `& { $MoshiroProxy = '${proxy}'; ${ps.replace('irm ', 'irm -Proxy $MoshiroProxy ')} }` : ps
   const [copiedKind, setCopiedKind] = useState<'sh' | 'ps' | null>(null)
   const [busy, setBusy] = useState(false)
   const [notice, setNotice] = useState('')
@@ -127,6 +138,7 @@ export function NodesSection() {
     setError('')
     setNotice('')
     setModalTab('basic')
+    setPolicy({ proc_live: node.proc_live, proc_cmd: node.proc_cmd, proc_history: node.proc_history, proc_sample_sec: node.proc_sample_sec || 60, proc_top_k: node.proc_top_k })
     setName(node.name)
     setRegion(node.region)
     setProbeHost(node.probe_host)
@@ -195,6 +207,7 @@ export function NodesSection() {
         update_download_base: updateDownloadBase.trim() || undefined,
       })
       setData(prev => prev ? { ...prev, items: [res.node, ...prev.items] } : prev)
+      setProxy('')
       setInstallInfo({ name: res.node.name, cmds: res.install })
       setCopiedKind(null)
       setCreateOpen(false)
@@ -235,6 +248,7 @@ export function NodesSection() {
         update_channel: updateChannel,
         update_pinned_version: updatePinnedVersion.trim(),
         update_download_base: updateDownloadBase.trim(),
+        ...policy,
         paused: editPaused,
         disabled: editDisabled,
         ...(customDisplay ? { display_fields: nodeDisplay } : { reset_display_fields: true }),
@@ -302,6 +316,7 @@ export function NodesSection() {
     try {
       const res = await api.rotateAgentToken(node.id)
       setData(prev => prev ? { ...prev, items: prev.items.map(n => n.id === res.node.id ? res.node : n) } : prev)
+      setProxy('')
       setInstallInfo({ name: res.node.name, cmds: res.install })
       setCopiedKind(null)
     } catch (err) {
@@ -486,6 +501,30 @@ export function NodesSection() {
           </motion.div>
         )}
 
+        {node && modalTab === 'processes' && (
+          <motion.div key="tab-processes" className="modal-split-pane" {...stepMotion}>
+            <div className="modal-pane-head"><h3>进程</h3><p>保存后生效。实时列表每 3 秒刷新，离开页面即停止，不写入历史。</p></div>
+            <div className="toggle-list">
+              {([
+                ['proc_live', '允许实时查看', '管理员和具备遥测读取权限的 MCP 可按需查看'],
+                ['proc_cmd', '显示启动参数摘要', '仅显示程序名和选项名，隐藏参数值'],
+                ['proc_history', '采集历史进程', '定时记录资源占用靠前的进程，异常时附带快照，不含启动参数'],
+              ] as const).map(([key,title,desc]) => (
+                <label key={key} className="toggle-row">
+                  <span className="toggle-row-text"><span className="toggle-row-title">{title}</span><span className="toggle-row-desc">{desc}</span></span>
+                  <input type="checkbox" disabled={key === 'proc_cmd' && !policy.proc_live} checked={policy[key]}
+                    onChange={e => setPolicy({ ...policy, [key]: e.target.checked, ...(key === 'proc_live' && !e.target.checked ? { proc_cmd: false } : {}) })} />
+                </label>
+              ))}
+            </div>
+            {policy.proc_history && <div className="modal-field-grid-3">
+              <label className="notify-field"><span>采集间隔（秒）</span><input type="number" required min={1} max={3600} value={policy.proc_sample_sec} onChange={e => setPolicy({...policy, proc_sample_sec: Number(e.target.value)})} /></label>
+              <label className="notify-field"><span>保留进程数</span><input type="number" required min={1} max={50} value={policy.proc_top_k} onChange={e => setPolicy({...policy, proc_top_k: Number(e.target.value)})} /></label>
+            </div>}
+            {node.proc_live && policy.proc_live && <ProcessView id={node.id} command={node.proc_cmd && policy.proc_cmd} />}
+          </motion.div>
+        )}
+
         {modalTab === 'update' && (
           <motion.div key="tab-update" className="modal-split-pane" {...stepMotion}>
             <div className="modal-pane-head">
@@ -612,11 +651,17 @@ export function NodesSection() {
           />
           <p className="about-hint">令牌 15 分钟内有效且仅可使用一次（到期：{formatLocalTime(installInfo.cmds.expires_at)}）。</p>
           <div className="notify-form">
+            <label className="notify-field">
+              <span>安装与管理连接代理（可选）</span>
+              <input value={proxy} autoComplete="off" placeholder="http://127.0.0.1:7890" onChange={e => setProxy(e.target.value.trim())} />
+              <small>填写目标机器可用的 HTTP 代理。节点探测与后续版本下载不使用此设置。</small>
+              {invalidProxy && <small role="alert" className="error">请填写 http://主机:端口，不含账号、密码或路径。</small>}
+            </label>
             <div className="notify-field">
               <span>Linux（systemd 或 OpenRC）/ OpenWrt / macOS</span>
               <div className="ui-secret-line">
-                <code>{installInfo.cmds.shell_cmd}</code>
-                <button type="button" className="button secondary" onClick={() => void copyText('sh', installInfo.cmds.shell_cmd)}>
+                <code>{shellCmd}</code>
+                <button type="button" className="button secondary" disabled={invalidProxy} onClick={() => void copyText('sh', shellCmd)}>
                   <Icon name={copiedKind === 'sh' ? 'check' : 'copy'} size={15} />
                   <span>{copiedKind === 'sh' ? '已复制' : '复制'}</span>
                 </button>
@@ -625,8 +670,8 @@ export function NodesSection() {
             <div className="notify-field">
               <span>Windows PowerShell（默认当前用户，全局安装需管理员权限）</span>
               <div className="ui-secret-line">
-                <code>{installInfo.cmds.powershell_cmd}</code>
-                <button type="button" className="button secondary" onClick={() => void copyText('ps', installInfo.cmds.powershell_cmd)}>
+                <code>{psCmd}</code>
+                <button type="button" className="button secondary" disabled={invalidProxy} onClick={() => void copyText('ps', psCmd)}>
                   <Icon name={copiedKind === 'ps' ? 'check' : 'copy'} size={15} />
                   <span>{copiedKind === 'ps' ? '已复制' : '复制'}</span>
                 </button>

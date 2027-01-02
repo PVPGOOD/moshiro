@@ -111,7 +111,7 @@
 | Backend → Agent | `probe.ack` | 确认结果已落库（`attempt_id`） |
 | Agent → Backend | `probe.light_batch` | 批量上报轻量探测样本 |
 | Backend → Agent | `proc.snapshot` | 请求立即采集 Top-K 进程快照 |
-| Agent → Backend | `proc.report` / `proc.snapshot.result` | 上报周期/按需 Top-K 进程快照 |
+| Agent → Backend | `proc.report` / `proc.snapshot.result` | 按授权上报历史 Top-K 或临时实时进程列表 |
 | Backend → Agent | `diag.run` | 触发单节点或对端诊断（`http`/`dns`/`dot`/`doh`/`pmtu`/`ping`/`trace`，支持 ICMP/UDP/TCP） |
 | Agent → Backend | `diag.event` | 诊断执行期间逐跳/逐包实时流式事件 |
 | Agent → Backend | `diag.result` | 回传结构化诊断结果（含逐跳 IP/rDNS/ASN/线路标签/ECMP/RTT） |

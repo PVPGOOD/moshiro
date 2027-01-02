@@ -1,6 +1,7 @@
 package telemetry
 
 import (
+	"encoding/json"
 	"math"
 	"net"
 	"os"
@@ -34,15 +35,16 @@ type ProcEntry struct {
 
 // ProcSnapshot captures the host's Top-K processes at a single timestamp.
 type ProcSnapshot struct {
+	Total   int         `json:"total,omitempty"`
 	TS      int64       `json:"ts"`
 	Entries []ProcEntry `json:"entries"`
 }
 
 type rawProcSample struct {
-	pid      int32
-	ppid     int32
-	comm     string
-	cmdline  string
+	pid  int32
+	ppid int32
+	comm string
+
 	state    string
 	threads  int
 	cpuTicks uint64 // OS-specific CPU time units (Linux jiffies / Windows 100ns)
@@ -159,6 +161,7 @@ type Collector struct {
 	hasV6     bool
 	ifFamAt   time.Time
 
+	processMu   sync.Mutex
 	prevProcs   map[int32]rawProcSample
 	prevProcsAt time.Time
 	cpuFreqOn   bool
@@ -452,11 +455,17 @@ func (c *Collector) CollectTopProcesses(topK int) ProcSnapshot {
 	if topK <= 0 {
 		topK = 10
 	}
-	if topK > 50 {
-		topK = 50
-	}
-	c.mu.Lock()
-	defer c.mu.Unlock()
+	return c.processSnapshot(min(topK, 50), false)
+}
+
+// LiveProcesses respects the WSS frame limit, including JSON escaping.
+func (c *Collector) LiveProcesses(command bool) ProcSnapshot {
+	return c.processSnapshot(0, command)
+}
+
+func (c *Collector) processSnapshot(topK int, command bool) ProcSnapshot {
+	c.processMu.Lock()
+	defer c.processMu.Unlock()
 
 	now := time.Now()
 	cur := readRawProcesses()
@@ -478,7 +487,6 @@ func (c *Collector) CollectTopProcesses(topK int) ProcSnapshot {
 			PID:      p.pid,
 			PPID:     p.ppid,
 			Comm:     p.comm,
-			Cmdline:  p.cmdline,
 			State:    p.state,
 			Threads:  p.threads,
 			RSSBytes: p.rssBytes,
@@ -510,17 +518,27 @@ func (c *Collector) CollectTopProcesses(topK int) ProcSnapshot {
 		}
 		return entries[i].RSSBytes > entries[j].RSSBytes
 	})
-	if len(entries) > topK {
+	total := len(entries)
+	if topK > 0 && len(entries) > topK {
 		entries = entries[:topK]
 	}
-	if commandLine != nil {
+	if topK == 0 {
+		budget := 480 * 1024
 		for i := range entries {
-			entries[i].Cmdline = commandLine(entries[i].PID)
+			if command && commandLine != nil {
+				entries[i].Cmdline = commandLine(entries[i].PID)
+			}
+			raw, _ := json.Marshal(entries[i])
+			budget -= len(raw) + 1
+			if budget < 0 {
+				entries = entries[:i]
+				break
+			}
 		}
 	}
 	return ProcSnapshot{
-		TS:      now.UTC().Unix(),
-		Entries: entries,
+		TS:    now.UTC().Unix(),
+		Total: total, Entries: entries,
 	}
 }
 

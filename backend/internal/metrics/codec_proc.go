@@ -26,6 +26,7 @@ type ProcEntry struct {
 
 // ProcSnapshot captures a host's Top-K processes at a single timestamp.
 type ProcSnapshot struct {
+	Total   int         `json:"total,omitempty"`
 	TS      int64       `json:"ts"`
 	Entries []ProcEntry `json:"entries"`
 }

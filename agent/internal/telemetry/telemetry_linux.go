@@ -279,6 +279,23 @@ func readCPUFreqMHz() float64 {
 
 func procCPUTicksPerSec() float64 { return 100.0 } // Linux USER_HZ is typically 100
 
+func init() {
+	commandLine = func(pid int32) string {
+		f, err := os.Open("/proc/" + strconv.Itoa(int(pid)) + "/cmdline")
+		if err != nil {
+			return ""
+		}
+		defer f.Close()
+		b := make([]byte, 4096)
+		n, _ := f.Read(b)
+		if n == 0 {
+			return ""
+		}
+		args := strings.Split(strings.TrimRight(string(b[:n]), "\x00"), "\x00")
+		return commandSummary(filepath.Base(args[0]), args[1:])
+	}
+}
+
 func readRawProcesses() []rawProcSample {
 	entries, err := os.ReadDir("/proc")
 	if err != nil {
@@ -321,12 +338,6 @@ func readRawProcesses() []rawProcSample {
 		threads, _ := strconv.Atoi(fields[17])
 		rssPages, _ := strconv.ParseUint(fields[21], 10, 64)
 
-		var cmdline string
-		if cb, err := os.ReadFile(dir + "/cmdline"); err == nil && len(cb) > 0 {
-			rawCmd := strings.ReplaceAll(string(cb), "\x00", " ")
-			cmdline = SanitizeCmdline(rawCmd)
-		}
-
 		var ioRead, ioWrite uint64
 		if ioBytes, err := os.ReadFile(dir + "/io"); err == nil {
 			for _, ln := range strings.Split(string(ioBytes), "\n") {
@@ -338,10 +349,10 @@ func readRawProcesses() []rawProcSample {
 			}
 		}
 		out = append(out, rawProcSample{
-			pid:      int32(pid64),
-			ppid:     int32(ppid),
-			comm:     comm,
-			cmdline:  cmdline,
+			pid:  int32(pid64),
+			ppid: int32(ppid),
+			comm: comm,
+
 			state:    state,
 			threads:  threads,
 			cpuTicks: utime + stime,

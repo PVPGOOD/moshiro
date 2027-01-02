@@ -166,10 +166,7 @@ func readRawProcesses() []rawProcSample {
 		if pid <= 0 {
 			continue
 		}
-		t, ok := taskForPID(pid)
-		if !ok {
-			continue
-		}
+		t, _ := taskForPID(pid)
 		var usage usageV2
 		if pidUsage != nil {
 			pidUsage(pid, 2, &usage)

@@ -375,6 +375,7 @@ func (c *Console) mount(api *http.ServeMux, guest bool) {
 		httpx.Endpoint{Method: "GET", Path: "/api/v1/admin/agents/display-config", Policy: httpx.Policy{Role: adminRole}, Handler: c.getAgentDisplayConfig},
 		httpx.Endpoint{Method: "PATCH", Path: "/api/v1/admin/agents/display-config", Policy: httpx.Policy{Role: adminRole, RateLimit: httpx.RateWrite, StepUp: true, Sensitive: &httpx.Sensitive{Label: "访客展示配置", Tone: "info"}}, Handler: c.saveAgentDisplayConfig},
 		httpx.Endpoint{Method: "POST", Path: "/api/v1/admin/agents", Policy: httpx.Policy{Role: adminRole, RateLimit: httpx.RateWrite, StepUp: true, Sensitive: &httpx.Sensitive{Label: "创建节点", Tone: "warning"}}, Handler: c.createAgent},
+		httpx.Endpoint{Method: "GET", Path: "/api/v1/admin/agents/{id}/processes", Policy: httpx.Policy{Role: adminRole}, Handler: c.liveProcesses},
 		httpx.Endpoint{Method: "PATCH", Path: "/api/v1/admin/agents/{id}", Policy: httpx.Policy{Role: adminRole, RateLimit: httpx.RateWrite, StepUp: true, Sensitive: &httpx.Sensitive{Label: "更新节点", Tone: "warning"}}, Handler: c.updateAgent},
 		httpx.Endpoint{Method: "POST", Path: "/api/v1/admin/agents/{id}/token", Policy: httpx.Policy{Role: adminRole, RateLimit: httpx.RateWrite, StepUp: true, Sensitive: &httpx.Sensitive{Label: "签发节点令牌", Tone: "warning"}}, Handler: c.rotateAgentToken},
 		httpx.Endpoint{Method: "POST", Path: "/api/v1/admin/agents/{id}/update", Policy: httpx.Policy{Role: adminRole, RateLimit: httpx.RateWrite, StepUp: true, Sensitive: &httpx.Sensitive{Label: "触发节点更新", Tone: "warning"}}, Handler: c.triggerAgentUpdate},

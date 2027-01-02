@@ -3,6 +3,22 @@ set -eu
 umask 077
 export LC_ALL=C
 unset MOSHIRO_LISTEN
+PROXY="${MOSHIRO_BACKEND_PROXY:-}"
+PROXY_ARG=""
+PROXY_XML=""
+if [ -n "$PROXY" ]; then
+  case "$PROXY" in *[!a-zA-Z0-9.:/-]*) echo "代理地址无效" >&2; exit 1;; esac
+  printf '%s' "$PROXY" | grep -Eq '^http://[a-zA-Z0-9.-]+:[0-9]{1,5}$' && [ "${PROXY##*:}" -ge 1 ] && [ "${PROXY##*:}" -le 65535 ] || { echo "代理格式应为 http://主机:端口" >&2; exit 1; }
+  PROXY_ARG=" -backend-proxy=$PROXY"
+  PROXY_XML="<string>-backend-proxy=$PROXY</string>"
+fi
+fetch_url() {
+  if [ -n "$PROXY" ]; then
+    curl --proxy "$PROXY" --noproxy "" "$@"
+  else
+    curl "$@"
+  fi
+}
 
 # 预检、下载校验、认领、服务注册与健康检查。
 
@@ -54,7 +70,7 @@ report_step() {
   if command -v curl >/dev/null 2>&1; then
     esc_msg="$(json_escape "$msg")"
     esc_err="$(json_escape "$err")"
-    curl -fsS --max-time 3 -X POST "${BACKEND}/api/v1/agent/install/${TOKEN}/status" \
+    fetch_url -fsS --max-time 3 -X POST "${BACKEND}/api/v1/agent/install/${TOKEN}/status" \
       -H 'Content-Type: application/json' \
       -d "{\"step\":\"${step}\",\"progress\":${prog},\"message\":\"${esc_msg}\",\"error\":\"${esc_err}\"}" >/dev/null 2>&1 || true
   fi
@@ -93,14 +109,14 @@ trap cleanup EXIT
 download_file() {
   url="$1"
   dest="$2"
-  if curl -fsSL "$url" -o "$dest"; then
+  if fetch_url -fsSL "$url" -o "$dest"; then
     return 0
   fi
   if [ -n "$GITHUB_MIRROR" ]; then
     case "$url" in
       https://github.com/*|https://api.github.com/*)
         echo "Direct download failed, retrying via mirror..."
-        curl -fsSL "${GITHUB_MIRROR}${url}" -o "$dest"
+        fetch_url -fsSL "${GITHUB_MIRROR}${url}" -o "$dest"
         return $?
         ;;
     esac
@@ -126,9 +142,9 @@ detect_local_version() {
 
 detect_latest_version() {
   tag=""
-  api_json="$(curl -fsSL --max-time 8 "$RELEASE_API_URL" 2>/dev/null || true)"
+  api_json="$(fetch_url -fsSL --max-time 8 "$RELEASE_API_URL" 2>/dev/null || true)"
   if [ -z "$api_json" ] && [ -n "$GITHUB_MIRROR" ]; then
-    api_json="$(curl -fsSL --max-time 8 "${GITHUB_MIRROR}${RELEASE_API_URL}" 2>/dev/null || true)"
+    api_json="$(fetch_url -fsSL --max-time 8 "${GITHUB_MIRROR}${RELEASE_API_URL}" 2>/dev/null || true)"
   fi
   if [ -n "$api_json" ]; then
     tag="$(printf '%s' "$api_json" | sed -n 's/.*"tag_name"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -n 1 || true)"
@@ -294,7 +310,7 @@ echo "[3/4] Node enrollment"
 LAST_STAGE=enrolling
 report_step enrolling 75 "正在认领节点"
 "$BIN_PATH" -h 2>&1 | grep -q -- '-credential-file' || fail_install failed "发行包版本过旧，请使用支持单文件启动的 Agent"
-CREDENTIAL="$(printf '%s\n' "$TOKEN" | "$BIN_PATH" enroll -backend "$BACKEND")" || fail_install failed "节点认领失败"
+CREDENTIAL="$(printf '%s\n' "$TOKEN" | "$BIN_PATH" enroll -backend "$BACKEND"$PROXY_ARG)" || fail_install failed "节点认领失败"
 [ -n "$CREDENTIAL" ] || fail_install failed "未收到节点凭据"
 
 echo "[4/4] Service setup"
@@ -324,7 +340,7 @@ Wants=network-online.target
 [Service]
 Type=simple
 $UNIT_CREDENTIAL
-ExecStart="$BIN_PATH" -backend "$BACKEND" -credential-file "$SECRET"
+ExecStart="$BIN_PATH" -backend "$BACKEND" -credential-file "$SECRET"$PROXY_ARG
 Restart=always
 RestartSec=5
 Environment=MOSHIRO_SUPERVISED=1
@@ -340,7 +356,7 @@ EOF
 #!/sbin/openrc-run
 description="Moshiro Agent"
 command="$BIN_PATH"
-command_args="-backend $BACKEND -credential-file $SECRET"
+command_args="-backend $BACKEND -credential-file $SECRET$PROXY_ARG"
 supervisor=supervise-daemon
 respawn_delay=5
 respawn_max=0
@@ -359,7 +375,7 @@ STOP=10
 USE_PROCD=1
 start_service() {
     procd_open_instance
-    procd_set_param command "$BIN_PATH" -backend "$BACKEND" -credential-file "$SECRET"
+    procd_set_param command "$BIN_PATH" -backend "$BACKEND" -credential-file "$SECRET"$PROXY_ARG
     procd_set_param env MOSHIRO_SUPERVISED=1
     procd_set_param respawn 3600 5 5
     procd_close_instance
@@ -375,7 +391,7 @@ EOF
   <key>Label</key><string>$LABEL</string>
   <key>ProgramArguments</key><array>
     <string>$XML_BIN</string>
-    <string>-backend</string><string>$BACKEND</string>
+    <string>-backend</string><string>$BACKEND</string>$PROXY_XML
     <string>-credential-env</string>
   </array>
   <key>EnvironmentVariables</key><dict>

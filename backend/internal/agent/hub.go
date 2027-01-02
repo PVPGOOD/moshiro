@@ -60,6 +60,9 @@ type ConfigSyncPayload struct {
 	TelemetryReportSec     int             `json:"telemetry_report_sec"`
 	LightReportSec         int             `json:"light_report_sec"`
 	CPUFreqEnabled         *bool           `json:"cpu_freq_enabled,omitempty"`
+	ProcLive               bool            `json:"proc_live"`
+	ProcCmd                bool            `json:"proc_cmd"`
+	ProcHistory            bool            `json:"proc_history"`
 	ProcSampleSec          int             `json:"proc_sample_sec,omitempty"`
 	ProcTopK               int             `json:"proc_top_k,omitempty"`
 	HealthProbeSec         *int            `json:"health_probe_sec,omitempty"`
@@ -92,6 +95,10 @@ type LightBatchPayload struct {
 }
 
 type agentConn struct {
+	procMu        sync.Mutex
+	procCache     *metrics.ProcSnapshot
+	procVersion   int
+	procAt        time.Time
 	nodeID        int64
 	conn          *websocket.Conn
 	remoteIP      string
@@ -380,6 +387,9 @@ func nodeConfig(node Node) ConfigSyncPayload {
 		TelemetryReportSec:     node.TelemetryReportSec,
 		LightReportSec:         node.LightReportSec,
 		CPUFreqEnabled:         &cpuFreqOn,
+		ProcLive:               node.ProcLive,
+		ProcCmd:                node.ProcCmd,
+		ProcHistory:            node.ProcHistory,
 		ProcSampleSec:          node.ProcSampleSec,
 		ProcTopK:               node.ProcTopK,
 		HealthProbeSec:         &hp,
@@ -1010,13 +1020,16 @@ func (h *Hub) RunDiagTask(ctx context.Context, taskID int64) (DiagResult, error)
 	return h.RunDiag(ctx, t.AgentID, req)
 }
 
-// RequestProcSnapshot asks an online Agent to capture an immediate Top-K process snapshot over WSS.
+var ErrProcessDenied = errors.New("process access denied")
+
+// RequestProcSnapshot shares a short-lived sample between concurrent viewers.
 func (h *Hub) RequestProcSnapshot(ctx context.Context, nodeID int64, topK int) (metrics.ProcSnapshot, error) {
-	if topK <= 0 {
-		topK = 20
+	n, err := h.svc.GetNode(ctx, nodeID)
+	if err != nil {
+		return metrics.ProcSnapshot{}, err
 	}
-	if topK > 50 {
-		topK = 50
+	if !n.ProcLive || n.Disabled {
+		return metrics.ProcSnapshot{}, ErrProcessDenied
 	}
 	h.mu.RLock()
 	ac := h.conns[nodeID]
@@ -1024,11 +1037,46 @@ func (h *Hub) RequestProcSnapshot(ctx context.Context, nodeID int64, topK int) (
 	if ac == nil {
 		return metrics.ProcSnapshot{}, ErrOffline
 	}
+	ac.procMu.Lock()
+	defer ac.procMu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return metrics.ProcSnapshot{}, err
+	}
+	if ac.procCache == nil || ac.procVersion != n.ConfigVersion || time.Since(ac.procAt) >= 2*time.Second {
+		snap, err := h.fetchProcesses(ctx, ac, n)
+		if err != nil {
+			return metrics.ProcSnapshot{}, err
+		}
+		ac.procCache = &snap
+		ac.procVersion = n.ConfigVersion
+		ac.procAt = time.Now()
+		time.AfterFunc(2*time.Second, func() {
+			ac.procMu.Lock()
+			defer ac.procMu.Unlock()
+			if ac.procCache == &snap {
+				ac.procCache = nil
+			}
+		})
+	}
+	cur, err := h.svc.GetNode(ctx, nodeID)
+	if err != nil || !cur.ProcLive || cur.Disabled || cur.ConfigVersion != n.ConfigVersion {
+		return metrics.ProcSnapshot{}, ErrProcessDenied
+	}
+	snap := *ac.procCache
+	if topK > 0 && topK < len(snap.Entries) {
+		snap.Entries = snap.Entries[:topK]
+	}
+	return snap, nil
+}
+
+func (h *Hub) fetchProcesses(ctx context.Context, ac *agentConn, n Node) (metrics.ProcSnapshot, error) {
+	ctx, cancel := context.WithTimeout(ctx, 8*time.Second)
+	defer cancel()
 	reqHex, err := randomHex(8)
 	if err != nil {
 		return metrics.ProcSnapshot{}, err
 	}
-	reqID := "proc_" + reqHex
+	reqID := fmt.Sprintf("proc_%d_%s", n.ID, reqHex)
 	ch := make(chan metrics.ProcSnapshot, 1)
 	h.mu.Lock()
 	h.procWaiters[reqID] = ch
@@ -1040,17 +1088,22 @@ func (h *Hub) RequestProcSnapshot(ctx context.Context, nodeID int64, topK int) (
 	}()
 	if err := ac.writeEnvelope(ctx, "proc.snapshot", map[string]any{
 		"request_id": reqID,
-		"top_k":      topK,
+		"command":    n.ProcCmd,
+		"version":    n.ConfigVersion,
 	}); err != nil {
 		return metrics.ProcSnapshot{}, err
 	}
-	timer := time.NewTimer(10 * time.Second)
-	defer timer.Stop()
 	select {
 	case snap := <-ch:
+		if snap.TS == 0 {
+			return metrics.ProcSnapshot{}, ErrProcessDenied
+		}
+		if !n.ProcCmd {
+			for i := range snap.Entries {
+				snap.Entries[i].Cmdline = ""
+			}
+		}
 		return snap, nil
-	case <-timer.C:
-		return metrics.ProcSnapshot{}, errors.New("agent process snapshot timeout")
 	case <-ctx.Done():
 		return metrics.ProcSnapshot{}, ctx.Err()
 	}
@@ -1096,6 +1149,9 @@ func (h *Hub) RequestHostSnapshot(ctx context.Context, nodeID int64, topK int, r
 	defer timer.Stop()
 	select {
 	case snap := <-ch:
+		if procs, err := h.RequestProcSnapshot(ctx, nodeID, topK); err == nil {
+			snap.Processes = procs
+		}
 		return snap, nil
 	case <-timer.C:
 		return HostSnapshot{}, errors.New("agent host snapshot timeout")
@@ -1393,11 +1449,12 @@ func (h *Hub) HandleConnect(w http.ResponseWriter, r *http.Request) {
 		case "proc.snapshot.result":
 			var res struct {
 				RequestID string               `json:"request_id"`
+				Allowed   bool                 `json:"allowed"`
 				Snapshot  metrics.ProcSnapshot `json:"snapshot"`
 			}
-			if json.Unmarshal(env.Payload, &res) == nil && res.RequestID != "" {
-				if ms := h.svc.Metrics(); ms != nil && len(res.Snapshot.Entries) > 0 {
-					_ = ms.RecordProcSnapshot(r.Context(), node.ID, res.Snapshot)
+			if json.Unmarshal(env.Payload, &res) == nil && strings.HasPrefix(res.RequestID, fmt.Sprintf("proc_%d_", node.ID)) {
+				if !res.Allowed {
+					res.Snapshot = metrics.ProcSnapshot{}
 				}
 				h.mu.RLock()
 				ch := h.procWaiters[res.RequestID]
@@ -1430,9 +1487,7 @@ func (h *Hub) HandleConnect(w http.ResponseWriter, r *http.Request) {
 						_ = ms.RecordHealthSample(r.Context(), hs)
 					}
 				}
-				if ms := h.svc.Metrics(); ms != nil && len(res.Snapshot.Processes.Entries) > 0 {
-					_ = ms.RecordProcSnapshot(r.Context(), node.ID, res.Snapshot.Processes)
-				}
+				res.Snapshot.Processes = metrics.ProcSnapshot{}
 				h.mu.RLock()
 				ch := h.hostWaiters[res.RequestID]
 				h.mu.RUnlock()

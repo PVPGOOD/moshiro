@@ -244,7 +244,7 @@ func (c *Console) registerMCPTelemetryTools(srv *mcp.Server) {
 		},
 		mcp.Tool{
 			Name:        "agents_process_snapshot",
-			Description: "通过 WSS 实时触发指定在线 Agent 抓取一次 Top-K 进程快照并落库",
+			Description: "通过 WSS 实时触发指定在线 Agent 抓取一次 Top-K 进程快照，仅在节点允许实时查看时可用，不写入历史",
 			Scope:       apikey.ScopeTelemetryRead,
 			Group:       "telemetry",
 			GroupLabel:  "遥测与进程",
@@ -258,7 +258,7 @@ func (c *Console) registerMCPTelemetryTools(srv *mcp.Server) {
 				if err != nil {
 					return nil, err
 				}
-				snap, err := c.agentHub.RequestProcSnapshot(ctx, nodeID, int(mcpInt64Arg(args, "top_k", 20)))
+				snap, err := c.agentHub.RequestProcSnapshot(ctx, nodeID, min(50, max(1, int(mcpInt64Arg(args, "top_k", 20)))))
 				if err != nil {
 					return nil, err
 				}
@@ -267,7 +267,7 @@ func (c *Console) registerMCPTelemetryTools(srv *mcp.Server) {
 		},
 		mcp.Tool{
 			Name:        "agents_host_snapshot",
-			Description: "通过 WSS 实时抓取指定在线节点此刻的完整排查现场：CPU/频率/Steal/Load、内存与访问延迟/Swap、磁盘读写吞吐/IOPS/await/fsync、PSI 压力、母鸡超售评估与 Top-K 进程快照",
+			Description: "通过 WSS 实时抓取指定在线节点此刻的完整排查现场：CPU/频率/Steal/Load、内存与访问延迟/Swap、磁盘读写吞吐/IOPS/await/fsync、PSI 压力、宿主机超售评估及授权的实时进程快照",
 			Scope:       apikey.ScopeTelemetryRead,
 			Group:       "telemetry",
 			GroupLabel:  "遥测与进程",
@@ -427,7 +427,7 @@ func (c *Console) registerMCPTelemetryTools(srv *mcp.Server) {
 		},
 		mcp.Tool{
 			Name:        "agents_anomalies_list",
-			Description: "查询 Agent 异常事件（cpu_high 尖峰 / cpu_sustained_high 持续>=80% / cpu_oscillation 剧烈起伏震荡 / steal_high / iowait_high / mem_high / disk_slow），含 CPU 构成、PSI、Top-K 进程（含脱敏 cmdline/state）及随事件 zlib 压缩保留 90 天的 1s 回放切片 raw_ticks",
+			Description: "查询 Agent 异常事件（cpu_high 尖峰 / cpu_sustained_high 持续>=80% / cpu_oscillation 剧烈起伏震荡 / steal_high / iowait_high / mem_high / disk_slow），含 CPU 构成、PSI、Top-K 进程（需开启历史采集）及随事件 zlib 压缩保留 90 天的 1s 回放切片 raw_ticks",
 			Scope:       apikey.ScopeTelemetryRead,
 			Group:       "telemetry",
 			GroupLabel:  "遥测与进程",
@@ -482,7 +482,7 @@ func (c *Console) registerMCPTelemetryTools(srv *mcp.Server) {
 		},
 		mcp.Tool{
 			Name:        "agents_root_cause",
-			Description: "一键根因排查：回答“为什么刚刚 CPU 飙到 100% / 突然卡顿”。自动对齐秒级 CPU 构成（user/sys/softirq/iowait/steal）、尖峰抓拍进程（含脱敏 cmdline/state）、窗口内进程快照、Moshiro 自身探测/诊断任务重合与母鸡超售评估",
+			Description: "一键根因排查：回答“为什么刚刚 CPU 飙到 100% / 突然卡顿”。自动对齐秒级 CPU 构成（user/sys/softirq/iowait/steal）、尖峰抓拍进程（需开启历史采集）、窗口内进程快照、Moshiro 自身探测/诊断任务重合与母鸡超售评估",
 			Scope:       apikey.ScopeTelemetryRead,
 			Group:       "telemetry",
 			GroupLabel:  "遥测与进程",
@@ -945,6 +945,9 @@ func (c *Console) registerMCPTelemetryTools(srv *mcp.Server) {
 					TelemetryReportSec int    `json:"telemetry_report_sec"`
 					LightReportSec     int    `json:"light_report_sec"`
 					CPUFreqEnabled     bool   `json:"cpu_freq_enabled"`
+					ProcLive           bool   `json:"proc_live"`
+					ProcCmd            bool   `json:"proc_cmd"`
+					ProcHistory        bool   `json:"proc_history"`
 					ProcSampleSec      int    `json:"proc_sample_sec"`
 					ProcTopK           int    `json:"proc_top_k"`
 					HealthProbeSec     int    `json:"health_probe_sec"`
@@ -963,11 +966,11 @@ func (c *Console) registerMCPTelemetryTools(srv *mcp.Server) {
 						TelemetryReportSec: n.TelemetryReportSec,
 						LightReportSec:     n.LightReportSec,
 						CPUFreqEnabled:     n.CPUFreqEnabled,
-						ProcSampleSec:      n.ProcSampleSec,
-						ProcTopK:           n.ProcTopK,
-						HealthProbeSec:     n.HealthProbeSec,
-						ConfigVersion:      n.ConfigVersion,
-						ConfigSyncState:    n.ConfigSyncState,
+						ProcLive:           n.ProcLive, ProcCmd: n.ProcCmd, ProcHistory: n.ProcHistory, ProcSampleSec: n.ProcSampleSec,
+						ProcTopK:        n.ProcTopK,
+						HealthProbeSec:  n.HealthProbeSec,
+						ConfigVersion:   n.ConfigVersion,
+						ConfigSyncState: n.ConfigSyncState,
 					})
 				}
 				return out, nil

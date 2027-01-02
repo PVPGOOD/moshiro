@@ -37,7 +37,8 @@ CREATE TABLE IF NOT EXISTS agent_nodes (
 	telemetry_report_sec INTEGER NOT NULL DEFAULT 10,
 	light_report_sec INTEGER NOT NULL DEFAULT 3,
 	cpu_freq_enabled INTEGER NOT NULL DEFAULT 1,
-	proc_sample_sec INTEGER NOT NULL DEFAULT 60,
+	proc_live INTEGER NOT NULL DEFAULT 0, proc_cmd INTEGER NOT NULL DEFAULT 0, proc_history INTEGER NOT NULL DEFAULT 0,
+ proc_sample_sec INTEGER NOT NULL DEFAULT 60,
 	proc_top_k INTEGER NOT NULL DEFAULT 10,
 	health_probe_sec INTEGER NOT NULL DEFAULT 300,
 	max_bandwidth_mb INTEGER NOT NULL DEFAULT 100,
@@ -148,6 +149,12 @@ func New(db *sql.DB) *Service {
 }
 
 func (s *Service) SetMetrics(st *metrics.Store) {
+	if st != nil {
+		st.ProcessHistoryAllowed = func(ctx context.Context, id int64) bool {
+			var enabled bool
+			return s.db.QueryRowContext(ctx, `SELECT proc_history AND proc_sample_sec>0 AND NOT disabled FROM agent_nodes WHERE id=?`, id).Scan(&enabled) == nil && enabled
+		}
+	}
 	s.metrics = st
 }
 

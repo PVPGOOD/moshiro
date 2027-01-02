@@ -48,6 +48,7 @@ func main() {
 		}
 	}
 	var cfg enroll.Config
+	flag.StringVar(&cfg.BackendProxy, "backend-proxy", "", "管理连接 HTTP 代理地址")
 	flag.StringVar(&cfg.BackendURL, "backend", "", "服务端 HTTP(S) 地址")
 	flag.StringVar(&cfg.Credential, "credential", "", "节点长期凭据，可能显示在进程列表中")
 	env := flag.Bool("credential-env", false, "从 MOSHIRO_CREDENTIAL 读取节点凭据")
@@ -73,8 +74,12 @@ func main() {
 	if flag.NArg() != 0 || !validBackend(cfg.BackendURL) {
 		log.Fatal("请通过 -backend 指定有效的 HTTP(S) 服务端地址")
 	}
+	tr, proxyErr := enroll.BackendTransport(cfg.BackendProxy)
+	if proxyErr != nil {
+		log.Fatal(proxyErr)
+	}
 	if *check {
-		if err := checkBackend(&http.Client{Timeout: 5 * time.Second}, cfg.BackendURL); err != nil {
+		if err := checkBackend(&http.Client{Transport: tr, Timeout: 5 * time.Second}, cfg.BackendURL); err != nil {
 			log.Fatal(err)
 		}
 		fmt.Println("Backend OK")
@@ -158,6 +163,7 @@ func resolveCredential(raw string, env bool, file string) (string, error) {
 // 安装器从管道读取一次性令牌，标准输出仅供服务管理器接收。
 func exchange(args []string, in io.Reader, out io.Writer) error {
 	fs := flag.NewFlagSet("enroll", flag.ContinueOnError)
+	proxy := fs.String("backend-proxy", "", "认领 HTTP 代理地址")
 	backend := fs.String("backend", "", "服务端地址")
 	if err := fs.Parse(args); err != nil {
 		return err
@@ -170,7 +176,11 @@ func exchange(args []string, in io.Reader, out io.Writer) error {
 	if err != nil || len(raw) > 1024 || !strings.HasPrefix(token, "mst_") {
 		return fmt.Errorf("需要从标准输入提供一次性认领令牌")
 	}
-	client := &http.Client{Timeout: 15 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	tr, err := enroll.BackendTransport(*proxy)
+	if err != nil {
+		return err
+	}
+	client := &http.Client{Transport: tr, Timeout: 15 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	cfg, err := enroll.Run(context.Background(), client, *backend, token, buildinfo.Version, buildinfo.Commit)
 	if err != nil {
 		return err

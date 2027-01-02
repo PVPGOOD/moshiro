@@ -419,13 +419,14 @@ CREATE INDEX IF NOT EXISTS idx_diag_history_ts ON diag_history(ts);
 
 // Store manages the independent 90-day time-series SQLite database (data/metrics.db).
 type Store struct {
-	archiveMu sync.Mutex
-	writes    *sqlbatch.Writer
-	traffic   trafficBuffer
-	db        *sql.DB
-	path      string
-	cancel    context.CancelFunc
-	wg        sync.WaitGroup
+	ProcessHistoryAllowed func(context.Context, int64) bool
+	archiveMu             sync.Mutex
+	writes                *sqlbatch.Writer
+	traffic               trafficBuffer
+	db                    *sql.DB
+	path                  string
+	cancel                context.CancelFunc
+	wg                    sync.WaitGroup
 }
 
 func Open(path string) (*Store, error) {

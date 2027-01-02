@@ -42,3 +42,32 @@ func TestRun(t *testing.T) {
 		t.Fatalf("unexpected config: %+v", cfg)
 	}
 }
+
+func TestManagementProxy(t *testing.T) {
+	for _, raw := range []string{"http://user:pw@example.com:80", "http://localhost:65536", "http://localhost:0", "http://host:80/path", "https://host:88"} {
+		if _, err := BackendTransport(raw); err == nil {
+			t.Fatalf("accepted %q", raw)
+		}
+	}
+	original := http.DefaultTransport
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !r.URL.IsAbs() || r.Host != "example.invalid" {
+			t.Errorf("unexpected target %s", r.Host)
+		}
+		w.WriteHeader(204)
+	}))
+	defer srv.Close()
+	tr, err := BackendTransport(srv.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	client := http.Client{Transport: tr}
+	resp, err := client.Get("http://example.invalid/check")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != 204 || http.DefaultTransport != original {
+		t.Fatal("unexpected proxy routing")
+	}
+}
