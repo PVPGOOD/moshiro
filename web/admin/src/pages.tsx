@@ -78,11 +78,11 @@ export function SetupPage({ onInitialized }: { onInitialized: (member: Member) =
           <span data-active={step >= 1} />
           <span data-active={step >= 2} />
         </div>
-        <h1>{step === 1 ? '认领系统' : '创建管理员'}</h1>
+        <h1>{step === 1 ? '验证管理员身份' : '创建管理员'}</h1>
         <AnimatePresence mode="wait">
           {step === 1 ? (
             <motion.form key="step-1" onSubmit={nextStep} {...stepMotion}>
-              <p className="field-hint setup-lead">输入后端运行日志中的认领码。</p>
+              <p className="field-hint setup-lead">首次创建管理员时，请输入后端启动日志中的认领码（claim_code）。重启后请使用新码。</p>
               <label htmlFor="claim_code">认领码</label>
               <input id="claim_code" name="claim_code" className="mono-input" required autoComplete="off"
                 placeholder="XXXX-XXXX-XXXX" value={claimCode}

@@ -58,6 +58,9 @@ type HelloPayload struct {
 }
 
 type HeartbeatPayload struct {
+	SameHost    bool `json:"same_host,omitempty"`
+	SharedBench bool `json:"shared_bench,omitempty"`
+
 	WorkState            string              `json:"work_state"`
 	ProbeReady           bool                `json:"probe_ready"`
 	TCPReady             bool                `json:"tcp_ready"`
@@ -743,6 +746,7 @@ func (rs *runtimeState) connectOnce(ctx context.Context, endpoint string) (int, 
 		ticker := time.NewTicker(time.Duration(sampleSec) * time.Second)
 		defer ticker.Stop()
 
+		previous := snap
 		var lastProcAt time.Time
 		detector := telemetry.NewAnomalyDetector()
 		checkAnomaly := func(tk telemetry.Tick) {
@@ -805,20 +809,21 @@ func (rs *runtimeState) connectOnce(ctx context.Context, endpoint string) (int, 
 			checkAnomaly(tkNow)
 			pst := rs.probeSrv.Status()
 			ws := rs.currentWorkState()
-			if err := rs.send(hbCtx, "agent.heartbeat", HeartbeatPayload{
+			payload := HeartbeatPayload{
 				WorkState:            ws,
 				ProbeReady:           pst.Ready,
 				TCPReady:             pst.TCPReady,
 				QUICReady:            pst.QUICReady,
 				QUICALPN:             pst.QUICALPN,
 				QUICError:            pst.QUICError,
-				PublicIPv4:           tel.PublicIPv4,
-				PublicIPv6:           tel.PublicIPv6,
 				ConfigAppliedVersion: curCfgVer,
 				LastError:            pst.LastError,
 				Telemetry:            &tel,
 				TelemetryBatch:       batch,
-			}); err == nil {
+			}
+			payload.compact(previous)
+			if err := rs.send(hbCtx, "agent.heartbeat", payload); err == nil {
+				previous = tel
 				rs.api.UpdateStatus(func(s *localapi.Snapshot) {
 					s.WorkState = ws
 					s.ConfigVersion = curCfgVer

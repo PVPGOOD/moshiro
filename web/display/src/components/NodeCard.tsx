@@ -147,17 +147,17 @@ export function NodeCard({ node, onSelect }: { node: PublicNode; onSelect: (name
       {h && (
         <div className="node-quick-health">
           <div className="node-quick-head">
-            <span className="kv-label"><DisplayIcon name="radar" size={13} />母鸡状态</span>
-            <span className="net-pair tabular">
-              <span className="badge" data-tone={h.oversell_tone || 'neutral'}>{h.oversell_label || '正常'}</span>
+            <span className="kv-label"><DisplayIcon name="radar" size={13} />主机健康</span>
+            {h.oversell_supported ? <span className="net-pair tabular">
+              <span className="badge" data-tone={h.oversell_tone || 'neutral'}>{h.oversell_label || '—'}</span>
               <span className="quick-score">{h.oversell_score} 分</span>
-            </span>
+            </span> : <span className="badge" data-tone="neutral">{h.virt_label}</span>}
           </div>
           <div className="node-quick-grid">
-            <div className="node-quick-cell">
+            {h.oversell_supported && node.os === 'linux' && <div className="node-quick-cell">
               <span>Steal</span>
               <strong className="tabular">{(h.cpu_steal_pct ?? 0).toFixed(1)}%</strong>
-            </div>
+            </div>}
             <div className="node-quick-cell">
               <span>调度 P99</span>
               <strong className="tabular">{h.cpu_sched_p99_us ? `${(h.cpu_sched_p99_us / 1000).toFixed(2)}ms` : '—'}</strong>

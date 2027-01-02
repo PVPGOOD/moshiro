@@ -25,6 +25,8 @@ export type PublicTelemetryTick = {
 
 export type PublicHostHealth = {
   virt_type?: string
+  virt_label?: string
+  oversell_supported?: boolean
   cpu_model?: string
   cpu_base_mhz?: number
   cpu_steal_pct?: number

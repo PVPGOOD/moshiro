@@ -27,13 +27,13 @@ func readVirtType() string {
 		return "kvm"
 	case strings.Contains(combined, "vmware"):
 		return "vmware"
-	case strings.Contains(combined, "microsoft corporation") || strings.Contains(combined, "virtual machine"):
+	case strings.Contains(product, "virtual machine"):
 		if strings.Contains(vendor, "microsoft") {
 			return "hyperv"
 		}
 	case strings.Contains(combined, "xen") || fileExists("/proc/xen/capabilities"):
 		return "xen"
-	case strings.Contains(combined, "oracle") || strings.Contains(combined, "virtualbox"):
+	case strings.Contains(combined, "virtualbox"):
 		return "virtualbox"
 	case strings.Contains(combined, "amazon ec2"):
 		return "kvm"

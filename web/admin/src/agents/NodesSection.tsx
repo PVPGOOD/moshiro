@@ -13,7 +13,7 @@ const DISPLAY_FIELD_ITEMS: readonly { key: keyof DisplayTelemetryFields; label: 
   { key: 'network', label: '网络流量', desc: '实时上下行速率与累计总流量' },
   { key: 'process', label: '进程与运行时', desc: '系统进程数与 Agent 占用' },
   { key: 'uptime', label: '运行与开机时间', desc: '主机运行时长与开机时间' },
-  { key: 'health', label: '母鸡健康与延迟', desc: '超售评估、CPU Steal/调度抖动、内存延迟与磁盘读写/fsync' },
+  { key: 'health', label: '主机健康与延迟', desc: '虚拟机争抢评估、CPU 调度抖动、内存延迟与磁盘读写/fsync' },
 ]
 
 type NodeModalTab = 'basic' | 'probe' | 'update' | 'display'

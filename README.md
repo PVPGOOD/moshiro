@@ -18,6 +18,8 @@ Backend 前往 [Releases](https://github.com/PVPGOOD/moshiro/releases) 下载对
 - **Windows**：[amd64](https://github.com/PVPGOOD/moshiro/releases/latest/download/moshiro-windows-amd64.zip) | [arm64](https://github.com/PVPGOOD/moshiro/releases/latest/download/moshiro-windows-arm64.zip)
 - **macOS**：[Agent 单文件部署](docs/agent.md#单文件运行)，支持 Intel 和 Apple 芯片，Backend 需自行构建
 
+首次设置前，展示端不公开节点、历史和任务。管理员在管理端输入后端本次启动日志中的 `claim_code`，创建首个管理员后展示端自动开放。重启后使用新码。Agent 安装脚本单独完成节点注册，无需输入管理员认领码。
+
 解压后启动 Backend（首次启动会在运行日志打印认领码 `claim_code`，访问管理端 `/setup` 完成初始化）：
 
 ```sh

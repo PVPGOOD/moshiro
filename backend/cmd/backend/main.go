@@ -260,7 +260,7 @@ func handleMigrateCommand(args []string) error {
 	return err
 }
 
-func buildAPIMux(management *console.Console) *http.ServeMux {
+func buildAPIMux(management *console.Console) http.Handler {
 	api := http.NewServeMux()
 	health := func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json; charset=utf-8")
@@ -276,7 +276,18 @@ func buildAPIMux(management *console.Console) *http.ServeMux {
 	api.HandleFunc("GET /api/healthz", health)
 	api.HandleFunc("GET /api/v1/display/healthz", health)
 	management.Mount(api)
-	return api
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// Gate both REST and SSE before dispatch, including escaped URL segments.
+		p := path.Clean(r.URL.Path)
+		if (strings.HasPrefix(p, "/api/v1/display/") && p != "/api/v1/display/healthz" || p == "/api/v1/auth/register" || p == "/api/v1/auth/login") && management.SystemState() == system.StateInitializing {
+			w.Header().Set("Cache-Control", "no-store")
+			w.Header().Set("Content-Type", "application/json; charset=utf-8")
+			w.WriteHeader(http.StatusForbidden)
+			_ = json.NewEncoder(w).Encode(map[string]string{"status": "setup_required", "state": system.StateInitializing, "state_label": system.StateLabel(system.StateInitializing)})
+			return
+		}
+		api.ServeHTTP(w, r)
+	})
 }
 
 func writeNotFoundJSON(w http.ResponseWriter) {

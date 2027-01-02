@@ -457,40 +457,42 @@ type Telemetry struct {
 
 // HostHealth mirrors agent telemetry.HostHealth plus backend-computed oversell assessment.
 type HostHealth struct {
-	VirtType        string   `json:"virt_type,omitempty"`
-	CPUModel        string   `json:"cpu_model,omitempty"`
-	CPUBaseMHz      float64  `json:"cpu_base_mhz,omitempty"`
-	CPUStealPct     float64  `json:"cpu_steal_pct,omitempty"`
-	CPUIOWaitPct    float64  `json:"cpu_iowait_pct,omitempty"`
-	CPUSchedJitter  float64  `json:"cpu_sched_jitter_us,omitempty"`
-	CPUSchedP99     float64  `json:"cpu_sched_p99_us,omitempty"`
-	PSICPUSome10    float64  `json:"psi_cpu_some10,omitempty"`
-	PSIMemSome10    float64  `json:"psi_mem_some10,omitempty"`
-	PSIMemFull10    float64  `json:"psi_mem_full10,omitempty"`
-	PSIIOSome10     float64  `json:"psi_io_some10,omitempty"`
-	PSIIOFull10     float64  `json:"psi_io_full10,omitempty"`
-	MemLatNS        float64  `json:"mem_lat_ns,omitempty"`
-	MemSwapTotal    uint64   `json:"mem_swap_total_bytes,omitempty"`
-	MemSwapUsed     uint64   `json:"mem_swap_used_bytes,omitempty"`
-	MemSwapPct      float64  `json:"mem_swap_pct,omitempty"`
-	MemPgMajFaultPS float64  `json:"mem_pgmajfault_ps,omitempty"`
-	MemSwapInPS     float64  `json:"mem_swap_in_ps,omitempty"`
-	MemSwapOutPS    float64  `json:"mem_swap_out_ps,omitempty"`
-	DiskReadBps     uint64   `json:"disk_read_bps,omitempty"`
-	DiskWriteBps    uint64   `json:"disk_write_bps,omitempty"`
-	DiskReadIOPS    float64  `json:"disk_read_iops,omitempty"`
-	DiskWriteIOPS   float64  `json:"disk_write_iops,omitempty"`
-	DiskAwaitMS     float64  `json:"disk_await_ms,omitempty"`
-	DiskUtilPct     float64  `json:"disk_util_pct,omitempty"`
-	DiskReadLatMS   float64  `json:"disk_read_lat_ms,omitempty"`
-	DiskWriteLatMS  float64  `json:"disk_write_lat_ms,omitempty"`
-	DiskFsyncMS     float64  `json:"disk_fsync_ms,omitempty"`
-	BenchAt         string   `json:"bench_at,omitempty"`
-	OversellScore   int      `json:"oversell_score"`
-	OversellLevel   string   `json:"oversell_level,omitempty"`
-	OversellLabel   string   `json:"oversell_label,omitempty"`
-	OversellTone    string   `json:"oversell_tone,omitempty"`
-	OversellReasons []string `json:"oversell_reasons,omitempty"`
+	VirtLabel         string   `json:"virt_label,omitempty"`
+	OversellSupported bool     `json:"oversell_supported,omitempty"`
+	VirtType          string   `json:"virt_type,omitempty"`
+	CPUModel          string   `json:"cpu_model,omitempty"`
+	CPUBaseMHz        float64  `json:"cpu_base_mhz,omitempty"`
+	CPUStealPct       float64  `json:"cpu_steal_pct,omitempty"`
+	CPUIOWaitPct      float64  `json:"cpu_iowait_pct,omitempty"`
+	CPUSchedJitter    float64  `json:"cpu_sched_jitter_us,omitempty"`
+	CPUSchedP99       float64  `json:"cpu_sched_p99_us,omitempty"`
+	PSICPUSome10      float64  `json:"psi_cpu_some10,omitempty"`
+	PSIMemSome10      float64  `json:"psi_mem_some10,omitempty"`
+	PSIMemFull10      float64  `json:"psi_mem_full10,omitempty"`
+	PSIIOSome10       float64  `json:"psi_io_some10,omitempty"`
+	PSIIOFull10       float64  `json:"psi_io_full10,omitempty"`
+	MemLatNS          float64  `json:"mem_lat_ns,omitempty"`
+	MemSwapTotal      uint64   `json:"mem_swap_total_bytes,omitempty"`
+	MemSwapUsed       uint64   `json:"mem_swap_used_bytes,omitempty"`
+	MemSwapPct        float64  `json:"mem_swap_pct,omitempty"`
+	MemPgMajFaultPS   float64  `json:"mem_pgmajfault_ps,omitempty"`
+	MemSwapInPS       float64  `json:"mem_swap_in_ps,omitempty"`
+	MemSwapOutPS      float64  `json:"mem_swap_out_ps,omitempty"`
+	DiskReadBps       uint64   `json:"disk_read_bps,omitempty"`
+	DiskWriteBps      uint64   `json:"disk_write_bps,omitempty"`
+	DiskReadIOPS      float64  `json:"disk_read_iops,omitempty"`
+	DiskWriteIOPS     float64  `json:"disk_write_iops,omitempty"`
+	DiskAwaitMS       float64  `json:"disk_await_ms,omitempty"`
+	DiskUtilPct       float64  `json:"disk_util_pct,omitempty"`
+	DiskReadLatMS     float64  `json:"disk_read_lat_ms,omitempty"`
+	DiskWriteLatMS    float64  `json:"disk_write_lat_ms,omitempty"`
+	DiskFsyncMS       float64  `json:"disk_fsync_ms,omitempty"`
+	BenchAt           string   `json:"bench_at,omitempty"`
+	OversellScore     int      `json:"oversell_score"`
+	OversellLevel     string   `json:"oversell_level,omitempty"`
+	OversellLabel     string   `json:"oversell_label,omitempty"`
+	OversellTone      string   `json:"oversell_tone,omitempty"`
+	OversellReasons   []string `json:"oversell_reasons,omitempty"`
 }
 
 func (h *HostHealth) ToSample(nodeID, ts int64) metrics.HealthSample {
@@ -526,8 +528,42 @@ func (h *HostHealth) ToSample(nodeID, ts int64) metrics.HealthSample {
 	}
 }
 
+func (h *HostHealth) describeHost() {
+	h.OversellSupported = false
+	switch h.VirtType {
+	case "baremetal":
+		h.VirtLabel = "物理机"
+	case "kvm", "vmware", "virtualbox", "hyperv", "xen", "vm":
+		h.VirtLabel = "虚拟机"
+		h.OversellSupported = true
+	case "lxc", "docker", "openvz", "container":
+		h.VirtLabel = "容器"
+	default:
+		h.VirtLabel = "主机"
+	}
+	if !h.OversellSupported {
+		h.OversellScore = 0
+		h.OversellLevel, h.OversellLabel, h.OversellTone = "", "", ""
+		h.OversellReasons = nil
+	}
+}
+
+func (h *HostHealth) evaluate(sample metrics.HealthSample) metrics.OversellAssessment {
+	if h != nil {
+		h.describeHost()
+		if h.OversellSupported {
+			return metrics.EvaluateOversell(sample)
+		}
+	}
+	return metrics.OversellAssessment{}
+}
+
 func (h *HostHealth) ApplyOversell(ev metrics.OversellAssessment) {
 	if h == nil {
+		return
+	}
+	h.describeHost()
+	if !h.OversellSupported {
 		return
 	}
 	h.OversellScore = ev.Score
@@ -618,6 +654,7 @@ func FilterPublicTelemetry(t *Telemetry, fields DisplayTelemetryFields) *PublicT
 	out := &PublicTelemetry{CollectedAt: t.CollectedAt}
 	if fields.Health && t.Health != nil {
 		h := *t.Health
+		h.describeHost()
 		out.Health = &h
 	}
 	if fields.CPU {
@@ -720,7 +757,9 @@ func FilterPublicTelemetry(t *Telemetry, fields DisplayTelemetryFields) *PublicT
 				pt.CPUStealPct = &steal
 				pt.DiskAwaitMS = &awaitMS
 				pt.DiskUtilPct = &util
-				pt.OversellScore = &score
+				if out.Health != nil && out.Health.OversellSupported {
+					pt.OversellScore = &score
+				}
 				if tk.CPUSchedP99 > 0 {
 					v := tk.CPUSchedP99
 					pt.CPUSchedP99 = &v

@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
@@ -238,7 +239,9 @@ func readNetBytes() (rx, tx uint64, ok bool) {
 	return allRx, allTx, ok
 }
 
-func readOSName() string { return "Windows" }
+func readOSName() string {
+	return "Windows (Build " + strconv.Itoa(int(windows.RtlGetVersion().BuildNumber)) + ")"
+}
 
 type processorPowerInformation struct {
 	Number           uint32

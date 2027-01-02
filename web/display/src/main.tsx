@@ -88,25 +88,25 @@ function App() {
   const refresh = useCallback(async (signal?: AbortSignal) => {
     setRefreshing(true)
     try {
-      const [hRes, aRes, tRes, dRes] = await Promise.all([
-        fetch('/api/v1/display/healthz', { signal }),
+      const hRes = await fetch('/api/v1/display/healthz', { signal })
+      if (!hRes.ok) throw new Error('health')
+      const health = await hRes.json()
+      if (health.status !== 'ok') throw new Error('health')
+      setBackendState(health.state)
+      setBackendLabel(health.state_label)
+      if (health.state === 'initializing') {
+        setAgentsData(null)
+        setTasksData(null)
+        setDiagTasksData(null)
+        setSelection(null)
+        setLiveProbeTicks([])
+        return
+      }
+      const [aRes, tRes, dRes] = await Promise.all([
         fetch('/api/v1/display/agents', { signal }),
         fetch('/api/v1/display/tasks', { signal }),
         fetch('/api/v1/display/diag-tasks', { signal }),
       ])
-      if (hRes.ok) {
-        const health = await hRes.json()
-        if (health.status === 'ok') {
-          setBackendState(typeof health.state === 'string' ? health.state : 'online')
-          setBackendLabel(typeof health.state_label === 'string' ? health.state_label : '正常')
-        } else {
-          setBackendState('offline')
-          setBackendLabel('异常')
-        }
-      } else {
-        setBackendState('offline')
-        setBackendLabel('离线')
-      }
       if (aRes.ok) setAgentsData((await aRes.json()) as AgentsResponse)
       if (tRes.ok) setTasksData((await tRes.json()) as TasksResponse)
       if (dRes.ok) setDiagTasksData((await dRes.json()) as DiagTasksResponse)
@@ -127,12 +127,20 @@ function App() {
     const controller = new AbortController()
     void refresh(controller.signal)
 
-    let sseHealthy = false
-    const syncTimer = window.setInterval(() => {
-      void refresh()
+    const timer = window.setInterval(() => {
+      void refresh(controller.signal)
       setRefreshTick(v => v + 1)
-    }, 30000)
+    }, backendState === 'initializing' ? 5000 : 30000)
+    return () => {
+      controller.abort()
+      window.clearInterval(timer)
+    }
+  }, [refresh, backendState === 'initializing'])
 
+  const streamEnabled = !['checking', 'initializing', 'offline'].includes(backendState)
+  useEffect(() => {
+    if (!streamEnabled) return
+    let sseHealthy = false
     let es: EventSource | null = null
     let fallbackTimer: number | null = null
     if (typeof EventSource !== 'undefined') {
@@ -178,12 +186,10 @@ function App() {
     }
 
     return () => {
-      controller.abort()
-      window.clearInterval(syncTimer)
       if (fallbackTimer !== null) window.clearInterval(fallbackTimer)
       if (es) es.close()
     }
-  }, [refresh])
+  }, [refresh, streamEnabled])
 
   const resolvedRange = useMemo(
     () => resolveTimeRange(timeSelection),
@@ -440,6 +446,13 @@ function App() {
 
   function retryHistory() {
     setHistoryRetrySeq(v => v + 1)
+  }
+
+  if (backendState === 'initializing') {
+    return <main className="display-frame"><div className="empty-card" role="status">
+      <h1>{backendLabel}</h1>
+      <p>设置完成后，此页面会自动显示监测数据。</p>
+    </div></main>
   }
 
   return (

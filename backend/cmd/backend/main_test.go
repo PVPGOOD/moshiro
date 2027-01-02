@@ -43,6 +43,10 @@ func TestManagementLifecycle(t *testing.T) {
 		return res.Result().Cookies()
 	}
 
+	for _, endpoint := range []string{"agents", "agents/example/history", "tasks", "diag-tasks", "stream", "%73tream"} {
+		request("GET", "/api/v1/display/"+endpoint, "", nil, nil, 403, `"setup_required"`)
+	}
+	request("POST", "/api/v1/auth/register", "{}", nil, nil, 403, `"setup_required"`)
 	claimCode := management.ClaimCode()
 	if claimCode == "" {
 		t.Fatal("expected non-empty claim code while initializing")
@@ -56,6 +60,7 @@ func TestManagementLifecycle(t *testing.T) {
 	adminCookies := request("POST", "/api/v1/auth/initialize",
 		`{"claim_code":"`+claimCode+`","username":"owner","email":"Owner@Example.com","password":"owner12345","admin_origin":"https://admin.example.com","display_origin":"https://status.example.com"}`,
 		nil, nil, 201, `"role":"admin"`)
+	request("GET", "/api/v1/display/agents", "", nil, nil, 200, `"summary":`)
 	if management.ClaimCode() != "" {
 		t.Fatal("claim code was not cleared after initialization")
 	}
@@ -179,7 +184,7 @@ func TestRoutesWithWeb(t *testing.T) {
 		{http.MethodPost, "/api/healthz", http.StatusMethodNotAllowed, ""},
 		{http.MethodGet, "/api/v1/display/healthz", http.StatusOK, `"status":"ok"`},
 		{http.MethodPost, "/api/v1/display/healthz", http.StatusMethodNotAllowed, ""},
-		{http.MethodGet, "/api/v1/display/agents", http.StatusOK, `"summary":`},
+		{http.MethodGet, "/api/v1/display/agents", http.StatusForbidden, `"setup_required"`},
 		{http.MethodGet, "/api/v1/admin/healthz", http.StatusUnauthorized, `"status":"authentication_required"`},
 		{http.MethodPatch, "/api/v1/admin/members/member-1", http.StatusUnauthorized, `"status":"authentication_required"`},
 		{http.MethodGet, "/api/missing", http.StatusNotFound, ""},
@@ -228,7 +233,7 @@ func TestDualPortIsolation(t *testing.T) {
 		{http.MethodGet, "/", http.StatusOK, "<title>Display</title>"},
 		{http.MethodGet, "/admin/", http.StatusNotFound, ""},
 		{http.MethodGet, "/api/healthz", http.StatusOK, `"status":"ok"`},
-		{http.MethodGet, "/api/v1/display/agents", http.StatusOK, `"summary":`},
+		{http.MethodGet, "/api/v1/display/agents", http.StatusForbidden, `"setup_required"`},
 		{http.MethodGet, "/api/v1/auth/status", http.StatusOK, `"state":"initializing"`},
 		{http.MethodGet, "/api/v1/admin/healthz", http.StatusNotFound, `"not_found"`},
 		{http.MethodGet, "/api/v1/agent/install/mst_test", http.StatusNotFound, `"not_found"`},

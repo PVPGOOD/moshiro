@@ -74,7 +74,7 @@ func (s *Service) RecordHello(ctx context.Context, id int64, p HelloPayload) err
 		if p.Telemetry.Health != nil {
 			nowUnix := time.Now().UTC().Unix()
 			hs := p.Telemetry.Health.ToSample(id, nowUnix)
-			ev := metrics.EvaluateOversell(hs)
+			ev := p.Telemetry.Health.evaluate(hs)
 			p.Telemetry.Health.ApplyOversell(ev)
 			hs.OversellScore = ev.Score
 			hs.OversellLevel = ev.Level
@@ -298,7 +298,7 @@ func (s *Service) RecordHeartbeatPayload(ctx context.Context, id int64, p Heartb
 							tk.DiskUtilPct = hs.DiskUtilPct
 							tk.DiskFsyncMS = hs.DiskFsyncMS
 						}
-						ev := metrics.EvaluateOversell(hs)
+						ev := p.Telemetry.Health.evaluate(hs)
 						hs.OversellScore = ev.Score
 						hs.OversellLevel = ev.Level
 						tk.OversellScore = ev.Score
@@ -344,7 +344,7 @@ func (s *Service) RecordHeartbeatPayload(ctx context.Context, id int64, p Heartb
 		if p.Telemetry.Health != nil {
 			nowUnix := time.Now().UTC().Unix()
 			hs := p.Telemetry.Health.ToSample(id, nowUnix)
-			ev := metrics.EvaluateOversell(hs)
+			ev := p.Telemetry.Health.evaluate(hs)
 			p.Telemetry.Health.ApplyOversell(ev)
 			hs.OversellScore = ev.Score
 			hs.OversellLevel = ev.Level

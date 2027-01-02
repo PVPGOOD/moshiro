@@ -29,8 +29,8 @@ CREATE TABLE IF NOT EXISTS system_state (
 var ErrAlreadyInitialized = errors.New("system is already initialized")
 
 var stateLabels = map[string]string{
-	StateInitializing: "初始化中",
-	StateHealthy:      "健康中",
+	StateInitializing: "等待管理员完成首次设置",
+	StateHealthy:      "正常",
 	StateUpdating:     "更新中",
 	StateMaintenance:  "维护中",
 	StateDegraded:     "降级",

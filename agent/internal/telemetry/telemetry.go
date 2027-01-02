@@ -88,14 +88,14 @@ type Tick struct {
 
 // Snapshot matches backend agent.Telemetry.
 type Snapshot struct {
-	CPUCores         int         `json:"cpu_cores"`
+	CPUCores         int         `json:"cpu_cores,omitempty"`
 	CPUPercent       float64     `json:"cpu_percent"`
 	CPUFreqMHz       float64     `json:"cpu_freq_mhz,omitempty"`
 	Load1            float64     `json:"load1,omitempty"`
-	MemTotalBytes    uint64      `json:"mem_total_bytes"`
+	MemTotalBytes    uint64      `json:"mem_total_bytes,omitempty"`
 	MemUsedBytes     uint64      `json:"mem_used_bytes"`
 	MemPercent       float64     `json:"mem_percent"`
-	DiskTotalBytes   uint64      `json:"disk_total_bytes"`
+	DiskTotalBytes   uint64      `json:"disk_total_bytes,omitempty"`
 	DiskUsedBytes    uint64      `json:"disk_used_bytes"`
 	DiskPercent      float64     `json:"disk_percent"`
 	DiskPath         string      `json:"disk_path,omitempty"`
@@ -146,6 +146,7 @@ type Collector struct {
 	prevNet   netSample
 	pubIP     *publicIPCache
 
+	bootTime  string
 	osName    string
 	diskPath  string
 	diskTotal uint64
@@ -540,9 +541,8 @@ func (c *Collector) Collect() Snapshot {
 	}
 
 	uptimeSec := readHostUptimeSec()
-	bootTime := ""
-	if uptimeSec > 0 {
-		bootTime = now.UTC().Add(-time.Duration(uptimeSec) * time.Second).Truncate(time.Second).Format(time.RFC3339)
+	if c.bootTime == "" && uptimeSec > 0 {
+		c.bootTime = now.UTC().Add(-time.Duration(uptimeSec) * time.Second).Truncate(time.Second).Format(time.RFC3339)
 	}
 
 	if c.ifFamAt.IsZero() || now.Sub(c.ifFamAt) >= ifFamRefreshTTL {
@@ -586,7 +586,7 @@ func (c *Collector) Collect() Snapshot {
 		DiskPath:         c.diskPath,
 		ProcessCount:     c.procCount,
 		HostUptimeSec:    uptimeSec,
-		HostBootTime:     bootTime,
+		HostBootTime:     c.bootTime,
 		OSName:           c.osName,
 		NetRxBytesPerSec: rxBps,
 		NetTxBytesPerSec: txBps,

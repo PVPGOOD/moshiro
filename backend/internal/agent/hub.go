@@ -30,6 +30,9 @@ type Envelope struct {
 }
 
 type HeartbeatPayload struct {
+	SameHost    bool `json:"same_host,omitempty"`
+	SharedBench bool `json:"shared_bench,omitempty"`
+
 	WorkState            string          `json:"work_state"`
 	ProbeReady           bool            `json:"probe_ready"`
 	TCPReady             bool            `json:"tcp_ready"`
@@ -1176,6 +1179,7 @@ func (h *Hub) HandleConnect(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	var previous *Telemetry
 	for {
 		_, data, err := conn.Read(r.Context())
 		if err != nil {
@@ -1190,6 +1194,7 @@ func (h *Hub) HandleConnect(w http.ResponseWriter, r *http.Request) {
 		case "agent.hello":
 			var p HelloPayload
 			if json.Unmarshal(env.Payload, &p) == nil {
+				previous = p.Telemetry
 				if h.svc.RecordHello(r.Context(), node.ID, p) == nil {
 					refreshAddress(p.PublicIPv4, p.PublicIPv6, p.Telemetry)
 				}
@@ -1198,6 +1203,12 @@ func (h *Hub) HandleConnect(w http.ResponseWriter, r *http.Request) {
 		case "agent.heartbeat":
 			var p HeartbeatPayload
 			if json.Unmarshal(env.Payload, &p) == nil {
+				if !p.expand(previous) {
+					return
+				}
+				if p.Telemetry != nil {
+					previous = p.Telemetry
+				}
 				if h.svc.RecordHeartbeatPayload(r.Context(), node.ID, p) == nil {
 					refreshAddress(p.PublicIPv4, p.PublicIPv6, p.Telemetry)
 				}
@@ -1327,7 +1338,7 @@ func (h *Hub) HandleConnect(w http.ResponseWriter, r *http.Request) {
 				}
 				if res.Snapshot.Telemetry.Health != nil {
 					hs := res.Snapshot.Telemetry.Health.ToSample(node.ID, nowUnix)
-					ev := metrics.EvaluateOversell(hs)
+					ev := res.Snapshot.Telemetry.Health.evaluate(hs)
 					res.Snapshot.Telemetry.Health.ApplyOversell(ev)
 					hs.OversellScore = ev.Score
 					hs.OversellLevel = ev.Level
@@ -1360,7 +1371,7 @@ func (h *Hub) HandleConnect(w http.ResponseWriter, r *http.Request) {
 					ts = time.Now().UTC().Unix()
 				}
 				hs := res.Health.ToSample(node.ID, ts)
-				ev := metrics.EvaluateOversell(hs)
+				ev := res.Health.evaluate(hs)
 				res.Health.ApplyOversell(ev)
 				hs.OversellScore = ev.Score
 				hs.OversellLevel = ev.Level

@@ -4,6 +4,7 @@ go 1.26.12
 
 require (
 	github.com/coder/websocket v1.8.17
+	github.com/ebitengine/purego v0.10.0
 	github.com/quic-go/quic-go v0.67.0
 	golang.org/x/sys v0.51.0
 )
