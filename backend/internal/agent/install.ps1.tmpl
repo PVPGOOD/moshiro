@@ -64,9 +64,56 @@ function Report-Step([string]$Step,[int]$Progress,[string]$Message) {
   $body = @{step=$Step;progress=$Progress;message=$Message} | ConvertTo-Json -Compress
   try { Invoke-RestMethod -Uri "$Backend/api/v1/agent/install/$Token/status" -Method Post -ContentType 'application/json; charset=utf-8' -Body ([Text.Encoding]::UTF8.GetBytes($body)) -TimeoutSec 4 | Out-Null } catch {}
 }
+function Get-InstalledAgent {
+  # A detached updater can outlive its scheduled task. Never stop a different install.
+  Get-Process -Name 'moshiro-agent' -ErrorAction SilentlyContinue |
+    Where-Object { $_.Path -and [string]::Equals($_.Path, $AgentExe, [StringComparison]::OrdinalIgnoreCase) }
+}
 function Stop-Agent {
-  if ($GlobalInstall) { Stop-Service -Name $ServiceName -ErrorAction Stop }
-  else { Stop-ScheduledTask -TaskPath '\' -TaskName $TaskName }
+  if ($GlobalInstall) {
+    $current = Get-Service -Name $ServiceName -ErrorAction SilentlyContinue
+    if ($current -and $current.Status -ne 'Stopped') {
+      $current.Stop()
+      $current.WaitForStatus('Stopped', [TimeSpan]::FromSeconds(20))
+    }
+  } else {
+    $current = Get-ScheduledTask -TaskPath '\' -TaskName $TaskName -ErrorAction SilentlyContinue
+    if ($current -and $current.State -in @('Running', 'Queued')) {
+      Stop-ScheduledTask -TaskPath '\' -TaskName $TaskName
+    }
+  }
+  for ($i=0; $i -lt 60; $i++) {
+    $remaining = @(Get-InstalledAgent)
+    $taskBusy = $false
+    if (-not $GlobalInstall -and $current) {
+      $taskBusy = (Get-ScheduledTask -TaskPath '\' -TaskName $TaskName).State -in @('Running', 'Queued')
+    }
+    if (-not $taskBusy -and $remaining.Count -eq 0) { return }
+    if ($i -eq 20) {
+      foreach ($proc in $remaining) {
+        if (-not $proc.HasExited) { Stop-Process -InputObject $proc -Force -ErrorAction SilentlyContinue }
+      }
+    }
+    Start-Sleep -Milliseconds 250
+  }
+  throw '旧 Agent 未能退出，已取消替换。请检查当前安装目录中的进程。'
+}
+function Install-AgentBinary([string]$Source, [string]$SaveAs) {
+  for ($attempt=0; $attempt -lt 20; $attempt++) {
+    try {
+      if ([IO.File]::Exists($AgentExe)) {
+        [IO.File]::Replace($Source, $AgentExe, $SaveAs)
+      } else {
+        [IO.File]::Move($Source, $AgentExe)
+      }
+      return
+    } catch {
+      # Sharing violations can briefly persist after the process exits.
+      $cause = $_.Exception.GetBaseException()
+      if (($cause.HResult -band 65535) -notin @(5, 32, 33, 1224) -or $attempt -eq 19) { throw }
+      Start-Sleep -Milliseconds 250
+    }
+  }
 }
 function Start-Agent {
   if ($GlobalInstall) { Start-Service -Name $ServiceName }
@@ -76,8 +123,12 @@ function Test-AgentRunning {
   if ($GlobalInstall) { return (Get-Service $ServiceName).Status -eq 'Running' }
   return (Get-ScheduledTask -TaskPath '\' -TaskName $TaskName).State -eq 'Running'
 }
-$Backup = "$AgentExe.bak"
+$Stage = "$AgentExe.$([Guid]::NewGuid().ToString('N'))"
+$Backup = "$Stage.bak"
+$WasRunning = $false
+$StopAttempted = $false
 $Replaced = $false
+$CredentialSaved = $false
 try {
   Report-Step downloading 30 '正在下载并校验安装包'
   $Archive = "moshiro-windows-$Arch.zip"
@@ -106,9 +157,11 @@ try {
     }
     if (-not (& $ExtractedExe -version)) { throw '无法执行下载的 Agent' }
     Report-Step installing 60 '正在安装服务程序'
-    if ($Previous) { Stop-Agent }
-    if (Test-Path -LiteralPath $AgentExe) { Copy-Item -LiteralPath $AgentExe -Destination $Backup -Force }
-    Copy-Item -LiteralPath $ExtractedExe -Destination $AgentExe -Force
+    Copy-Item -LiteralPath $ExtractedExe -Destination $Stage
+    $WasRunning = $Previous -and ((Test-AgentRunning) -or @(Get-InstalledAgent).Count -gt 0)
+    $StopAttempted = $true
+    Stop-Agent
+    Install-AgentBinary $Stage $Backup
     $Replaced = $true
     if ($GlobalInstall) {
       $ImagePath = '"{0}" -service -backend "{1}"' -f $AgentExe, $Backend
@@ -143,6 +196,7 @@ try {
       $Protected = [Security.Cryptography.ProtectedData]::Protect([Text.Encoding]::UTF8.GetBytes($Credential), $null, [Security.Cryptography.DataProtectionScope]::CurrentUser)
       New-ItemProperty -Path $ServiceKey -Name Credential -Value $Protected -PropertyType Binary -Force | Out-Null
     }
+    $CredentialSaved = $true
     $Credential = $null
     Report-Step starting 90 '正在启动 Agent'
     Start-Agent
@@ -150,6 +204,7 @@ try {
       Start-Sleep -Seconds 1
       & $AgentExe health -json | Out-Null
       if ($LASTEXITCODE -eq 0 -and (Test-AgentRunning)) {
+        Remove-Item -LiteralPath $Backup -Force -ErrorAction SilentlyContinue
         Report-Step healthy 100 '控制连接及探测服务已就绪'
         Write-Host "服务已启动: $AgentExe"
         return
@@ -160,12 +215,21 @@ try {
     Remove-Item -LiteralPath $TmpDir -Recurse -Force -ErrorAction SilentlyContinue
   }
 } catch {
-  Report-Step failed 0 '安装失败，请检查服务状态和网络连接'
-  if ($Previous -and $Replaced -and (Test-Path -LiteralPath $Backup)) {
-    Stop-Agent
-    Copy-Item -LiteralPath $Backup -Destination $AgentExe -Force
-    Start-Agent
+  $failure = $_
+  try {
+    if ($Replaced -and [IO.File]::Exists($Backup)) {
+      Stop-Agent
+      Install-AgentBinary $Backup $Stage
+      if ($Previous -and ($WasRunning -or $CredentialSaved)) { Start-Agent }
+    } elseif ($StopAttempted -and $WasRunning -and -not (Test-AgentRunning)) {
+      Start-Agent
+    }
+  } catch {
+    Write-Warning "旧服务恢复失败，请检查服务和备份文件 $Backup"
   }
-  throw
+  Report-Step failed 0 '安装失败，请检查服务状态和网络连接'
+  throw $failure
+} finally {
+  Remove-Item -LiteralPath $Stage -Force -ErrorAction SilentlyContinue
 }
 }

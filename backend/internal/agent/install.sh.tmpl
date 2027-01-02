@@ -32,6 +32,8 @@ WORK_DIR=""
 STAGE_SECRET=""
 STAGE_UNIT=""
 STAGE_BIN=""
+RESTORE_BINARY=0
+KEEP_BACKUP=0
 LAST_STAGE="preflight"
 FAIL_KIND="failed"
 FAIL_REASON=""
@@ -68,6 +70,13 @@ fail_install() {
 
 cleanup() {
   rc=$?
+  if [ "$RESTORE_BINARY" = 1 ]; then
+    if ! mv -f "$BAK_PATH" "$BIN_PATH"; then
+      echo "恢复程序失败，备份保留在 $BAK_PATH" >&2
+    fi
+  elif [ -n "${BAK_PATH:-}" ] && [ "$KEEP_BACKUP" = 0 ]; then
+    rm -f "$BAK_PATH"
+  fi
   if [ "$rc" -ne 0 ] && [ "$REPORTED_TERMINAL" -eq 0 ]; then
     reason="${FAIL_REASON:-step ${LAST_STAGE} exited with code ${rc}}"
     report_step "$FAIL_KIND" 0 "$reason" "$reason"
@@ -206,7 +215,7 @@ if [ "$INSTALL_DIR" = /opt ]; then BIN_PATH=/opt/moshiro; fi
 if [ -d "$BIN_PATH" ] || [ -L "$BIN_PATH" ]; then
   fail_install env_error "目标路径为目录或符号链接，请先迁移或设置 MOSHIRO_AGENT_DIR: $BIN_PATH"
 fi
-BAK_PATH="$BIN_PATH.bak"
+BAK_PATH=""
 (umask 022; mkdir -p "$INSTALL_DIR" "$(dirname "$UNIT")") || fail_install env_error "安装目录不可写"
 if [ "$OS" = linux ]; then
   mkdir -p "$(dirname "$SECRET")" || fail_install env_error "凭据目录不可写"
@@ -265,7 +274,8 @@ if [ "$NEED_BINARY" -eq 1 ]; then
   report_step "installing" 60 "正在备份并原子安装 moshiro-agent"
   tar -xzf "${WORK_DIR}/${ARCHIVE}" -C "$WORK_DIR" "$ENTRY"
   if [ -f "$BIN_PATH" ]; then
-    cp -f "$BIN_PATH" "$BAK_PATH"
+    BAK_PATH="$(mktemp "$INSTALL_DIR/.moshiro-agent.bak.XXXXXX")"
+    cp -p "$BIN_PATH" "$BAK_PATH"
     BACKUP_CREATED=1
   fi
   STAGE_BIN="$(mktemp "$INSTALL_DIR/.moshiro-agent.new.XXXXXX")"
@@ -273,6 +283,8 @@ if [ "$NEED_BINARY" -eq 1 ]; then
   chmod 0755 "$STAGE_BIN"
   "$STAGE_BIN" -h 2>&1 | grep -q -- '-credential-file' || fail_install failed "下载的 Agent 不支持单文件启动"
   mv -f "$STAGE_BIN" "$BIN_PATH"
+  STAGE_BIN=""
+  RESTORE_BINARY="$BACKUP_CREATED"
   echo "Installed ${BIN_PATH}"
 else
   echo "Skipping download."
@@ -390,7 +402,15 @@ start_agent() {
     openrc) rc-update add moshiro-agent default && rc-service moshiro-agent restart ;;
     procd) "$UNIT" enable && "$UNIT" restart ;;
     launchd)
-      launchctl bootout "$DOMAIN/$LABEL" 2>/dev/null || true
+      if launchctl print "$DOMAIN/$LABEL" >/dev/null 2>&1; then
+        launchctl bootout "$DOMAIN/$LABEL" || return 1
+        attempts=0
+        while launchctl print "$DOMAIN/$LABEL" >/dev/null 2>&1; do
+          attempts=$((attempts+1))
+          [ "$attempts" -lt 15 ] || return 1
+          sleep 1
+        done
+      fi
       launchctl enable "$DOMAIN/$LABEL" && launchctl bootstrap "$DOMAIN" "$UNIT"
       ;;
   esac
@@ -404,7 +424,9 @@ verify_agent() {
   done
   return 1
 }
+RESTORE_BINARY=0
 if ! start_agent || ! verify_agent; then
+  KEEP_BACKUP=1
   if [ "$BACKUP_CREATED" = 1 ] && "$BAK_PATH" -h 2>&1 | grep -q -- '-credential-file'; then
     mv -f "$BAK_PATH" "$BIN_PATH"
     if start_agent && verify_agent; then fail_install rolled_back "已回滚至可用的上一版程序"; fi
