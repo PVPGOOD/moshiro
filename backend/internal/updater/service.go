@@ -26,6 +26,7 @@ var (
 )
 
 type Config struct {
+	AutoUpdate     bool
 	CurrentVersion string
 	RuntimeMode    string
 	BinaryPath     string
@@ -52,6 +53,7 @@ type Service struct {
 	pauseRequested   bool
 	cancelRequested  bool
 	cancelFn         context.CancelFunc
+	automaticTimer   *time.Timer
 	watchdogTimer    *time.Timer
 	snapshot         update.Snapshot
 	downloadURL      string
@@ -98,6 +100,9 @@ func New(cfg Config) *Service {
 	s.syncRuntimeMirrorsLocked()
 	s.reconcileWebOverlayLocked()
 	s.hydrateReleaseNotesLocked()
+	if cfg.AutoUpdate && cfg.RuntimeMode == "managed" && cfg.OnRestart != nil {
+		s.automaticTimer = time.AfterFunc(time.Minute, s.automaticCheck)
+	}
 	if s.isContainerMode() {
 		s.reconcileContainerStatusLocked(s.now())
 	}
@@ -109,6 +114,9 @@ func (s *Service) Close() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.closed = true
+	if s.automaticTimer != nil {
+		s.automaticTimer.Stop()
+	}
 	s.stopWatchdogLocked()
 	if s.cancelFn != nil {
 		s.cancelFn()
@@ -267,6 +275,9 @@ func (s *Service) Check(ctx context.Context) (update.Snapshot, error) {
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.snapshot.TargetVersion != rel.TagName {
+		s.downloadedPath, s.webDisplayCached, s.webAdminCached = "", "", ""
+	}
 	s.snapshot.CheckedAt = now
 	s.snapshot.TargetVersion = rel.TagName
 	s.snapshot.ReleaseURL = rel.HTMLURL
@@ -392,18 +403,24 @@ func (s *Service) StartDownload() (update.Snapshot, error) {
 // StartApply installs an already downloaded archive in the background, downloads and installs if needed,
 // or immediately triggers a Quadlet container update when running in container mode.
 func (s *Service) StartApply() (update.Snapshot, error) {
+	return s.startApply("")
+}
+
+func (s *Service) startApply(automaticTarget string) (update.Snapshot, error) {
 	s.mu.Lock()
+	if automaticTarget != "" && !s.allowAutomaticLocked(automaticTarget) {
+		snap := s.snapshotViewLocked()
+		s.mu.Unlock()
+		return snap, ErrNoUpdate
+	}
 	if s.isWebOnlyUpdateLocked() {
 		defer s.mu.Unlock()
 		return s.startWebApplyLocked()
 	}
-	s.mu.Unlock()
 	if s.isContainerMode() {
-		s.mu.Lock()
 		defer s.mu.Unlock()
 		return s.startContainerApplyLocked()
 	}
-	s.mu.Lock()
 	if s.busy {
 		snap := s.snapshotViewLocked()
 		s.mu.Unlock()
@@ -547,7 +564,10 @@ func (s *Service) replaceWebAsset(ctx context.Context, stage, url, csURL, assetN
 	}
 	if csURL != "" {
 		want, err := fetchExpectedChecksum(ctx, s.client, csURL, assetName)
-		if err == nil && !strings.EqualFold(sum, want) {
+		if err != nil {
+			return err
+		}
+		if !strings.EqualFold(sum, want) {
 			return fmt.Errorf("%w: %s got %s want %s", ErrChecksumFailed, assetName, sum, want)
 		}
 	}

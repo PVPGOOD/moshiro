@@ -268,14 +268,14 @@ func downloadChunk(
 					break
 				}
 				offset += int64(n)
-				cur := downloaded.Add(int64(n))
 				mu.Lock()
+				cur := downloaded.Add(int64(n))
 				meta.Chunks[idx].Done = offset - meta.Chunks[idx].Start
 				_ = saveMeta(dst, meta)
-				mu.Unlock()
 				if onProgress != nil {
 					onProgress(cur, meta.Total)
 				}
+				mu.Unlock()
 			}
 			if errors.Is(rerr, io.EOF) {
 				break

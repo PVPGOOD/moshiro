@@ -85,6 +85,10 @@ func TestManagementLifecycle(t *testing.T) {
 		t.Fatalf("remembered login should set a persistent cookie, got %+v", rememberedCookies)
 	}
 
+	request("GET", "/api/v1/auth/status", "", nil, nil, 200, `"role":""`)
+	request("GET", "/api/v1/auth/status", "", viewerCookies, nil, 200, `"role":"viewer"`)
+	request("GET", "/api/v1/auth/status", "", adminCookies, nil, 200, `"role":"admin"`)
+
 	// Verify public and unauthorized/viewer responses never leak sensitive internal data.
 	for _, pub := range []string{"/api/healthz", "/api/v1/display/healthz", "/api/v1/auth/status"} {
 		res := httptest.NewRecorder()

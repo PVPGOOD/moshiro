@@ -207,6 +207,7 @@ func (c *Console) ConfigureUpdater(webDir, adminWebDir string, onRestart func())
 		AdminWebDir:    adminWebDir,
 		DBPath:         c.dbPath,
 		OnRestart:      onRestart,
+		AutoUpdate:     os.Getenv("MOSHIRO_AUTO_UPDATE") == "1",
 	})
 }
 
@@ -293,7 +294,7 @@ func (c *Console) mount(api *http.ServeMux, guest bool) {
 	})
 	router.RegisterAll(
 		// Public auth & initialization endpoints
-		httpx.Endpoint{Method: "GET", Path: "/api/v1/auth/status", Policy: httpx.Policy{RateLimit: httpx.RateRead}, Handler: c.systemStatus},
+		httpx.Endpoint{Method: "GET", Path: "/api/v1/auth/status", Policy: httpx.Policy{Session: true, RateLimit: httpx.RateRead}, Handler: c.systemStatus},
 		httpx.Endpoint{Method: "POST", Path: "/api/v1/auth/initialize", Policy: httpx.Policy{Session: !guest, RateLimit: setupRate, Captcha: true, Sensitive: &httpx.Sensitive{Label: "初始化", Tone: "warning"}}, Handler: func(r *http.Request) (httpx.Result, error) { return c.initialize(r, guest) }},
 		httpx.Endpoint{Method: "POST", Path: "/api/v1/auth/register", Policy: httpx.Policy{RateLimit: httpx.RateAuthStrict, Captcha: true, Sensitive: &httpx.Sensitive{Label: "注册", Tone: "info"}}, Handler: c.register},
 		httpx.Endpoint{Method: "POST", Path: "/api/v1/auth/login", Policy: httpx.Policy{Session: true, RateLimit: httpx.RateAuthStrict, Captcha: true, Sensitive: &httpx.Sensitive{Label: "登录", Tone: "warning"}}, Handler: c.login},

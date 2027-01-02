@@ -7,6 +7,7 @@ import { formatBytesRate, formatRangeReadout, resolveTimeRange, type ProbeMetric
 import { DiagDetailView } from './components/DiagDetailView'
 import { NodeCard } from './components/NodeCard'
 import { NodeDetailView } from './components/NodeDetailView'
+import { SessionLink } from './components/SessionLink'
 import { SetupForm } from './components/SetupForm'
 import { TaskDetailView } from './components/TaskDetailView'
 import { backendTone, formatBytes } from './format'
@@ -525,6 +526,7 @@ function App() {
             >
               <DisplayIcon name="refresh" size={16} />
             </button>
+            <SessionLink />
           </div>
         </header>
 

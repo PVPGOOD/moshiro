@@ -9,9 +9,14 @@ import (
 	"moshiro/backend/internal/system"
 )
 
-func (c *Console) systemStatus(_ *http.Request) (httpx.Result, error) {
+func (c *Console) systemStatus(r *http.Request) (httpx.Result, error) {
 	state := c.system.State()
+	principal, _, err := c.Authenticate(r)
+	if err != nil {
+		return httpx.Result{}, err
+	}
 	return httpx.OK(map[string]string{
+		"role":        principal.Role,
 		"state":       state,
 		"state_label": system.StateLabel(state),
 	}), nil
