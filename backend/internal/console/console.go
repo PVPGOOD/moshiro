@@ -108,9 +108,11 @@ func Open(path string, secureCookies bool) (*Console, error) {
 	})
 	schedCtx, schedCancel := context.WithCancel(context.Background())
 	c.schedCancel = schedCancel
-	asnDB := asn.New(filepath.Dir(path), "", slog.Default())
-	asnDB.StartBackgroundRefresh(schedCtx, asn.DefaultRefresh)
-	c.agentHub.SetASNDB(asnDB)
+	if os.Getenv("MOSHIRO_DISABLE_ASN") != "1" {
+		asnDB := asn.New(filepath.Dir(path), "", slog.Default())
+		asnDB.StartBackgroundRefresh(schedCtx, asn.DefaultRefresh)
+		c.agentHub.SetASNDB(asnDB)
+	}
 	go c.agentHub.StartScheduler(schedCtx)
 	c.mcpEnabled.Store(true)
 	_, _ = db.Exec(`CREATE TABLE IF NOT EXISTS feature_flags (key TEXT PRIMARY KEY, value TEXT NOT NULL)`)

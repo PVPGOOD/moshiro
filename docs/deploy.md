@@ -7,6 +7,10 @@ CI/CD 在推送 `v*` 标签后统一构建交付产物：
    - `ghcr.io/pvpgood/moshiro-backend:<version>`（及 `:latest`，同时内置访客端与管理端静态产物）
    - `ghcr.io/pvpgood/moshiro-agent:<version>`（及 `:latest`）
 
+### 低内存部署
+
+设置后端环境变量 `MOSHIRO_DISABLE_ASN=1` 可跳过本地 IP 归属数据库加载与自动刷新，保留已下载的缓存。此时后端 IP 归属查询和路由归属补全不可用，节点连接和遥测不受影响。移除变量并重启后恢复。
+
 ### 双端口访客 / 管理隔离（原生直连 Tunnel）
 
 `moshiro-backend` 原生支持双端口隔离监听，无需额外搭建反向代理分流管理端：
