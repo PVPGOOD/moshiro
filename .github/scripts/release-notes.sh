@@ -73,14 +73,13 @@ else
 
 > 下载对应平台发行包及 \`SHA256SUMS\`，校验后解压运行。容器部署见 [容器与部署说明](https://github.com/${repo}/blob/${version}/docs/deploy.md)。
 
-### Linux
-- [amd64](${base}/moshiro-linux-amd64.tar.gz) | [arm64](${base}/moshiro-linux-arm64.tar.gz)
+每个压缩包只含一个可执行文件。部署节点只需 Agent，首次部署 Backend 请另下载下方两份通用前端资源。
 
-### Windows
-- [amd64](${base}/moshiro-windows-amd64.zip) | [arm64](${base}/moshiro-windows-arm64.zip)
-
-### macOS（仅 Agent）
-- [Apple 芯片 · arm64](${base}/moshiro-darwin-arm64.tar.gz) | [Intel · amd64](${base}/moshiro-darwin-amd64.tar.gz)
+| 系统 | Backend | Agent |
+| --- | --- | --- |
+| Linux | [amd64](${base}/moshiro-backend-linux-amd64.tar.gz) / [arm64](${base}/moshiro-backend-linux-arm64.tar.gz) | [amd64](${base}/moshiro-agent-linux-amd64.tar.gz) / [arm64](${base}/moshiro-agent-linux-arm64.tar.gz) |
+| Windows | [amd64](${base}/moshiro-backend-windows-amd64.zip) / [arm64](${base}/moshiro-backend-windows-arm64.zip) | [amd64](${base}/moshiro-agent-windows-amd64.zip) / [arm64](${base}/moshiro-agent-windows-arm64.zip) |
+| macOS | — | [amd64](${base}/moshiro-agent-darwin-amd64.tar.gz) / [arm64](${base}/moshiro-agent-darwin-arm64.tar.gz) |
 
 ### 前端与校验文件
 - [\`moshiro-web-display.tar.gz\`](${base}/moshiro-web-display.tar.gz) | [\`moshiro-web-admin.tar.gz\`](${base}/moshiro-web-admin.tar.gz) | [\`SHA256SUMS\`](${base}/SHA256SUMS)

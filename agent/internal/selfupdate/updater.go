@@ -178,7 +178,7 @@ func (u *Updater) apply(ctx context.Context, force bool, targetVersion string) e
 		binName = "moshiro-agent.exe"
 	}
 	extractedPath := filepath.Join(tmpDir, binName)
-	if strings.HasSuffix(assetName, ".zip") {
+	if runtime.GOOS == "windows" {
 		err = extractFromZip(archivePath, binName, extractedPath)
 	} else {
 		err = extractFromTarGz(archivePath, binName, extractedPath)
@@ -227,25 +227,13 @@ func selectAssets(rel releaseInfo, goos, goarch string) (name, url, sumsURL stri
 	if goos == "windows" {
 		ext = ".zip"
 	}
-	preferred := []string{
-		fmt.Sprintf("moshiro-agent-%s-%s%s", goos, goarch, ext),
-		fmt.Sprintf("moshiro-%s-%s%s", goos, goarch, ext),
-	}
+	want := fmt.Sprintf("moshiro-agent-%s-%s%s", goos, goarch, ext)
 	for _, a := range rel.Assets {
-		if a.Name == "SHA256SUMS" {
+		switch a.Name {
+		case "SHA256SUMS":
 			sumsURL = a.BrowserDownloadURL
-		}
-	}
-	for _, want := range preferred {
-		for _, a := range rel.Assets {
-			if a.Name == want {
-				name = a.Name
-				url = a.BrowserDownloadURL
-				break
-			}
-		}
-		if url != "" {
-			break
+		case want:
+			name, url = a.Name, a.BrowserDownloadURL
 		}
 	}
 	if url == "" {

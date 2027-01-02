@@ -267,7 +267,7 @@ echo "[2/4] Binary fetch & atomic install"
 if [ "$NEED_BINARY" -eq 1 ]; then
   LAST_STAGE="downloading"
   report_step "downloading" 30 "正在下载与校验 ${OS}/${ARCH} 发行包"
-  ARCHIVE="moshiro-${OS}-${ARCH}.tar.gz"
+  ARCHIVE="moshiro-agent-${OS}-${ARCH}.tar.gz"
   WORK_DIR="$(mktemp -d)"
   echo "Downloading ${ARCHIVE}..."
   if ! download_file "${DOWNLOAD_BASE}/${ARCHIVE}" "${WORK_DIR}/${ARCHIVE}"; then

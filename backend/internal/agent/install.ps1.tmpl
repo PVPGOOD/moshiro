@@ -142,7 +142,7 @@ $Replaced = $false
 $CredentialSaved = $false
 try {
   Report-Step downloading 30 '正在下载并校验安装包'
-  $Archive = "moshiro-windows-$Arch.zip"
+  $Archive = "moshiro-agent-windows-$Arch.zip"
   $TmpDir = Join-Path ([System.IO.Path]::GetTempPath()) ("moshiro-install-" + [System.Guid]::NewGuid().ToString('N'))
   New-Item -ItemType Directory -Force -Path $TmpDir | Out-Null
   try {

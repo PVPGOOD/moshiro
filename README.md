@@ -12,11 +12,12 @@ Go 编写的双向 TCP / TLS / QUIC 网络质量测量与节点运维项目。
 
 ## 原生运行
 
-Backend 前往 [Releases](https://github.com/PVPGOOD/moshiro/releases) 下载对应发行包：
+从 [Releases](https://github.com/PVPGOOD/moshiro/releases) 选择包含所需组件的版本，用同版 `SHA256SUMS` 校验下载文件。
 
-- **Linux**：[amd64](https://github.com/PVPGOOD/moshiro/releases/latest/download/moshiro-linux-amd64.tar.gz) | [arm64](https://github.com/PVPGOOD/moshiro/releases/latest/download/moshiro-linux-arm64.tar.gz)
-- **Windows**：[amd64](https://github.com/PVPGOOD/moshiro/releases/latest/download/moshiro-windows-amd64.zip) | [arm64](https://github.com/PVPGOOD/moshiro/releases/latest/download/moshiro-windows-arm64.zip)
-- **macOS**：[Agent 单文件部署](docs/agent.md#单文件运行)，支持 Intel 和 Apple 芯片，Backend 需自行构建
+- **节点**只需对应系统和架构的 `moshiro-agent-*`，支持 Linux、Windows 和 macOS。见 [Agent 单文件部署](docs/agent.md#单文件运行)。
+- **服务端**下载 Linux 或 Windows 的 `moshiro-backend-*`，将同版 `moshiro-web-display.tar.gz` 和 `moshiro-web-admin.tar.gz` 分别解压到 `web/display` 和 `web/admin`。两份前端资源适用于所有平台。
+
+从旧合并包升级请先看[迁移说明](docs/deploy.md#原生发行包迁移)。
 
 首次设置前，展示端不公开节点、历史和任务。管理员在管理端输入后端本次启动日志中的 `claim_code`，创建首个管理员后展示端自动开放。重启后使用新码。Agent 安装脚本单独完成节点注册，无需输入管理员认领码。
 

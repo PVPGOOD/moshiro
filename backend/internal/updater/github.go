@@ -92,7 +92,7 @@ func assetName(goos, goarch string) string {
 	if goos == "windows" {
 		ext = "zip"
 	}
-	return fmt.Sprintf("moshiro-%s-%s.%s", goos, goarch, ext)
+	return fmt.Sprintf("moshiro-backend-%s-%s.%s", goos, goarch, ext)
 }
 
 func fetchLatestRelease(ctx context.Context, client *http.Client, endpoint string) (githubRelease, error) {

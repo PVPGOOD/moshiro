@@ -44,7 +44,7 @@ func TestCheckApplyRollback(t *testing.T) {
 		gz := gzip.NewWriter(&archive)
 		tw := tar.NewWriter(gz)
 		content := []byte("new-binary")
-		if err := tw.WriteHeader(&tar.Header{Name: "./" + binName, Mode: 0755, Size: int64(len(content))}); err != nil {
+		if err := tw.WriteHeader(&tar.Header{Name: binName, Mode: 0755, Size: int64(len(content))}); err != nil {
 			t.Fatal(err)
 		}
 		if _, err := tw.Write(content); err != nil {
@@ -59,7 +59,11 @@ func TestCheckApplyRollback(t *testing.T) {
 	}
 	sumBytes := sha256.Sum256(archive.Bytes())
 	sumHex := hex.EncodeToString(sumBytes[:])
-	asset := assetName(runtime.GOOS, runtime.GOARCH)
+	suffix := runtime.GOOS + "-" + runtime.GOARCH + ".tar.gz"
+	if runtime.GOOS == "windows" {
+		suffix = "windows-" + runtime.GOARCH + ".zip"
+	}
+	asset := "moshiro-backend-" + suffix
 
 	mux := http.NewServeMux()
 	var serverURL string
@@ -68,6 +72,7 @@ func TestCheckApplyRollback(t *testing.T) {
 			TagName: "v0.2.0",
 			HTMLURL: "https://example.com/releases/v0.2.0",
 			Assets: []releaseAsset{
+				{Name: "moshiro-agent-" + suffix, BrowserDownloadURL: serverURL + "/agent"},
 				{Name: asset, BrowserDownloadURL: serverURL + "/asset"},
 				{Name: "SHA256SUMS", BrowserDownloadURL: serverURL + "/SHA256SUMS"},
 			},

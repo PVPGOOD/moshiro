@@ -23,7 +23,7 @@ func TestCheckAndApplyWithMockRelease(t *testing.T) {
 	var archiveBuf bytes.Buffer
 	var assetName string
 	if runtime.GOOS == "windows" {
-		assetName = fmt.Sprintf("moshiro-%s-%s.zip", runtime.GOOS, runtime.GOARCH)
+		assetName = fmt.Sprintf("moshiro-agent-%s-%s.zip", runtime.GOOS, runtime.GOARCH)
 		zw := zip.NewWriter(&archiveBuf)
 		w, err := zw.Create("moshiro-agent.exe")
 		if err != nil {
@@ -32,7 +32,7 @@ func TestCheckAndApplyWithMockRelease(t *testing.T) {
 		_, _ = w.Write(newPayload)
 		_ = zw.Close()
 	} else {
-		assetName = fmt.Sprintf("moshiro-%s-%s.tar.gz", runtime.GOOS, runtime.GOARCH)
+		assetName = fmt.Sprintf("moshiro-agent-%s-%s.tar.gz", runtime.GOOS, runtime.GOARCH)
 		gz := gzip.NewWriter(&archiveBuf)
 		tw := tar.NewWriter(gz)
 		_ = tw.WriteHeader(&tar.Header{Name: "moshiro-agent", Mode: 0o755, Size: int64(len(newPayload))})
