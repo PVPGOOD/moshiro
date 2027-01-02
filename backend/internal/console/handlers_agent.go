@@ -83,7 +83,11 @@ func (c *Console) agentInstallScript(w http.ResponseWriter, r *http.Request) {
 	}
 	isPS := strings.HasSuffix(rawToken, ".ps1")
 	token := strings.TrimSuffix(rawToken, ".ps1")
-	ok, err := c.agents.HasToken(r.Context(), token)
+	c.writeInstallScript(w, r, token, isPS)
+}
+
+func (c *Console) writeInstallScript(w http.ResponseWriter, r *http.Request, token string, isPS bool) {
+	override, ok, err := c.agents.InstallMirror(r.Context(), token)
 	if err != nil {
 		http.Error(w, "internal error", http.StatusInternalServerError)
 		return
@@ -92,15 +96,8 @@ func (c *Console) agentInstallScript(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "invalid or expired token", http.StatusNotFound)
 		return
 	}
-	c.writeInstallScript(w, r, token, isPS)
-}
-
-func (c *Console) writeInstallScript(w http.ResponseWriter, r *http.Request, token string, isPS bool) {
 	origin := c.agentOrigin(r)
-	ghMirror := agent.DefaultGitHubMirror
-	if c.updater != nil {
-		ghMirror = c.updater.GitHubMirror()
-	}
+	ghMirror := c.agentHub.ResolveMirror(override)
 	if isPS {
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 		_, _ = w.Write([]byte(agent.RenderPowerShellScriptWithMirror(origin, token, ghMirror)))

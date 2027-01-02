@@ -423,13 +423,15 @@ func (c *Console) buildMCPServer() *mcp.Server {
 			Group:       "update",
 			GroupLabel:  "更新与回滚",
 			InputSchema: objSchema(map[string]any{
-				"policy":        map[string]any{"type": "string", "description": "auto / mirror / direct"},
-				"mirror":        map[string]any{"type": "string", "description": "可选，容器加速镜像域名，默认 docker.qwq.lu"},
-				"github_mirror": map[string]any{"type": "string", "description": "可选，GitHub 更新镜像前缀，默认 https://gh.qwq.lu/，填 off 关闭"},
+				"policy":              map[string]any{"type": "string", "description": "auto / mirror / direct"},
+				"mirror":              map[string]any{"type": "string", "description": "可选，容器加速镜像域名，默认 docker.qwq.lu"},
+				"agent_github_mirror": map[string]any{"type": "string", "description": "Agent 默认 GitHub 镜像，off 直连"},
+				"github_mirror":       map[string]any{"type": "string", "description": "可选，GitHub 更新镜像前缀，默认 https://gh.qwq.lu/，填 off 关闭"},
 			}),
 			Call: func(ctx context.Context, _ apikey.Key, args map[string]any) (any, error) {
-				snap, err := c.updater.SetContainerPolicy(strArg(args, "policy", "auto"), strArg(args, "mirror", ""), strArg(args, "github_mirror", ""))
-				if err == nil {
+				previous := c.updater.AgentGitHubMirror()
+				snap, err := c.updater.SetContainerPolicy(strArg(args, "policy", "auto"), strArg(args, "mirror", ""), strArg(args, "github_mirror", ""), strArg(args, "agent_github_mirror", ""))
+				if err == nil && previous != snap.AgentGithubMirror {
 					c.agentHub.BroadcastConfig(ctx)
 				}
 				return snap, err
@@ -720,6 +722,7 @@ func (c *Console) buildMCPServer() *mcp.Server {
 				"update_check_interval_min": map[string]any{"type": "number", "description": "更新检查周期（分钟，15-10080）"},
 				"update_channel":            map[string]any{"type": "string", "description": "更新通道：stable / pinned"},
 				"update_pinned_version":     map[string]any{"type": "string", "description": "锁定版本号（如 v0.6.1）"},
+				"github_mirror":             map[string]any{"type": "string", "description": "节点 GitHub 镜像，空值跟随默认，off 直连"},
 				"update_download_base":      map[string]any{"type": "string", "description": "可选：自定义更新 API 地址"},
 				"paused":                    map[string]any{"type": "boolean", "description": "是否暂停采样"},
 				"disabled":                  map[string]any{"type": "boolean", "description": "是否禁用节点"},
@@ -776,6 +779,9 @@ func (c *Console) buildMCPServer() *mcp.Server {
 				}
 				if v, ok := args["update_pinned_version"].(string); ok {
 					in.UpdatePinnedVersion = &v
+				}
+				if v, ok := args["github_mirror"].(string); ok {
+					in.GitHubMirror = &v
 				}
 				if v, ok := args["update_download_base"].(string); ok {
 					in.UpdateDownloadBase = &v

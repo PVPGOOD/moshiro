@@ -9,6 +9,8 @@ import (
 	"reflect"
 	"strings"
 	"time"
+
+	"moshiro/internal/update"
 )
 
 func computeNodeState(n *Node, enrolled bool, now time.Time) {
@@ -124,7 +126,7 @@ func scanNode(scanner interface{ Scan(dest ...any) error }, now time.Time) (Node
 	err := scanner.Scan(
 		&n.ID, &n.Name, &n.Region, &n.ProbeHost, &n.ProbeHostV4, &n.ProbeHostV6, &n.ProbePort, &protocolsJSON,
 		&n.HeartbeatSec, &n.TelemetrySampleSec, &n.TelemetryReportSec, &n.LightReportSec, &cpuFreqOn, &n.ProcLive, &n.ProcCmd, &n.ProcHistory, &n.ProcSampleSec, &n.ProcTopK, &n.HealthProbeSec, &n.MaxBandwidthMB, &n.MaxConcurrency,
-		&autoUpdate, &n.UpdateCheckIntervalMin, &n.UpdateChannel, &n.UpdatePinnedVersion, &n.UpdateDownloadBase,
+		&autoUpdate, &n.UpdateCheckIntervalMin, &n.UpdateChannel, &n.UpdatePinnedVersion, &n.UpdateDownloadBase, &n.GitHubMirror,
 		&paused, &disabled, &probeReady, &tcpReady, &quicReady, &n.QUICALPN, &n.QUICError,
 		&n.PublicIPv4, &n.PublicIPv6,
 		&n.ConfigVersion, &n.ConfigAppliedVersion, &n.ConfigSyncedAt, &n.ConfigSyncError,
@@ -188,7 +190,7 @@ func scanNode(scanner interface{ Scan(dest ...any) error }, now time.Time) (Node
 const selectNodeCols = `
 	id, name, region, probe_host, probe_host_v4, probe_host_v6, probe_port, protocols_json,
 	heartbeat_sec, telemetry_sample_sec, telemetry_report_sec, light_report_sec, cpu_freq_enabled,proc_live,proc_cmd,proc_history, proc_sample_sec, proc_top_k, health_probe_sec, max_bandwidth_mb, max_concurrency,
-	auto_update, update_check_interval_min, update_channel, update_pinned_version, update_download_base,
+	auto_update, update_check_interval_min, update_channel, update_pinned_version, update_download_base, github_mirror,
 	paused, disabled, probe_ready, tcp_ready, quic_ready, quic_alpn, quic_error,
 	public_ipv4, public_ipv6,
 	config_version, config_applied_version, config_synced_at, config_sync_error,
@@ -252,6 +254,7 @@ type CreateNodeInput struct {
 	UpdateCheckIntervalMin int                     `json:"update_check_interval_min,omitempty"`
 	UpdateChannel          string                  `json:"update_channel,omitempty"`
 	UpdatePinnedVersion    string                  `json:"update_pinned_version,omitempty"`
+	GitHubMirror           string                  `json:"github_mirror,omitempty"`
 	UpdateDownloadBase     string                  `json:"update_download_base,omitempty"`
 	DisplayFields          *DisplayTelemetryFields `json:"display_fields,omitempty"`
 }
@@ -272,6 +275,10 @@ func (s *Service) CreateNode(ctx context.Context, origin string, input CreateNod
 	updInterval := clampUpdateInterval(input.UpdateCheckIntervalMin)
 	updChannel := sanitizeUpdateChannel(input.UpdateChannel)
 	updPinned := strings.TrimSpace(input.UpdatePinnedVersion)
+	mirror, ok := update.MirrorSetting(input.GitHubMirror)
+	if !ok || strings.HasPrefix(mirror, "http://") {
+		return CreatedNode{}, ErrBadInput
+	}
 	updBase := strings.TrimRight(strings.TrimSpace(input.UpdateDownloadBase), "/")
 	displayFieldsJSON := ""
 	if input.DisplayFields != nil {
@@ -299,15 +306,15 @@ func (s *Service) CreateNode(ctx context.Context, origin string, input CreateNod
 		INSERT INTO agent_nodes (
 			name, region, probe_host, probe_host_v4, probe_host_v6, probe_port, protocols_json,
 			heartbeat_sec, telemetry_sample_sec, telemetry_report_sec, light_report_sec, cpu_freq_enabled, proc_sample_sec, proc_top_k, health_probe_sec, max_bandwidth_mb, max_concurrency,
-			auto_update, update_check_interval_min, update_channel, update_pinned_version, update_download_base,
+			auto_update, update_check_interval_min, update_channel, update_pinned_version, update_download_base, github_mirror,
 			config_version, display_fields_json, enroll_token_hash, enroll_token_prefix, enroll_expires_at,
 			install_step, install_progress, install_message, install_error, install_updated_at, install_deadline_at,
 			install_report_hash, install_report_expires_at,
 			created_at, updated_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 60, 10, 300, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, 0, '等待执行安装脚本', '', ?, ?, ?, ?, ?, ?)
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 60, 10, 300, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, 0, '等待执行安装脚本', '', ?, ?, ?, ?, ?, ?)
 	`, name, strings.TrimSpace(input.Region), strings.TrimSpace(input.ProbeHost),
 		strings.TrimSpace(input.ProbeHostV4), strings.TrimSpace(input.ProbeHostV6), port, string(protocolsJSON),
-		hb, telSample, telReport, lightReport, bw, conc, autoUpdate, updInterval, updChannel, updPinned, updBase,
+		hb, telSample, telReport, lightReport, bw, conc, autoUpdate, updInterval, updChannel, updPinned, updBase, mirror,
 		displayFieldsJSON, tokenHash, tokenPrefix, expiresAt,
 		InstallStepPending, nowStr, expiresAt, tokenHash, expiresAt,
 		nowStr, nowStr)
@@ -480,6 +487,7 @@ type UpdateNodeInput struct {
 	UpdateCheckIntervalMin *int                    `json:"update_check_interval_min,omitempty"`
 	UpdateChannel          *string                 `json:"update_channel,omitempty"`
 	UpdatePinnedVersion    *string                 `json:"update_pinned_version,omitempty"`
+	GitHubMirror           *string                 `json:"github_mirror,omitempty"`
 	UpdateDownloadBase     *string                 `json:"update_download_base,omitempty"`
 	Paused                 *bool                   `json:"paused,omitempty"`
 	Disabled               *bool                   `json:"disabled,omitempty"`
@@ -608,6 +616,13 @@ func (s *Service) UpdateNodeAndSync(ctx context.Context, id int64, input UpdateN
 	if input.UpdatePinnedVersion != nil {
 		next.UpdatePinnedVersion = strings.TrimSpace(*input.UpdatePinnedVersion)
 	}
+	if input.GitHubMirror != nil {
+		mirror, ok := update.MirrorSetting(*input.GitHubMirror)
+		if !ok || strings.HasPrefix(mirror, "http://") {
+			return Node{}, ErrBadInput
+		}
+		next.GitHubMirror = mirror
+	}
 	if input.UpdateDownloadBase != nil {
 		next.UpdateDownloadBase = strings.TrimRight(strings.TrimSpace(*input.UpdateDownloadBase), "/")
 	}
@@ -643,14 +658,14 @@ func (s *Service) UpdateNodeAndSync(ctx context.Context, id int64, input UpdateN
 		UPDATE agent_nodes SET
 			name = ?, region = ?, probe_host = ?, probe_host_v4 = ?, probe_host_v6 = ?, probe_port = ?, protocols_json = ?,
 			heartbeat_sec = ?, telemetry_sample_sec = ?, telemetry_report_sec = ?, light_report_sec = ?, cpu_freq_enabled = ?,proc_live=?,proc_cmd=?,proc_history=?, proc_sample_sec = ?, proc_top_k = ?, health_probe_sec = ?, max_bandwidth_mb = ?, max_concurrency = ?,
-			auto_update = ?, update_check_interval_min = ?, update_channel = ?, update_pinned_version = ?, update_download_base = ?,
+			auto_update = ?, update_check_interval_min = ?, update_channel = ?, update_pinned_version = ?, update_download_base = ?, github_mirror = ?,
 			config_version = ?, config_sync_error = ?,
 			paused = ?, disabled = ?, display_fields_json = ?, updated_at = ?
 		WHERE id = ?
 	`, next.Name, next.Region, next.ProbeHost, next.ProbeHostV4, next.ProbeHostV6, next.ProbePort, string(protocolsJSON),
 		next.HeartbeatSec, next.TelemetrySampleSec, next.TelemetryReportSec, next.LightReportSec, boolToInt(next.CPUFreqEnabled), next.ProcLive, next.ProcCmd, next.ProcHistory,
 		next.ProcSampleSec, next.ProcTopK, next.HealthProbeSec, next.MaxBandwidthMB, next.MaxConcurrency,
-		autoInt, next.UpdateCheckIntervalMin, next.UpdateChannel, next.UpdatePinnedVersion, next.UpdateDownloadBase,
+		autoInt, next.UpdateCheckIntervalMin, next.UpdateChannel, next.UpdatePinnedVersion, next.UpdateDownloadBase, next.GitHubMirror,
 		next.ConfigVersion, next.ConfigSyncError, pausedInt, disabledInt, displayFieldsJSON, nowStr, id)
 	if err != nil {
 		if strings.Contains(err.Error(), "UNIQUE") {
@@ -823,28 +838,33 @@ func (s *Service) RecordInstallStatus(ctx context.Context, token string, input I
 }
 
 func (s *Service) HasToken(ctx context.Context, token string) (bool, error) {
+	_, ok, err := s.InstallMirror(ctx, token)
+	return ok, err
+}
+
+func (s *Service) InstallMirror(ctx context.Context, token string) (string, bool, error) {
 	trimmed := strings.TrimSpace(token)
 	if !strings.HasPrefix(trimmed, "mst_") || len(trimmed) < 16 {
-		return false, nil
+		return "", false, nil
 	}
-	var expiresAt string
+	var expiresAt, mirror string
 	var disabled int
 	err := s.db.QueryRowContext(ctx, `
-		SELECT enroll_expires_at, disabled FROM agent_nodes WHERE enroll_token_hash = ?
-	`, hashToken(trimmed)).Scan(&expiresAt, &disabled)
+		SELECT enroll_expires_at, disabled, github_mirror FROM agent_nodes WHERE enroll_token_hash = ?
+	`, hashToken(trimmed)).Scan(&expiresAt, &disabled, &mirror)
 	if errors.Is(err, sql.ErrNoRows) {
-		return false, nil
+		return "", false, nil
 	}
 	if err != nil {
-		return false, err
+		return "", false, err
 	}
 	if disabled != 0 {
-		return false, nil
+		return "", false, nil
 	}
 	if t, err := time.Parse(time.RFC3339, expiresAt); err != nil || !time.Now().UTC().Before(t) {
-		return false, nil
+		return "", false, nil
 	}
-	return true, nil
+	return mirror, true, nil
 }
 
 type EnrollInput struct {

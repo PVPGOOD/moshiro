@@ -173,9 +173,6 @@
   border-color: var(--md-sys-color-primary);
   box-shadow: 0 0 0 3px var(--md-sys-color-primary-container);
 }
-.about-mirror-grid[data-single='true'] {
-  max-inline-size: 28rem;
-}
 
 .update-progress { display: grid; gap: 0.45rem; }
 .progress-track {

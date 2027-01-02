@@ -47,6 +47,7 @@ CREATE TABLE IF NOT EXISTS agent_nodes (
 	update_check_interval_min INTEGER NOT NULL DEFAULT 360,
 	update_channel TEXT NOT NULL DEFAULT 'stable',
 	update_pinned_version TEXT NOT NULL DEFAULT '',
+	github_mirror TEXT NOT NULL DEFAULT '',
 	update_download_base TEXT NOT NULL DEFAULT '',
 	paused INTEGER NOT NULL DEFAULT 0,
 	disabled INTEGER NOT NULL DEFAULT 0,

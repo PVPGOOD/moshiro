@@ -370,12 +370,7 @@ func (h *Hub) configPayload(node Node, nodeMap map[int64]Node, tasks []Task) Con
 	}
 	cfg := nodeConfig(node)
 	cfg.UpdatePaused = h.isUpdatePaused()
-	if h.githubMirror != nil {
-		cfg.GitHubMirror = h.githubMirror()
-		if cfg.GitHubMirror == "" {
-			cfg.GitHubMirror = "off"
-		}
-	}
+	cfg.GitHubMirror = h.ResolveMirror(node.GitHubMirror)
 	cfg.PeerGrants = grants
 	cfg.ProbeSchedules = schedules
 	return cfg
@@ -407,9 +402,24 @@ func nodeConfig(node Node) ConfigSyncPayload {
 		UpdateCheckIntervalMin: node.UpdateCheckIntervalMin,
 		UpdateChannel:          node.UpdateChannel,
 		UpdatePinnedVersion:    node.UpdatePinnedVersion,
+		GitHubMirror:           node.GitHubMirror,
 		UpdateDownloadBase:     node.UpdateDownloadBase,
 		Paused:                 node.Paused,
 	}
+}
+
+// ResolveMirror is shared by installers and live configuration.
+func (h *Hub) ResolveMirror(override string) string {
+	if override != "" {
+		return override
+	}
+	if h.githubMirror == nil {
+		return DefaultGitHubMirror
+	}
+	if m := h.githubMirror(); m != "" {
+		return m
+	}
+	return "off"
 }
 
 // SetMirrorSource binds the global update policy before the hub starts.

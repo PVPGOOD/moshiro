@@ -265,7 +265,7 @@ func TestContainerPullPolicyPersistenceAndTrigger(t *testing.T) {
 	}
 
 	// Switch to auto policy (direct first, mirror fallback) + custom GitHub mirror.
-	snap, err := svc.SetContainerPolicy(update.ContainerPullAuto, "https://docker.qwq.lu/", "https://gh.qwq.lu/")
+	snap, err := svc.SetContainerPolicy(update.ContainerPullAuto, "https://docker.qwq.lu/", "https://gh.qwq.lu/", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -338,10 +338,10 @@ func TestMirrorOffSurvivesRestart(t *testing.T) {
 	cfg := Config{DBPath: filepath.Join(t.TempDir(), "db"), RuntimeMode: "managed"}
 	s := New(cfg)
 	defer s.Close()
-	if _, err := s.SetContainerPolicy(update.ContainerPullAuto, "", "https://user:password@example.com/"); err == nil {
+	if _, err := s.SetContainerPolicy(update.ContainerPullAuto, "", "https://user:password@example.com/", ""); err == nil {
 		t.Fatal("accepted credentials")
 	}
-	if _, err := s.SetContainerPolicy(update.ContainerPullAuto, "", "off"); err != nil {
+	if _, err := s.SetContainerPolicy(update.ContainerPullAuto, "", "off", ""); err != nil {
 		t.Fatal(err)
 	}
 	setRuntimeGitHubMirror("", false)
@@ -349,5 +349,28 @@ func TestMirrorOffSurvivesRestart(t *testing.T) {
 	defer next.Close()
 	if next.GitHubMirror() != "" || next.Status().GithubMirror != "" {
 		t.Fatal("disabled mirror restored")
+	}
+}
+
+func TestAgentMirrorMigrationAndIsolation(t *testing.T) {
+	t.Cleanup(func() { setRuntimeGitHubMirror("", false) })
+	dir := t.TempDir()
+	cfg := Config{DBPath: filepath.Join(dir, "db"), RuntimeMode: "managed"}
+	if err := writeJSONAtomic(filepath.Join(dir, containerPolicyFile), containerPullConfig{GithubMirror: "https://old.example.com/"}); err != nil {
+		t.Fatal(err)
+	}
+	s := New(cfg)
+	defer s.Close()
+	snap, err := s.SetContainerPolicy("auto", "", "off", "")
+	if err != nil || snap.AgentGithubMirror != "https://old.example.com/" || snap.GithubMirror != "" {
+		t.Fatalf("migration %q %v", snap.AgentGithubMirror, err)
+	}
+	if _, err = s.SetContainerPolicy("auto", "", "https://backend.example.com/", "off"); err != nil {
+		t.Fatal(err)
+	}
+	next := New(cfg)
+	defer next.Close()
+	if next.AgentGitHubMirror() != "off" || next.GitHubMirror() != "https://backend.example.com/" {
+		t.Fatal("mirror settings not independent")
 	}
 }

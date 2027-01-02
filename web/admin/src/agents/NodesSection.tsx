@@ -82,6 +82,8 @@ export function NodesSection() {
   const [updateCheckIntervalMin, setUpdateCheckIntervalMin] = useState(360)
   const [updateChannel, setUpdateChannel] = useState('stable')
   const [updatePinnedVersion, setUpdatePinnedVersion] = useState('')
+  const [mirrorMode, setMirrorMode] = useState('inherit')
+  const [mirrorURL, setMirrorURL] = useState('')
   const [updateDownloadBase, setUpdateDownloadBase] = useState('')
   const [editPaused, setEditPaused] = useState(false)
   const [editDisabled, setEditDisabled] = useState(false)
@@ -130,6 +132,8 @@ export function NodesSection() {
     setUpdateCheckIntervalMin(360)
     setUpdateChannel('stable')
     setUpdatePinnedVersion('')
+    setMirrorMode('inherit')
+    setMirrorURL('')
     setUpdateDownloadBase('')
     setCreateOpen(true)
   }
@@ -156,6 +160,8 @@ export function NodesSection() {
     setUpdateCheckIntervalMin(node.update_check_interval_min || 360)
     setUpdateChannel(node.update_channel || 'stable')
     setUpdatePinnedVersion(node.update_pinned_version || '')
+    setMirrorMode(!node.github_mirror ? 'inherit' : node.github_mirror === 'off' ? 'off' : 'custom')
+    setMirrorURL(node.github_mirror && node.github_mirror !== 'off' ? node.github_mirror : '')
     setUpdateDownloadBase(node.update_download_base || '')
     setEditPaused(node.paused)
     setEditDisabled(node.disabled)
@@ -176,8 +182,22 @@ export function NodesSection() {
     })
   }
 
+  const mirrorSetting = mirrorMode === 'inherit' ? '' : mirrorMode === 'off' ? 'off' : mirrorURL.trim()
+
+  function validateMirror() {
+    if (mirrorMode !== 'custom') return true
+    try {
+      const url = new URL(mirrorSetting)
+      if (url.protocol === 'https:' && !url.username && !url.password && !url.search && !url.hash) return true
+    } catch { /* 下方统一提示 */ }
+    setModalTab('update')
+    setError('请填写完整的 HTTPS 镜像前缀，不含凭据、查询参数或片段。')
+    return false
+  }
+
   async function submitCreate(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
+    if (!validateMirror()) return
     if (!name.trim()) {
       setModalTab('basic')
       setError('请输入节点名称。')
@@ -204,6 +224,7 @@ export function NodesSection() {
         update_check_interval_min: updateCheckIntervalMin,
         update_channel: updateChannel,
         update_pinned_version: updatePinnedVersion.trim() || undefined,
+        github_mirror: mirrorSetting,
         update_download_base: updateDownloadBase.trim() || undefined,
       })
       setData(prev => prev ? { ...prev, items: [res.node, ...prev.items] } : prev)
@@ -221,6 +242,7 @@ export function NodesSection() {
   async function submitEdit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     if (!editing) return
+    if (!validateMirror()) return
     if (!name.trim()) {
       setModalTab('basic')
       setError('请输入节点名称。')
@@ -247,6 +269,7 @@ export function NodesSection() {
         update_check_interval_min: updateCheckIntervalMin,
         update_channel: updateChannel,
         update_pinned_version: updatePinnedVersion.trim(),
+        github_mirror: mirrorSetting,
         update_download_base: updateDownloadBase.trim(),
         ...policy,
         paused: editPaused,
@@ -529,7 +552,7 @@ export function NodesSection() {
           <motion.div key="tab-update" className="modal-split-pane" {...stepMotion}>
             <div className="modal-pane-head">
               <h3>更新策略</h3>
-              <p>控制 Agent 定时静默更新检查周期、版本通道与可选的版本查询 API 地址。</p>
+              <p>镜像用于本节点安装和更新。在线节点保存后同步，本机 JSON 覆盖优先。</p>
             </div>
             {node && (
               <div className="modal-split-meta">
@@ -568,7 +591,21 @@ export function NodesSection() {
               </label>
             </div>
             <label className="notify-field">
-              <span>自定义仓库 API 地址（镜像请在系统更新中设置）</span>
+              <span>GitHub 更新镜像</span>
+              <select value={mirrorMode} onChange={e => setMirrorMode(e.target.value)}>
+                <option value="inherit">跟随 Agent 默认设置</option>
+                <option value="off">仅直连 GitHub</option>
+                <option value="custom">自定义镜像</option>
+              </select>
+            </label>
+            {mirrorMode === 'custom' && (
+              <label className="notify-field">
+                <span>镜像前缀</span>
+                <input type="url" required maxLength={512} placeholder="https://mirror.example.com/" value={mirrorURL} onChange={e => setMirrorURL(e.target.value)} />
+              </label>
+            )}
+            <label className="notify-field">
+              <span>自定义仓库 API 地址（可选）</span>
               <input placeholder="留空使用默认 API，请勿填写镜像前缀" value={updateDownloadBase} onChange={e => setUpdateDownloadBase(e.target.value)} />
             </label>
           </motion.div>

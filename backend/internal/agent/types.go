@@ -836,6 +836,7 @@ type Node struct {
 	UpdateCheckIntervalMin int                     `json:"update_check_interval_min"`
 	UpdateChannel          string                  `json:"update_channel"`
 	UpdatePinnedVersion    string                  `json:"update_pinned_version,omitempty"`
+	GitHubMirror           string                  `json:"github_mirror,omitempty"`
 	UpdateDownloadBase     string                  `json:"update_download_base,omitempty"`
 	Paused                 bool                    `json:"paused"`
 	Disabled               bool                    `json:"disabled"`

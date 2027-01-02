@@ -186,7 +186,7 @@ export function useUpdateController(autoCheckActive: boolean) {
     return () => window.clearInterval(timer)
   }, [isActive, build?.version, refreshLogs, waitForRestartAndReload])
 
-  const saveMirrorPolicy = useCallback(async (input: { policy: string; mirror?: string; github_mirror?: string }) => {
+  const saveMirrorPolicy = useCallback(async (input: { policy: string; mirror?: string; github_mirror?: string; agent_github_mirror?: string }) => {
     setPolicySaving(true)
     setError('')
     try {

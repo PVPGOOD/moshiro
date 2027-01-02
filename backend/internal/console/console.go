@@ -114,7 +114,7 @@ func Open(path string, secureCookies bool) (*Console, error) {
 	c.agentHub = agent.NewHub(agentSvc, func() bool {
 		return c.updater != nil && c.updater.Status().AgentsPaused
 	})
-	c.agentHub.SetMirrorSource(func() string { return c.updater.GitHubMirror() })
+	c.agentHub.SetMirrorSource(func() string { return c.updater.AgentGitHubMirror() })
 	schedCtx, schedCancel := context.WithCancel(context.Background())
 	c.schedCancel = schedCancel
 	if os.Getenv("MOSHIRO_DISABLE_ASN") != "1" {

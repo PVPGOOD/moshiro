@@ -117,18 +117,22 @@ func (c *Console) setContainerPolicy(r *http.Request) (httpx.Result, error) {
 		return httpx.Result{}, err
 	}
 	var input struct {
-		Policy       string `json:"policy"`
-		Mirror       string `json:"mirror"`
-		GithubMirror string `json:"github_mirror"`
+		Policy            string `json:"policy"`
+		Mirror            string `json:"mirror"`
+		AgentGithubMirror string `json:"agent_github_mirror"`
+		GithubMirror      string `json:"github_mirror"`
 	}
-	if err := httpx.DecodeJSON(r, &input, 1024); err != nil {
+	if err := httpx.DecodeJSON(r, &input, 4096); err != nil {
 		return httpx.Result{}, err
 	}
-	snap, err := c.updater.SetContainerPolicy(input.Policy, input.Mirror, input.GithubMirror)
+	previous := c.updater.AgentGitHubMirror()
+	snap, err := c.updater.SetContainerPolicy(input.Policy, input.Mirror, input.GithubMirror, input.AgentGithubMirror)
 	if err != nil {
 		return httpx.Result{}, httpx.NewError(http.StatusBadRequest, "invalid_container_policy")
 	}
-	c.agentHub.BroadcastConfig(r.Context())
+	if previous != snap.AgentGithubMirror {
+		c.agentHub.BroadcastConfig(r.Context())
+	}
 	_ = c.audit.Record(r.Context(), nil, auditEvent{Action: "container_policy_updated", Actor: actor.Username, Detail: snap.ContainerPullPolicy})
 	return httpx.OK(snap), nil
 }

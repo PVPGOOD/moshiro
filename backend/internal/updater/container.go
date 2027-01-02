@@ -3,10 +3,8 @@ package updater
 import (
 	"encoding/json"
 	"fmt"
-	"net/url"
 	"os"
 	"path/filepath"
-	"regexp"
 	"strings"
 	"time"
 
@@ -80,10 +78,11 @@ func (s *Service) hydrateReleaseNotesLocked() {
 }
 
 type containerPullConfig struct {
-	Policy       string `json:"policy"`
-	Mirror       string `json:"mirror"`
-	GithubMirror string `json:"github_mirror,omitempty"`
-	UpdatedAt    string `json:"updated_at,omitempty"`
+	Policy            string `json:"policy"`
+	Mirror            string `json:"mirror"`
+	AgentGithubMirror string `json:"agent_github_mirror,omitempty"`
+	GithubMirror      string `json:"github_mirror,omitempty"`
+	UpdatedAt         string `json:"updated_at,omitempty"`
 }
 
 type containerUpdateTrigger struct {
@@ -226,18 +225,24 @@ func (s *Service) syncRuntimeMirrorsLocked() {
 	if p := s.containerPath(containerPolicyFile); p != "" {
 		if raw, err := os.ReadFile(p); err == nil {
 			var cfg containerPullConfig
-			if json.Unmarshal(raw, &cfg) == nil && cfg.GithubMirror != "" {
-				setRuntimeGitHubMirror(cfg.GithubMirror, true)
+			if json.Unmarshal(raw, &cfg) == nil {
+				if cfg.GithubMirror != "" {
+					setRuntimeGitHubMirror(cfg.GithubMirror, true)
+				}
+				s.agentMirror = cfg.AgentGithubMirror
 			}
 		}
 	}
+	// Capture the previous shared setting before the first independent edit.
+	if s.agentMirror == "" {
+		s.agentMirror = githubMirrorPrefix()
+	}
+	if s.agentMirror == "" {
+		s.agentMirror = "off"
+	}
 }
 
-var validMirrorURL = regexp.MustCompile(`^https?://[a-zA-Z0-9._:\[\]-]+(/[a-zA-Z0-9._/-]*)?$`)
-
-// SetContainerPolicy persists the container image pull strategy (auto/mirror/direct),
-// container mirror registry host (default docker.qwq.lu), and optional GitHub mirror prefix (default https://gh.qwq.lu/).
-func (s *Service) SetContainerPolicy(policy, mirror, ghMirror string) (update.Snapshot, error) {
+func (s *Service) SetContainerPolicy(policy, mirror, ghMirror, agentMirror string) (update.Snapshot, error) {
 	normPolicy, ok := normalizeContainerPullPolicy(policy)
 	if !ok {
 		return s.Status(), fmt.Errorf("invalid container pull policy %q", policy)
@@ -252,30 +257,36 @@ func (s *Service) SetContainerPolicy(policy, mirror, ghMirror string) (update.Sn
 	if nextMirror == "" && normPolicy != update.ContainerPullDirect {
 		nextMirror = update.DefaultContainerMirror
 	}
-	nextGH := curGH
-	if strings.TrimSpace(ghMirror) != "" {
-		nextGH = normalizeGitHubMirror(ghMirror)
-		if nextGH != "" {
-			parsed, err := url.Parse(nextGH)
-			if err != nil || parsed.Hostname() == "" || !validMirrorURL.MatchString(nextGH) {
-				return s.snapshotViewLocked(), fmt.Errorf("invalid GitHub mirror")
-			}
-		}
+	nextGH, ok := update.MirrorSetting(ghMirror)
+	if !ok {
+		return s.snapshotViewLocked(), fmt.Errorf("invalid GitHub mirror")
+	}
+	if nextGH == "" {
+		nextGH = curGH
+	}
+	nextAgent, ok := update.MirrorSetting(agentMirror)
+	if !ok {
+		return s.snapshotViewLocked(), fmt.Errorf("invalid Agent GitHub mirror")
+	}
+	if nextAgent == "" {
+		nextAgent = s.agentMirror
 	}
 	if nextGH == "" {
 		nextGH = "off"
 	}
 	cfg := containerPullConfig{
-		Policy:       normPolicy,
-		Mirror:       nextMirror,
-		GithubMirror: nextGH,
-		UpdatedAt:    s.now().UTC().Format(time.RFC3339),
+		Policy:            normPolicy,
+		Mirror:            nextMirror,
+		GithubMirror:      nextGH,
+		AgentGithubMirror: nextAgent,
+		UpdatedAt:         s.now().UTC().Format(time.RFC3339),
 	}
 	if p := s.containerPath(containerPolicyFile); p != "" {
 		if err := writeJSONAtomic(p, cfg); err != nil {
 			return s.snapshotViewLocked(), err
 		}
 	}
+	s.agentMirror = nextAgent
 	setRuntimeGitHubMirror(nextGH, true)
 	s.logf("INFO", fmt.Sprintf("更新镜像与加速配置: 策略=%s, container=%s, github=%s", update.ContainerPullPolicyLabel(normPolicy), nextMirror, nextGH))
 	return s.snapshotViewLocked(), nil

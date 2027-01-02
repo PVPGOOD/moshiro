@@ -607,5 +607,19 @@ func migrateStore(db *sql.DB) error {
 			return err
 		}
 	}
+	if version < 17 {
+		var exists bool
+		if err := tx.QueryRow("SELECT EXISTS(SELECT 1 FROM pragma_table_info('agent_nodes') WHERE name='github_mirror')").Scan(&exists); err != nil {
+			return err
+		}
+		if !exists {
+			if _, err := tx.Exec("ALTER TABLE agent_nodes ADD COLUMN github_mirror TEXT NOT NULL DEFAULT ''"); err != nil {
+				return err
+			}
+		}
+		if _, err := tx.Exec("PRAGMA user_version = 17"); err != nil {
+			return err
+		}
+	}
 	return tx.Commit()
 }

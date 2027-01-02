@@ -632,3 +632,30 @@ func TestInstallScriptSafety(t *testing.T) {
 		}
 	}
 }
+
+func TestNodeInstallMirror(t *testing.T) {
+	ctx := t.Context()
+	svc := New(openTestDB(t))
+	h := NewHub(svc, nil)
+	h.SetMirrorSource(func() string { return "https://default.example.com/" })
+	for name, want := range map[string]string{"": "https://default.example.com/", "off": "off", "https://custom.example.com": "https://custom.example.com/"} {
+		n, err := svc.CreateNode(ctx, "https://example.com", CreateNodeInput{Name: "node" + name, GitHubMirror: name})
+		if err != nil {
+			t.Fatal(err)
+		}
+		m, ok, err := svc.InstallMirror(ctx, n.Install.Token)
+		if err != nil || !ok || h.ResolveMirror(m) != want || m != n.Node.GitHubMirror {
+			t.Fatalf("%q: %q %v", name, m, err)
+		}
+		for _, render := range []func(string, string, string) string{RenderShellScriptWithMirror, RenderPowerShellScriptWithMirror} {
+			script := render("https://example.com", n.Install.Token, h.ResolveMirror(m))
+			if script == "" || (want != "off" && !strings.Contains(script, want)) || (want == "off" && strings.Contains(script, "default.example.com")) {
+				t.Errorf("installer mirror %q", want)
+			}
+		}
+	}
+	invalid := "https://example.com/;bad"
+	if _, err := svc.CreateNode(ctx, "https://example.com", CreateNodeInput{Name: "invalid", GitHubMirror: invalid}); !errors.Is(err, ErrBadInput) {
+		t.Fatal(err)
+	}
+}

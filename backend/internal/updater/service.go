@@ -47,6 +47,7 @@ type Service struct {
 	cfg    Config
 	client *http.Client
 
+	agentMirror      string
 	mu               sync.Mutex
 	logMu            sync.Mutex
 	closed           bool
@@ -159,6 +160,7 @@ func (s *Service) snapshotViewLocked() update.Snapshot {
 	snap.TriggerMode = s.triggerMode()
 	pullPolicy, imageMirror, ghMirror := s.loadMirrorPolicyConfig()
 	snap.GithubMirror = ghMirror
+	snap.AgentGithubMirror = s.agentMirror
 	if s.isContainerMode() {
 		snap.ContainerPullPolicy = pullPolicy
 		snap.ContainerPullPolicyLabel = update.ContainerPullPolicyLabel(pullPolicy)
@@ -171,6 +173,12 @@ func (s *Service) snapshotViewLocked() update.Snapshot {
 	snap.HasLogs = s.hasLogs()
 	snap.ChangelogCategories = update.DefaultChangelogCategories()
 	return snap
+}
+
+func (s *Service) AgentGitHubMirror() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.agentMirror
 }
 
 // GitHubMirror returns the active GitHub mirror prefix, or empty when disabled.

@@ -35,7 +35,7 @@ export function UpdateSection({
   policySaving?: boolean
   onAction: (action: UpdateAction) => void
   onRefreshLogs?: () => void
-  onSaveMirrorPolicy?: (input: { policy: string; mirror?: string; github_mirror?: string }) => Promise<boolean>
+  onSaveMirrorPolicy?: (input: { policy: string; mirror?: string; github_mirror?: string; agent_github_mirror?: string }) => Promise<boolean>
 }) {
   const [silentUpdate, setSilentUpdate] = useState(() => {
     try { return localStorage.getItem('moshiro_silent_update') === '1' } catch { return false }
@@ -44,14 +44,16 @@ export function UpdateSection({
   const [logsOpen, setLogsOpen] = useState(false)
   const [pullPolicy, setPullPolicy] = useState(update?.container_pull_policy || 'mirror')
   const [containerMirror, setContainerMirror] = useState(update?.container_mirror || 'docker.qwq.lu')
+  const [agentMirror, setAgentMirror] = useState(update?.agent_github_mirror ?? '')
   const [githubMirror, setGithubMirror] = useState(update?.github_mirror ?? 'https://gh.qwq.lu/')
   const [policySaved, setPolicySaved] = useState(false)
 
   useEffect(() => {
     if (update?.container_pull_policy) setPullPolicy(update.container_pull_policy)
     if (update?.container_mirror !== undefined) setContainerMirror(update.container_mirror)
-    if (update?.github_mirror !== undefined) setGithubMirror(update.github_mirror)
-  }, [update?.container_pull_policy, update?.container_mirror, update?.github_mirror])
+    if (update?.agent_github_mirror !== undefined) setAgentMirror(update.agent_github_mirror)
+    if (update?.github_mirror !== undefined) setGithubMirror(update.github_mirror || 'off')
+  }, [update?.container_pull_policy, update?.container_mirror, update?.github_mirror, update?.agent_github_mirror])
 
   useEffect(() => {
     if (update?.state === 'failed' && !logsOpen) {
@@ -246,15 +248,13 @@ export function UpdateSection({
             <div>
               <strong>更新源与镜像加速</strong>
               <p className="about-hint">
-                {containerMode
-                  ? '配置 GitHub 更新镜像与容器加速源（同时覆盖 Backend 与 Agent 镜像拉取）。'
-                  : '安装和新版 Agent 更新优先使用此镜像，失败后直连。后端更新优先直连。填 off 关闭镜像。'}
+                后端优先直连。节点安装和更新优先使用默认镜像，可在节点的「更新策略」单独设置。填 off 仅直连。
               </p>
             </div>
             <button
               type="button"
               className="button secondary"
-              disabled={Boolean(policySaving) || !onSaveMirrorPolicy}
+              disabled={Boolean(policySaving) || !onSaveMirrorPolicy || update?.agent_github_mirror === undefined}
               onClick={() => {
                 if (!onSaveMirrorPolicy) return
                 setPolicySaved(false)
@@ -262,6 +262,7 @@ export function UpdateSection({
                   policy: pullPolicy,
                   mirror: containerMirror.trim(),
                   github_mirror: githubMirror.trim() || 'off',
+                  agent_github_mirror: agentMirror.trim() || 'off',
                 }).then(ok => {
                   if (ok) {
                     setPolicySaved(true)
@@ -273,15 +274,19 @@ export function UpdateSection({
               {policySaving ? '保存中…' : policySaved ? '已保存' : '保存配置'}
             </button>
           </div>
-          <div className="about-mirror-grid" data-single={!containerMode || undefined}>
+          <div className="about-mirror-grid">
             <label className="field">
-              <span>GitHub 更新镜像</span>
+              <span>Backend GitHub 镜像</span>
               <input
                 type="text"
                 value={githubMirror}
                 placeholder="https://gh.qwq.lu/（填 off 关闭）"
                 onChange={e => setGithubMirror(e.target.value)}
               />
+            </label>
+            <label className="field">
+              <span>Agent 默认 GitHub 镜像</span>
+              <input value={agentMirror} placeholder="填 off 仅直连" onChange={e => setAgentMirror(e.target.value)} />
             </label>
             {containerMode && (
               <>

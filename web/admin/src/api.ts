@@ -88,6 +88,7 @@ export type UpdateSnapshot = {
   container_pull_policy_options?: PolicyOption[]
   container_mirror?: string
   github_mirror?: string
+  agent_github_mirror?: string
   deadline_at?: string
   has_logs?: boolean
   checked_at?: string
@@ -585,6 +586,7 @@ export type AgentNode = ProcessPolicy & {
   update_channel: 'stable' | 'pinned' | string
   update_pinned_version?: string
   update_download_base?: string
+  github_mirror?: string
   paused: boolean
   disabled: boolean
   enrolled: boolean
@@ -1088,7 +1090,7 @@ export const api = {
   cancelUpdate: () => request<UpdateSnapshot>('admin/update/cancel', { method: 'POST' }),
   setAgentsPaused: (paused: boolean) =>
     request<UpdateSnapshot>('admin/update/agents-pause', { method: 'POST', body: { paused } }),
-  setContainerPolicy: (body: { policy: string; mirror?: string; github_mirror?: string }) =>
+  setContainerPolicy: (body: { policy: string; mirror?: string; github_mirror?: string; agent_github_mirror?: string }) =>
     request<UpdateSnapshot>('admin/update/container-policy', { method: 'POST', body }),
   rollbackUpdate: () => request<UpdateSnapshot>('admin/update/rollback', { method: 'POST' }),
   trafficSummary: (params: TrafficFilterParams, signal?: AbortSignal) =>
@@ -1153,10 +1155,10 @@ export const api = {
   agents: (signal?: AbortSignal) => request<AgentNodeListView>('admin/agents', { signal }),
   saveAgentDisplayConfig: (body: DisplayTelemetryFields) =>
     request<DisplayTelemetryFields>('admin/agents/display-config', { method: 'PATCH', body }),
-  createAgent: (body: { name: string; region: string; probe_host: string; probe_host_v4?: string; probe_host_v6?: string; probe_port: number; protocols: string[]; heartbeat_sec: number; telemetry_sample_sec?: number; telemetry_report_sec?: number; light_report_sec?: number; max_bandwidth_mb: number; max_concurrency: number; auto_update?: boolean; update_check_interval_min?: number; update_channel?: string; update_pinned_version?: string; update_download_base?: string }) =>
+  createAgent: (body: { name: string; region: string; probe_host: string; probe_host_v4?: string; probe_host_v6?: string; probe_port: number; protocols: string[]; heartbeat_sec: number; telemetry_sample_sec?: number; telemetry_report_sec?: number; light_report_sec?: number; max_bandwidth_mb: number; max_concurrency: number; auto_update?: boolean; update_check_interval_min?: number; update_channel?: string; update_pinned_version?: string; update_download_base?: string; github_mirror?: string }) =>
     request<CreatedAgentNode>('admin/agents', { method: 'POST', body }),
   processes: (id: number, signal: AbortSignal) => request<ProcessSnapshot>(`admin/agents/${id}/processes`, { signal, timeoutMs: 10000 }),
-  updateAgent: (id: number, body: Partial<ProcessPolicy & { name: string; region: string; probe_host: string; probe_host_v4: string; probe_host_v6: string; probe_port: number; protocols: string[]; heartbeat_sec: number; telemetry_sample_sec: number; telemetry_report_sec: number; light_report_sec: number; max_bandwidth_mb: number; max_concurrency: number; auto_update: boolean; update_check_interval_min: number; update_channel: string; update_pinned_version: string; update_download_base: string; paused: boolean; disabled: boolean; display_fields: DisplayTelemetryFields; reset_display_fields: boolean }>) =>
+  updateAgent: (id: number, body: Partial<ProcessPolicy & { name: string; region: string; probe_host: string; probe_host_v4: string; probe_host_v6: string; probe_port: number; protocols: string[]; heartbeat_sec: number; telemetry_sample_sec: number; telemetry_report_sec: number; light_report_sec: number; max_bandwidth_mb: number; max_concurrency: number; auto_update: boolean; update_check_interval_min: number; update_channel: string; update_pinned_version: string; update_download_base: string; github_mirror: string; paused: boolean; disabled: boolean; display_fields: DisplayTelemetryFields; reset_display_fields: boolean }>) =>
     request<AgentNode>(`admin/agents/${id}`, { method: 'PATCH', body }),
   rotateAgentToken: (id: number) => request<CreatedAgentNode>(`admin/agents/${id}/token`, { method: 'POST' }),
   triggerAgentUpdate: (id: number, body: { force?: boolean; target_version?: string } = {}) =>

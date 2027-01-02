@@ -340,17 +340,31 @@ func TestMirrorBroadcast(t *testing.T) {
 	if err = c.Write(ctx, websocket.MessageText, []byte(`{"v":1,"type":"agent.hello","payload":{}}`)); err != nil {
 		t.Fatal(err)
 	}
-	check := func(want string) {
+	check := func(want string, version int) {
 		t.Helper()
 		_, b, err := c.Read(ctx)
 		var env Envelope
 		var cfg ConfigSyncPayload
-		if err != nil || json.Unmarshal(b, &env) != nil || env.Type != "config.sync" || json.Unmarshal(env.Payload, &cfg) != nil || cfg.GitHubMirror != want || cfg.ConfigVersion != 1 {
+		if err != nil || json.Unmarshal(b, &env) != nil || env.Type != "config.sync" || json.Unmarshal(env.Payload, &cfg) != nil || cfg.GitHubMirror != want || cfg.ConfigVersion != version {
 			t.Fatalf("want mirror %q got %q version %d err %v", want, cfg.GitHubMirror, cfg.ConfigVersion, err)
 		}
 	}
-	check("https://mirror.example.com/")
+	check("https://mirror.example.com/", 1)
 	mirror.Store("")
 	h.BroadcastConfig(ctx)
-	check("off")
+	check("off", 1)
+	set := func(value string) {
+		t.Helper()
+		if _, err := svc.UpdateNodeAndSync(ctx, node.Node.ID, UpdateNodeInput{GitHubMirror: &value}, h); err != nil {
+			t.Fatal(err)
+		}
+	}
+	set("https://node.example.com")
+	check("https://node.example.com/", 2)
+	mirror.Store("https://default.example.com/")
+	h.BroadcastConfig(ctx) // The unchanged override is deduplicated. The next frame must be version 3.
+	set("off")
+	check("off", 3)
+	set("")
+	check("https://default.example.com/", 4)
 }

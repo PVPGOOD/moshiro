@@ -101,7 +101,7 @@
 | Agent → Backend | `agent.hello` | 上报 `version`、`commit`、`build_time`、`go_version`、`runtime_mode`、`os`、`arch`、`protocols`、`probe_port`、`tcp_ready`、`quic_ready`、`quic_alpn`、`public_ipv4`、`public_ipv6`、`config_applied_version` |
 | Agent → Backend | `agent.heartbeat` | 上报 `work_state`（`idle`/`probing`/`updating`/`paused`）、`probe_ready`、`tcp_ready`、`quic_ready`、`quic_alpn`、`quic_error`、`config_applied_version`、`last_error` 与主机遥测。每次连接先在 `agent.hello` 发送完整快照。`same_host` 表示复用本连接上次快照中的系统、硬件容量、开机时间、进程 ID、地址和虚拟化信息，有变化时整组重发。`shared_bench` 表示批内调度 P99、内存与磁盘延迟均与快照相同。动态指标保留每个新采样，包括零值。 |
 | Agent → Backend | `agent.uninstalled` | 远程卸载前确认回执 |
-| Backend → Agent | `config.sync` | 下发节点身份与带版本号的配置（`node_id`、`name`、`config_version`、`probe_port`、`protocols`、`heartbeat_sec`、`max_bandwidth_mb`、`max_concurrency`、`auto_update`、`update_check_interval_min`、`update_channel`、`update_pinned_version`、`update_download_base`、`update_paused`、`paused` 及遥测/进程采样配置） |
+| Backend → Agent | `config.sync` | 下发节点身份与带版本号的配置（`node_id`、`name`、`config_version`、`probe_port`、`protocols`、`heartbeat_sec`、`max_bandwidth_mb`、`max_concurrency`、`auto_update`、`update_check_interval_min`、`update_channel`、`update_pinned_version`、`update_download_base`、`github_mirror`、`update_paused`、`paused` 及遥测/进程采样配置） |
 | Agent → Backend | `config.ack` | 回执已生效的 `config_version`、热重载后的 `tcp_ready`/`quic_ready`/`quic_alpn` 及可能错误 |
 | Backend → Agent | `update.trigger` | 触发单节点或批量更新检查（可选 `force` 与 `target_version`） |
 | Agent → Backend | `update.status` | 上报更新状态机（`state`、`progress`、`target_version`、`message`） |
@@ -153,3 +153,8 @@
 - **工作态 `work_state`**：`idle` / `probing` / `updating` / `paused`
 - **协议 `protocol`**：`tcp` / `tls` / `quic` / `tcp_quic` / `tcp_tls` / `tls_quic` / `all`
 - **地址族 `ip_family`**：`auto` / `ipv4` / `ipv6` / `dual`
+
+
+### GitHub 更新镜像
+
+系统更新设置中的 `github_mirror` 用于 Backend，`agent_github_mirror` 是 Agent 默认值。创建和编辑节点时，`github_mirror` 为空字符串表示跟随 Agent 默认值，`off` 表示直连，HTTPS 前缀表示自定义镜像。编辑时省略该字段保留原值。安装器与 `config.sync` 使用解析后的前缀或直连设置。版本查询 API 由 `update_download_base` 独立控制。
