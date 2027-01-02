@@ -611,7 +611,7 @@ export function NodesSection() {
           <p className="about-hint">令牌 15 分钟内有效且仅可使用一次（到期：{formatLocalTime(installInfo.cmds.expires_at)}）。</p>
           <div className="notify-form">
             <div className="notify-field">
-              <span>Linux / WSL / OpenWrt / macOS</span>
+              <span>Linux（systemd 或 OpenRC）/ OpenWrt / macOS</span>
               <div className="ui-secret-line">
                 <code>{installInfo.cmds.shell_cmd}</code>
                 <button type="button" className="button secondary" onClick={() => void copyText('sh', installInfo.cmds.shell_cmd)}>
@@ -621,7 +621,7 @@ export function NodesSection() {
               </div>
             </div>
             <div className="notify-field">
-              <span>Windows PowerShell</span>
+              <span>Windows PowerShell（默认当前用户，全局安装需管理员权限）</span>
               <div className="ui-secret-line">
                 <code>{installInfo.cmds.powershell_cmd}</code>
                 <button type="button" className="button secondary" onClick={() => void copyText('ps', installInfo.cmds.powershell_cmd)}>

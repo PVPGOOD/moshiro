@@ -103,29 +103,27 @@ jobs:
             has_web="true"
           fi
 
-          echo "go=$run_go" >> "$GITHUB_OUTPUT"
-          echo "has_web=$has_web" >> "$GITHUB_OUTPUT"
-          echo "web_apps=$apps" >> "$GITHUB_OUTPUT"
-          echo "release_scope=$release_scope" >> "$GITHUB_OUTPUT"
+          {
+            echo "go=$run_go"
+            echo "has_web=$has_web"
+            echo "web_apps=$apps"
+            echo "release_scope=$release_scope"
+          } >> "$GITHUB_OUTPUT"
           echo "Detected: go=$run_go has_web=$has_web web_apps=$apps release_scope=$release_scope"
       - name: Check changelog and release notes
         shell: bash
         run: |
-          if [[ "${{ github.event_name }}" == "push" && "${{ github.ref }}" == refs/tags/v* ]]; then
-            bash .github/scripts/check-changelog.sh "${{ github.ref_name }}"
+          if [[ "$GITHUB_EVENT_NAME" == "push" && "$GITHUB_REF" == refs/tags/v* ]]; then
+            bash .github/scripts/check-changelog.sh "$GITHUB_REF_NAME"
           else
             bash .github/scripts/check-changelog.sh
           fi
 
   go:
-    name: Go (${{ matrix.os }})
+    name: Go (Linux x64)
     needs: [changes]
     if: needs.changes.outputs.go == 'true'
-    runs-on: ${{ matrix.os }}
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, windows-latest]
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
         with:
@@ -154,43 +152,6 @@ jobs:
           go vet ./...
           go test ./...
           go build ./...
-      - name: Resolve Go cache paths
-        if: matrix.os == 'ubuntu-latest' && github.event_name == 'push' && github.ref == 'refs/heads/main'
-        id: go-env
-        shell: bash
-        run: |
-          echo "gocache=$(go env GOCACHE)" >> "$GITHUB_OUTPUT"
-          echo "gomodcache=$(go env GOMODCACHE)" >> "$GITHUB_OUTPUT"
-      - name: Check cross-build cache
-        if: matrix.os == 'ubuntu-latest' && github.event_name == 'push' && github.ref == 'refs/heads/main'
-        id: cross-cache
-        uses: actions/cache/restore@v6
-        with:
-          path: |
-            ${{ steps.go-env.outputs.gocache }}
-            ${{ steps.go-env.outputs.gomodcache }}
-          key: go-cross-build-${{ runner.os }}-${{ hashFiles('go.mod', 'go.sum', 'agent/go.mod', 'agent/go.sum') }}
-          lookup-only: true
-      - name: Warm Go cross-build intermediates
-        if: matrix.os == 'ubuntu-latest' && github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.cross-cache.outputs.cache-hit != 'true'
-        shell: bash
-        run: |
-          tmp=$(mktemp -d)
-          trap 'rm -rf -- "$tmp"' EXIT
-          for target in linux/amd64 linux/arm64 windows/amd64 windows/arm64; do
-            os=${target%/*}
-            arch=${target#*/}
-            CGO_ENABLED=0 GOOS=$os GOARCH=$arch go build -trimpath -o "$tmp/backend-$os-$arch" ./backend/cmd/backend
-            (cd agent && CGO_ENABLED=0 GOOS=$os GOARCH=$arch go build -trimpath -o "$tmp/agent-$os-$arch" ./cmd/agent)
-          done
-      - name: Save Go cross-build intermediates
-        if: matrix.os == 'ubuntu-latest' && github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.cross-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v6
-        with:
-          path: |
-            ${{ steps.go-env.outputs.gocache }}
-            ${{ steps.go-env.outputs.gomodcache }}
-          key: go-cross-build-${{ runner.os }}-${{ hashFiles('go.mod', 'go.sum', 'agent/go.mod', 'agent/go.sum') }}
 
   web:
     name: Web ${{ matrix.app }}

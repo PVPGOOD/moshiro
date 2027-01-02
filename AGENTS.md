@@ -2,9 +2,10 @@
 
 ## 项目框架
 
-- 使用单仓库。`agent/` 和 `backend/` 使用 Go，共用根目录的 `go.mod`。`web/display/` 和 `web/admin/` 各自是独立的 React、TypeScript、Vite 项目，共用一个 Backend。
+- 使用单仓库。`agent/` 和 `backend/` 使用 Go，分别使用 `agent/go.mod` 和根目录的 `go.mod`。`web/display/` 和 `web/admin/` 各自是独立的 React、TypeScript、Vite 项目，共用一个 Backend。
 - Agent 运行在 VPS 上，通过长连接接受配置并上报遥测与双轨探测结果。Backend 管理成员、节点和任务，原生支持访客端与管理端双端口隔离监听及内置 MCP 运维工具。详见 [项目设计](docs/architecture.md) 和 [Backend 设计](docs/backend.md)。
-- 开发测试覆盖 Windows x64 和 Linux x64。Release 另外交叉构建 Windows ARM64 和 Linux ARM64。
+- Go CI 仅在 Linux x64 上执行格式检查、静态检查、测试和构建。Release 在 Linux x64 上交叉构建 Linux 与 Windows 的 amd64、arm64 发行包，Agent 另发布 macOS 的 amd64、arm64 版本。
+- 当前处于开发阶段，允许按目标调整协议、启动参数和安装方式，无需为旧版本保留兼容分支。涉及破坏性变更时说明升级或重新部署方式，保留用户数据和远程维护通道。
 
 ## 设计、实现与文案
 

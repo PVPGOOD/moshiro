@@ -265,7 +265,7 @@ func (c *Console) registerMCPRemoteOpsTools(srv *mcp.Server) {
 		},
 		mcp.Tool{
 			Name:        "shell_exec",
-			Description: "高危：在节点本地显式启用 allow_shell_exec=true 时执行 Shell 命令（超时与输出截断保护），全程落盘脱敏审计至 ops_history",
+			Description: "高危：在节点本地显式启用 -allow-shell-exec 时执行 Shell 命令（超时与输出截断保护），全程落盘脱敏审计至 ops_history",
 			Scope:       apikey.ScopeShellExec,
 			Group:       "node_ops",
 			GroupLabel:  "节点运维与审计",

@@ -8,7 +8,8 @@ Image=ghcr.io/pvpgood/moshiro-agent:latest
 ContainerName=moshiro-agent
 AutoUpdate=registry
 Network=moshiro.network
-Exec=-backend https://your-backend.example.com
+Secret=moshiro-agent-credential
+Exec=-backend https://your-backend.example.com -credential-file /run/secrets/moshiro-agent-credential
 
 [Service]
 Restart=on-failure

@@ -45,6 +45,8 @@ type HeartbeatPayload struct {
 }
 
 type ConfigSyncPayload struct {
+	NodeID                 int64           `json:"node_id"`
+	Name                   string          `json:"name"`
 	ConfigVersion          int             `json:"config_version"`
 	ProbePort              int             `json:"probe_port"`
 	Protocols              []string        `json:"protocols"`
@@ -352,6 +354,7 @@ func (h *Hub) configPayload(node Node, nodeMap map[int64]Node, tasks []Task) Con
 	cpuFreqOn := node.CPUFreqEnabled
 	hp := node.HealthProbeSec
 	return ConfigSyncPayload{
+		NodeID: node.ID, Name: node.Name,
 		ConfigVersion:          node.ConfigVersion,
 		ProbePort:              node.ProbePort,
 		Protocols:              node.Protocols,

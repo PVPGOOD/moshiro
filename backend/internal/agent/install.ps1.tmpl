@@ -1,0 +1,171 @@
+& {
+$ErrorActionPreference = 'Stop'
+$Backend = '@@BACKEND@@'
+$Token = '@@TOKEN@@'
+$Scope = $env:MOSHIRO_INSTALL_SCOPE
+if (-not $Scope) {
+  $Scope = Read-Host '安装范围 [1] 当前用户（默认，登录启动） [2] 所有用户（管理员，开机启动）'
+}
+switch (([string]$Scope).Trim()) {
+  { $_ -in @('', '1', 'user') } { $GlobalInstall = $false; break }
+  { $_ -in @('2', 'system') } { $GlobalInstall = $true; break }
+  default { throw '请选择 1 或 2，也可指定 MOSHIRO_INSTALL_SCOPE=user 或 system' }
+}
+$Identity = [Security.Principal.WindowsIdentity]::GetCurrent()
+$ServiceName = 'MoshiroAgent'
+$TaskName = "MoshiroAgent-$($Identity.User.Value)"
+$Service = Get-Service -Name $ServiceName -ErrorAction SilentlyContinue
+$Task = Get-ScheduledTask -TaskPath '\' -TaskName $TaskName -ErrorAction SilentlyContinue
+if ($GlobalInstall) {
+  if (-not ([Security.Principal.WindowsPrincipal]$Identity).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
+    throw '全局安装需要管理员权限。请使用管理员 PowerShell 重试，或选择当前用户。尚未使用认领令牌。'
+  }
+  if ($Task) { throw '请先卸载当前用户的 Agent，再切换为全局服务' }
+  $InstallDir = Join-Path $env:ProgramFiles 'Moshiro\Agent'
+  $ServiceKey = 'HKLM:\SYSTEM\CurrentControlSet\Services\MoshiroAgent\Parameters'
+  $Previous = $Service
+} else {
+  if ($Service) { throw '已经安装全局服务，请先卸载全局服务再切换安装范围' }
+  $InstallDir = Join-Path $env:LOCALAPPDATA 'Programs\Moshiro\Agent'
+  $ServiceKey = 'HKCU:\Software\Moshiro\Agent'
+  $Previous = $Task
+  Add-Type -AssemblyName System.Security
+}
+$DownloadBase = if ($env:MOSHIRO_DOWNLOAD_BASE) { $env:MOSHIRO_DOWNLOAD_BASE.TrimEnd('/') } else { '@@DOWNLOAD@@' }
+$GitHubMirror = if ($env:MOSHIRO_GITHUB_MIRROR) { $env:MOSHIRO_GITHUB_MIRROR } else { '@@MIRROR@@' }
+if ($GitHubMirror -match '^(none|off|false|0)$') { $GitHubMirror = '' }
+if ($GitHubMirror) {
+  if ($GitHubMirror -notmatch '^https?://') { $GitHubMirror = "https://$GitHubMirror" }
+  if (-not $GitHubMirror.EndsWith('/')) { $GitHubMirror = "$GitHubMirror/" }
+}
+New-Item -ItemType Directory -Force -Path $InstallDir | Out-Null
+
+function Download-MoshiroFile([string]$Url, [string]$Dest) {
+  try {
+    Invoke-WebRequest -Uri $Url -OutFile $Dest -UseBasicParsing
+  } catch {
+    if ($GitHubMirror -and $Url.StartsWith('https://github.com/')) {
+      Write-Host "Direct download failed, retrying via mirror..."
+      Invoke-WebRequest -Uri "$GitHubMirror$Url" -OutFile $Dest -UseBasicParsing
+    } else {
+      throw
+    }
+  }
+}
+
+$Arch = if ([Environment]::Is64BitOperatingSystem) {
+  if ($env:PROCESSOR_ARCHITECTURE -eq 'ARM64' -or $env:PROCESSOR_ARCHITEW6432 -eq 'ARM64') { 'arm64' } else { 'amd64' }
+} else {
+  throw 'Unsupported architecture'
+}
+
+$AgentExe = Join-Path $InstallDir 'moshiro-agent.exe'
+function Report-Step([string]$Step,[int]$Progress,[string]$Message) {
+  $body = @{step=$Step;progress=$Progress;message=$Message} | ConvertTo-Json -Compress
+  try { Invoke-RestMethod -Uri "$Backend/api/v1/agent/install/$Token/status" -Method Post -ContentType 'application/json; charset=utf-8' -Body ([Text.Encoding]::UTF8.GetBytes($body)) -TimeoutSec 4 | Out-Null } catch {}
+}
+function Stop-Agent {
+  if ($GlobalInstall) { Stop-Service -Name $ServiceName -ErrorAction Stop }
+  else { Stop-ScheduledTask -TaskPath '\' -TaskName $TaskName }
+}
+function Start-Agent {
+  if ($GlobalInstall) { Start-Service -Name $ServiceName }
+  else { Start-ScheduledTask -TaskPath '\' -TaskName $TaskName }
+}
+function Test-AgentRunning {
+  if ($GlobalInstall) { return (Get-Service $ServiceName).Status -eq 'Running' }
+  return (Get-ScheduledTask -TaskPath '\' -TaskName $TaskName).State -eq 'Running'
+}
+$Backup = "$AgentExe.bak"
+$Replaced = $false
+try {
+  Report-Step downloading 30 '正在下载并校验安装包'
+  $Archive = "moshiro-windows-$Arch.zip"
+  $TmpDir = Join-Path ([System.IO.Path]::GetTempPath()) ("moshiro-install-" + [System.Guid]::NewGuid().ToString('N'))
+  New-Item -ItemType Directory -Force -Path $TmpDir | Out-Null
+  try {
+    $ZipPath = Join-Path $TmpDir $Archive
+    $SumsPath = Join-Path $TmpDir 'SHA256SUMS'
+    Write-Host "Downloading $Archive..."
+    Download-MoshiroFile "$DownloadBase/$Archive" $ZipPath
+    Download-MoshiroFile "$DownloadBase/SHA256SUMS" $SumsPath
+    $ExpectedLine = Get-Content $SumsPath | Where-Object { $_ -match ("\s+\*?" + [regex]::Escape($Archive) + "$") } | Select-Object -First 1
+    if (-not $ExpectedLine) {
+      throw "Checksum entry not found for $Archive"
+    }
+    $Expected = ($ExpectedLine -split '\s+')[0].ToLowerInvariant()
+    $Actual = (Get-FileHash -Path $ZipPath -Algorithm SHA256).Hash.ToLowerInvariant()
+    if ($Expected -ne $Actual) {
+      throw "Checksum mismatch for $Archive"
+    }
+    $ExtractDir = Join-Path $TmpDir 'extract'
+    Expand-Archive -Path $ZipPath -DestinationPath $ExtractDir -Force
+    $ExtractedExe = Join-Path $ExtractDir 'moshiro-agent.exe'
+    if (-not (Test-Path $ExtractedExe)) {
+      throw "moshiro-agent.exe not found in $Archive"
+    }
+    if (-not (& $ExtractedExe -version)) { throw '无法执行下载的 Agent' }
+    Report-Step installing 60 '正在安装服务程序'
+    if ($Previous) { Stop-Agent }
+    if (Test-Path -LiteralPath $AgentExe) { Copy-Item -LiteralPath $AgentExe -Destination $Backup -Force }
+    Copy-Item -LiteralPath $ExtractedExe -Destination $AgentExe -Force
+    $Replaced = $true
+    if ($GlobalInstall) {
+      $ImagePath = '"{0}" -service -backend "{1}"' -f $AgentExe, $Backend
+      if ($Previous) {
+        $svc = Get-CimInstance -ClassName Win32_Service -Filter "Name='MoshiroAgent'"
+        $result = Invoke-CimMethod -InputObject $svc -MethodName Change -Arguments @{PathName=$ImagePath;StartMode='Automatic'}
+        if ($result.ReturnValue -ne 0) { throw '服务更新失败' }
+      } else {
+        New-Service -Name $ServiceName -BinaryPathName $ImagePath -DisplayName 'Moshiro Agent' -StartupType Automatic | Out-Null
+      }
+      & sc.exe failure $ServiceName reset= 86400 actions= restart/5000/restart/15000/restart/60000 | Out-Null
+      if ($LASTEXITCODE -ne 0) { throw '设置服务恢复策略失败' }
+    } else {
+      $Action = New-ScheduledTaskAction -Execute $AgentExe -Argument ('-user-task -backend "{0}"' -f $Backend)
+      $Trigger = New-ScheduledTaskTrigger -AtLogOn -User $Identity.Name
+      $Principal = New-ScheduledTaskPrincipal -UserId $Identity.Name -LogonType Interactive -RunLevel Limited
+      $Settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit ([TimeSpan]::Zero) -RestartCount 5 -RestartInterval (New-TimeSpan -Minutes 1) -MultipleInstances IgnoreNew
+      Register-ScheduledTask -TaskPath '\' -TaskName $TaskName -Action $Action -Trigger $Trigger -Principal $Principal -Settings $Settings -Force | Out-Null
+    }
+    if (-not (Test-Path $ServiceKey)) { New-Item -Path $ServiceKey -Force | Out-Null }
+    if ($GlobalInstall) {
+      $acl = Get-Acl -Path $ServiceKey
+      $acl.SetSecurityDescriptorSddlForm('D:P(A;;KA;;;SY)(A;;KA;;;BA)')
+      Set-Acl -Path $ServiceKey -AclObject $acl
+    }
+    Report-Step enrolling 75 '正在认领节点'
+    $Credential = $Token | & $AgentExe enroll -backend $Backend
+    if ($LASTEXITCODE -ne 0 -or $Credential -notmatch '^msa_[0-9a-f]{48}$') { throw '节点认领失败' }
+    if ($GlobalInstall) {
+      New-ItemProperty -Path $ServiceKey -Name Credential -Value $Credential -PropertyType String -Force | Out-Null
+    } else {
+      $Protected = [Security.Cryptography.ProtectedData]::Protect([Text.Encoding]::UTF8.GetBytes($Credential), $null, [Security.Cryptography.DataProtectionScope]::CurrentUser)
+      New-ItemProperty -Path $ServiceKey -Name Credential -Value $Protected -PropertyType Binary -Force | Out-Null
+    }
+    $Credential = $null
+    Report-Step starting 90 '正在启动 Agent'
+    Start-Agent
+    for ($i=0; $i -lt 30; $i++) {
+      Start-Sleep -Seconds 1
+      & $AgentExe health -json | Out-Null
+      if ($LASTEXITCODE -eq 0 -and (Test-AgentRunning)) {
+        Report-Step healthy 100 '控制连接及探测服务已就绪'
+        Write-Host "服务已启动: $AgentExe"
+        return
+      }
+    }
+    throw '服务健康检查失败'
+  } finally {
+    Remove-Item -LiteralPath $TmpDir -Recurse -Force -ErrorAction SilentlyContinue
+  }
+} catch {
+  Report-Step failed 0 '安装失败，请检查服务状态和网络连接'
+  if ($Previous -and $Replaced -and (Test-Path -LiteralPath $Backup)) {
+    Stop-Agent
+    Copy-Item -LiteralPath $Backup -Destination $AgentExe -Force
+    Start-Agent
+  }
+  throw
+}
+}

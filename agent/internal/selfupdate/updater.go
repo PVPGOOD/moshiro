@@ -57,6 +57,10 @@ func New(cfg Config) *Updater {
 	}
 	if cfg.OnRestart == nil {
 		cfg.OnRestart = func(exePath string) {
+			// Windows 登录任务按失败重启策略重新载入已替换的程序。
+			if os.Getenv("MOSHIRO_SUPERVISED") == "task" {
+				os.Exit(1)
+			}
 			// When supervised by systemd (or MOSHIRO_SUPERVISED=1), exit cleanly so the
 			// supervisor restarts the updated binary in-place instead of spawning a duplicate.
 			if os.Getenv("INVOCATION_ID") != "" || os.Getenv("MOSHIRO_SUPERVISED") == "1" {

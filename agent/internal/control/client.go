@@ -73,6 +73,8 @@ type HeartbeatPayload struct {
 }
 
 type ConfigSyncPayload struct {
+	NodeID                 int64             `json:"node_id"`
+	Name                   string            `json:"name"`
 	ConfigVersion          int               `json:"config_version"`
 	ProbePort              int               `json:"probe_port"`
 	Protocols              []string          `json:"protocols"`
@@ -123,7 +125,6 @@ type LightBatchPayload struct {
 }
 
 type Options struct {
-	ConfigPath    string
 	UpdateAPIBase string
 }
 
@@ -160,7 +161,6 @@ func wsEndpoint(backendURL string) (string, error) {
 type runtimeState struct {
 	mu               sync.RWMutex
 	cfg              enroll.Config
-	configPath       string
 	cliUpdateAPIBase string
 	updatePaused     bool
 	updateWakeCh     chan struct{}
@@ -312,51 +312,6 @@ func configViewFrom(cfg enroll.Config) localapi.ConfigView {
 	}
 }
 
-func (rs *runtimeState) reloadLocalConfig() (localapi.ConfigView, error) {
-	rs.mu.RLock()
-	cfgPath := rs.configPath
-	rs.mu.RUnlock()
-	if strings.TrimSpace(cfgPath) == "" {
-		return localapi.ConfigView{}, fmt.Errorf("agent config path is not set")
-	}
-	raw, err := os.ReadFile(cfgPath)
-	if err != nil {
-		return localapi.ConfigView{}, fmt.Errorf("read config %s: %w", cfgPath, err)
-	}
-	var disk enroll.Config
-	if err := json.Unmarshal(raw, &disk); err != nil {
-		return localapi.ConfigView{}, fmt.Errorf("parse config %s: %w", cfgPath, err)
-	}
-
-	rs.mu.Lock()
-	rs.cfg.AllowOpsPatch = disk.AllowOpsPatch
-	rs.cfg.AllowShellExec = disk.AllowShellExec
-	rs.cfg.AllowShellReboot = disk.AllowShellReboot
-	rs.cfg.OpsHelperPath = disk.OpsHelperPath
-	rs.cfg.OpsHelperSocket = disk.OpsHelperSocket
-	rs.cfg.OpsAllowedPackages = disk.OpsAllowedPackages
-	rs.cfg.AuditCollectEnabled = disk.AuditCollectEnabled
-	cfgSnap := rs.cfg
-	rs.mu.Unlock()
-
-	if rs.opsRunner != nil {
-		rs.opsRunner.UpdateConfig(ops.Config{
-			AllowOpsPatch:    cfgSnap.AllowOpsPatch,
-			AllowShellExec:   cfgSnap.AllowShellExec,
-			AllowShellReboot: cfgSnap.AllowShellReboot,
-			HelperPath:       cfgSnap.OpsHelperPath,
-			HelperSocket:     cfgSnap.OpsHelperSocket,
-			AllowedPackages:  cfgSnap.OpsAllowedPackages,
-		})
-	}
-	view := configViewFrom(cfgSnap)
-	if rs.api != nil {
-		rs.api.UpdateConfig(view)
-	}
-	log.Printf("reloaded local ops config (patch=%v shell=%v reboot=%v audit=%v)", view.AllowOpsPatch, view.AllowShellExec, view.AllowShellReboot, view.AuditCollectEnabled)
-	return view, nil
-}
-
 func (rs *runtimeState) auditEnabled() bool {
 	rs.mu.RLock()
 	defer rs.mu.RUnlock()
@@ -368,6 +323,7 @@ func (rs *runtimeState) auditEnabled() bool {
 
 func (rs *runtimeState) applyConfig(ctx context.Context, next ConfigSyncPayload) {
 	rs.mu.Lock()
+	rs.cfg.NodeID, rs.cfg.Name = next.NodeID, next.Name
 	if next.ConfigVersion > 0 {
 		rs.cfg.ConfigVersion = next.ConfigVersion
 	}
@@ -425,7 +381,6 @@ func (rs *runtimeState) applyConfig(ctx context.Context, next ConfigSyncPayload)
 	rs.cfg.Paused = next.Paused
 	rs.updatePaused = next.UpdatePaused
 	cfgSnap := rs.cfg
-	cfgPath := rs.configPath
 	cliBase := rs.cliUpdateAPIBase
 	rs.mu.Unlock()
 
@@ -451,17 +406,10 @@ func (rs *runtimeState) applyConfig(ctx context.Context, next ConfigSyncPayload)
 		rs.runner.ApplyConfig(cfgSnap.Paused, cfgSnap.LightReportSec, cfgSnap.MaxBandwidthMB, next.ProbeSchedules)
 	}
 
-	if cfgPath != "" {
-		if err := enroll.Save(cfgPath, cfgSnap); err != nil {
-			log.Printf("save config error: %v", err)
-			if syncErr == "" {
-				syncErr = err.Error()
-			}
-		}
-	}
 	st := rs.probeSrv.Status()
 	rs.api.UpdateConfig(configViewFrom(cfgSnap))
 	rs.api.UpdateStatus(func(s *localapi.Snapshot) {
+		s.NodeID, s.Name = cfgSnap.NodeID, cfgSnap.Name
 		s.ConfigVersion = cfgSnap.ConfigVersion
 		s.ProbePort = st.BoundPort
 		s.ProbeReady = st.Ready
@@ -550,30 +498,12 @@ func Run(ctx context.Context, cfg enroll.Config, api *localapi.Server, opts Opti
 
 	probeSrv := probe.NewServer()
 	defer probeSrv.Close()
-	if err := probeSrv.Reconfigure(cfg.ProbePort, cfg.Protocols); err != nil {
-		log.Printf("initial probe server listen error: %v", err)
-	}
-	st := probeSrv.Status()
-	api.UpdateStatus(func(s *localapi.Snapshot) {
-		s.ConfigVersion = cfg.ConfigVersion
-		s.ProbePort = st.BoundPort
-		s.ProbeReady = st.Ready
-		s.TCPReady = st.TCPReady
-		s.QUICReady = st.QUICReady
-		s.QUICALPN = st.QUICALPN
-		s.QUICError = st.QUICError
-		if st.LastError != "" {
-			s.LastError = st.LastError
-		}
-	})
-
 	effectiveUpdateBase := strings.TrimSpace(opts.UpdateAPIBase)
 	if effectiveUpdateBase == "" {
 		effectiveUpdateBase = strings.TrimSpace(cfg.UpdateDownloadBase)
 	}
 	rs := &runtimeState{
 		cfg:              cfg,
-		configPath:       opts.ConfigPath,
 		cliUpdateAPIBase: strings.TrimSpace(opts.UpdateAPIBase),
 		updateWakeCh:     make(chan struct{}, 1),
 		hbWakeCh:         make(chan struct{}, 1),
@@ -590,12 +520,6 @@ func Run(ctx context.Context, cfg enroll.Config, api *localapi.Server, opts Opti
 		api: api,
 	}
 	api.UpdateConfig(configViewFrom(cfg))
-	api.SetReloadHandler(rs.reloadLocalConfig)
-	go watchReloadSignal(ctx, func() {
-		if _, err := rs.reloadLocalConfig(); err != nil {
-			log.Printf("SIGHUP reload error: %v", err)
-		}
-	})
 	rs.runner = probe.NewRunner(
 		ctx,
 		func(samples []probe.LightSample) error {
@@ -672,7 +596,6 @@ func Run(ctx context.Context, cfg enroll.Config, api *localapi.Server, opts Opti
 	}()
 
 	backoff := time.Second
-	unauthStreak := 0
 	for ctx.Err() == nil {
 		statusCode, err := rs.connectOnce(ctx, endpoint)
 		if ctx.Err() != nil {
@@ -681,7 +604,7 @@ func Run(ctx context.Context, cfg enroll.Config, api *localapi.Server, opts Opti
 		rs.setConn(nil)
 		if statusCode == http.StatusGone {
 			_ = uninstall.Run(uninstall.Options{
-				ConfigPath:  opts.ConfigPath,
+				ProbePort:   rs.probeSrv.Status().BoundPort,
 				Reason:      "credential revoked by backend (HTTP 410)",
 				IsSelf:      true,
 				InContainer: detectRuntimeMode() == "container",
@@ -689,24 +612,8 @@ func Run(ctx context.Context, cfg enroll.Config, api *localapi.Server, opts Opti
 			os.Exit(0)
 		}
 		if statusCode == http.StatusUnauthorized {
-			unauthStreak++
-			if unauthStreak >= 2 {
-				_ = uninstall.Run(uninstall.Options{
-					ConfigPath:  opts.ConfigPath,
-					Reason:      "token/credential invalid after consecutive HTTP 401 checks",
-					IsSelf:      true,
-					InContainer: detectRuntimeMode() == "container",
-				})
-				os.Exit(0)
-			}
-			select {
-			case <-ctx.Done():
-				return
-			case <-time.After(5 * time.Second):
-			}
-			continue
+			log.Print("节点凭据无效，请检查启动参数")
 		}
-		unauthStreak = 0
 		api.UpdateStatus(func(s *localapi.Snapshot) {
 			s.Connected = false
 			if err != nil {
@@ -974,7 +881,7 @@ func (rs *runtimeState) connectOnce(ctx context.Context, endpoint string) (int, 
 			ackCancel()
 			_ = conn.Close(websocket.StatusNormalClosure, "uninstalling")
 			_ = uninstall.Run(uninstall.Options{
-				ConfigPath:  rs.configPath,
+				ProbePort:   rs.probeSrv.Status().BoundPort,
 				Reason:      "remote uninstall requested by backend",
 				IsSelf:      true,
 				InContainer: detectRuntimeMode() == "container",

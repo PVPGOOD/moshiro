@@ -5,7 +5,7 @@ Go 编写的双向 TCP / TLS / QUIC 网络质量测量与节点运维项目。
 ## 主要能力
 
 - **双向测量与即时诊断**：支持 `Agent A ↔ Agent B` 双栈（IPv4 / IPv6）探测与周期任务，覆盖 TCP、TLS 与 QUIC（建连/握手耗时、RTT 分位数、拥塞窗口、丢包率与重传），以及实时流式 `ping` / `trace` / `dns` / `dot` / `doh` / `http` / `pmtu` 诊断。
-- **节点运维与遥测存储**：一次性认领令牌一键接入（Linux / Windows / OpenWrt）、WSS 长连接控制面（`permessage-deflate`）、主动/被动无残留卸载；90 天分钟级分块列式压缩遥测与 Top-K 进程历史，内置 `moshiro-backend migrate` 遗留数据一键迁移子命令。
+- **节点运维与遥测存储**：一次性认领令牌一键接入（Linux / Windows / macOS / OpenWrt）、WSS 长连接控制面（`permessage-deflate`）、主动/被动无残留卸载；90 天分钟级分块列式压缩遥测与 Top-K 进程历史，内置 `moshiro-backend migrate` 遗留数据一键迁移子命令。
 - **IP / ASN 富化**：集成 GeoLite2、Merged-IP、DB-IP City Lite、RIPE IPmap、`bgp.tools` 与 RIPEstat 多源融合查询。
 - **双端隔离与 MCP 运维**：独立访客端（`web/display/`）与管理端（`web/admin/`），Backend 支持 `-listen` / `-admin-listen` 双端口隔离监听；内置 `/api/v1/mcp` 读写运维工具与独立 API Key Scope 授权。
 - **自更新与回滚**：原生发行包与容器镜像（Docker Compose / Podman Quadlet）均支持更新检查、镜像源切换、备份与启动保护自动回滚。
@@ -16,7 +16,7 @@ Backend 前往 [Releases](https://github.com/PVPGOOD/moshiro/releases) 下载对
 
 - **Linux**：[amd64](https://github.com/PVPGOOD/moshiro/releases/latest/download/moshiro-linux-amd64.tar.gz) | [arm64](https://github.com/PVPGOOD/moshiro/releases/latest/download/moshiro-linux-arm64.tar.gz)
 - **Windows**：[amd64](https://github.com/PVPGOOD/moshiro/releases/latest/download/moshiro-windows-amd64.zip) | [arm64](https://github.com/PVPGOOD/moshiro/releases/latest/download/moshiro-windows-arm64.zip)
-- **macOS**：暂未提供预构建发行包，可使用 Go 从源码运行
+- **macOS**：[Agent 单文件部署](docs/agent.md#单文件运行)，支持 Intel 和 Apple 芯片，Backend 需自行构建
 
 解压后启动 Backend（首次启动会在运行日志打印认领码 `claim_code`，访问管理端 `/setup` 完成初始化）：
 

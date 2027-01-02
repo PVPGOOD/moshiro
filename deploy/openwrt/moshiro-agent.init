@@ -10,8 +10,8 @@ BACKEND_URL=https://your-backend.example.com
 
 start_service() {
 	procd_open_instance
-	procd_set_param command "$PROG" -backend "$BACKEND_URL"
-	procd_set_param env MOSHIRO_RUNTIME=managed MOSHIRO_ENGINE=procd
+	procd_set_param command "$PROG" -backend "$BACKEND_URL" -credential-file /etc/moshiro/agent.credential
+	procd_set_param env MOSHIRO_SUPERVISED=1 MOSHIRO_RUNTIME=managed MOSHIRO_ENGINE=procd
 	# Respawn threshold=3600s, timeout=5s, retry=5
 	procd_set_param respawn 3600 5 5
 	procd_set_param stdout 1

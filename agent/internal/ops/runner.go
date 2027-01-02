@@ -10,12 +10,10 @@ import (
 	"os/exec"
 	"runtime"
 	"strings"
-	"sync"
 	"time"
 )
 
 type Runner struct {
-	mu    sync.RWMutex
 	cfg   Config
 	audit *AuditCollector
 }
@@ -34,22 +32,7 @@ func NewRunner(cfg Config) *Runner {
 }
 
 func (r *Runner) Config() Config {
-	r.mu.RLock()
-	defer r.mu.RUnlock()
 	return r.cfg
-}
-
-// UpdateConfig hot-reloads local-only ops settings without restarting the agent.
-func (r *Runner) UpdateConfig(cfg Config) {
-	if strings.TrimSpace(cfg.HelperPath) == "" {
-		cfg.HelperPath = DefaultHelperPath
-	}
-	if strings.TrimSpace(cfg.HelperSocket) == "" {
-		cfg.HelperSocket = DefaultHelperSocket
-	}
-	r.mu.Lock()
-	r.cfg = cfg
-	r.mu.Unlock()
 }
 
 func (r *Runner) AuditCollector() *AuditCollector {
@@ -111,7 +94,7 @@ func (r *Runner) Capabilities(ctx context.Context) Capabilities {
 		}
 	case ModeDirect:
 		if !cfg.AllowOpsPatch || !cfg.AllowShellExec {
-			caps.Notes = "running as root; enable allow_ops_patch / allow_shell_exec / allow_shell_reboot in local agent config.json as needed"
+			caps.Notes = "本机启动参数控制运维权限"
 		}
 	}
 	return caps
@@ -158,7 +141,7 @@ func (r *Runner) UpgradePackages(ctx context.Context, req PkgUpgradeRequest) Pkg
 			ExecutionMode: mode,
 			DryRun:        false,
 			ExitCode:      -1,
-			Error:         "allow_ops_patch is disabled in local agent config.json",
+			Error:         "本机未启用 -allow-ops-patch",
 		}
 	}
 	if mode == ModeUnprivileged && !dryRun {

@@ -13,7 +13,7 @@ CI/CD 在推送 `v*` 标签后统一构建交付产物：
 
 - **`-listen`（默认 `8080`）**：访客端静态页（`web/display`）与公开接口；启用 `-admin-listen` 时自动拦截 `/api/v1/admin/*`、`/api/v1/agent/*` 与 `/api/v1/mcp`（返回 404）。
 - **`-admin-listen`（容器默认 `8081`）**：管理端 SPA（`web/admin`）与管理 / 鉴权 / MCP / **Agent 接入与配置下发接口（`/api/v1/agent/*`）**；可直接通过 Cloudflare Tunnel 分别将 `8080` 与 `8081` 映射到不同的访客域名与管理域名，访客入口不再暴露任何 Agent 控制面。
-- 如需覆盖管理端与 MCP 签发的 Agent 安装/接入域名，可通过环境变量 `MOSHIRO_AGENT_ORIGIN` 指定。一键安装脚本会自动区分 root / 非 root 安装目录（`/usr/local/bin` + `/etc/moshiro` 或 `~/.local/bin` + `~/.config/moshiro`）、支持 `gh.qwq.lu` 镜像兜底、静默解压、自动注册并启动 systemd 服务（用户模式尝试开启 linger），并检测 `firewalld` / `ufw` 提示放行探测端口。
+- 如需覆盖管理端与 MCP 签发的 Agent 安装/接入域名，可通过环境变量 `MOSHIRO_AGENT_ORIGIN` 指定。各平台安装目录、服务托管与重装步骤详见 [Agent 单文件运行](agent.md#单文件运行)。
 
 ## Docker Compose
 
@@ -21,7 +21,7 @@ CI/CD 在推送 `v*` 标签后统一构建交付产物：
 
 ```sh
 docker compose -f deploy/compose/compose.yaml up -d
-# 可选：同时启动 Agent
+# 可选：预先设置 MOSHIRO_CREDENTIAL，再启动 Agent
 docker compose -f deploy/compose/compose.yaml --profile agent up -d
 ```
 
@@ -39,7 +39,7 @@ systemctl --user daemon-reload
 systemctl --user start moshiro-backend.service
 ```
 
-如需运行 Agent，先编辑 `moshiro-agent.container` 中的 `-backend` 地址，再启动 `moshiro-agent.service`。
+如需运行 Agent，先将长期凭据通过标准输入交给 `podman secret create moshiro-agent-credential -`，再编辑 `moshiro-agent.container` 中的 `-backend` 地址，再启动 `moshiro-agent.service`。
 
 Quadlet 使用启用 IPv4 和 IPv6 的 Podman 网络。Agent 上报公网 IPv6 仍需要宿主机有可用的 IPv6 出站连接。升级已有部署时，复制新版单元后执行 `systemctl --user daemon-reload`，再重启已运行的 Moshiro 服务以接入新网络。
 

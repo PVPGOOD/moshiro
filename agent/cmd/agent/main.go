@@ -2,16 +2,19 @@ package main
 
 import (
 	"context"
+	"encoding/hex"
 	"encoding/json"
 	"flag"
 	"fmt"
 	"io"
 	"log"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
 	"os/signal"
 	"runtime"
+	"strings"
 	"syscall"
 	"time"
 
@@ -23,152 +26,183 @@ import (
 )
 
 func main() {
-	if len(os.Args) >= 2 {
-		if os.Args[1] == "uninstall" {
-			fs := flag.NewFlagSet("uninstall", flag.ExitOnError)
-			cfgPath := fs.String("config", defaultConfigPath(), "path to enrolled agent.json")
-			_ = fs.Parse(os.Args[2:])
-			if err := uninstall.Run(uninstall.Options{
-				ConfigPath: *cfgPath,
-				Reason:     "manual uninstall requested",
-			}); err != nil {
+	args := os.Args[1:]
+	if len(args) > 0 {
+		switch args[0] {
+		case "uninstall":
+			if len(args) != 1 {
+				log.Fatal("用法：moshiro-agent uninstall")
+			}
+			if err := uninstall.Run(uninstall.Options{Reason: "manual uninstall requested"}); err != nil {
+				log.Fatal(err)
+			}
+			return
+		case "enroll":
+			if err := exchange(args[1:], os.Stdin, os.Stdout); err != nil {
 				log.Fatal(err)
 			}
 			return
 		}
-		if isCLISubcommand(os.Args[1]) {
-			os.Exit(runCLISubcommand(os.Args[1], os.Args[2:], os.Stdout, os.Stderr))
+		if isCLISubcommand(args[0]) {
+			os.Exit(runCLISubcommand(args[0], args[1:], os.Stdout, os.Stderr))
 		}
 	}
-	showVersion := flag.Bool("version", false, "print version and exit")
-	backend := flag.String("backend", "http://127.0.0.1:8080", "backend base URL")
-	configPath := flag.String("config", "", "path to enrolled agent.json")
-	enrollToken := flag.String("enroll-token", "", "one-time enrollment token (mst_...)")
-	listen := flag.String("listen", "127.0.0.1:19401", "local loopback REST API address")
-	updateAPI := flag.String("update-api", os.Getenv("MOSHIRO_UPDATE_API"), "optional override for GitHub Releases API base URL")
+	var cfg enroll.Config
+	flag.StringVar(&cfg.BackendURL, "backend", "", "服务端 HTTP(S) 地址")
+	flag.StringVar(&cfg.Credential, "credential", "", "节点长期凭据，可能显示在进程列表中")
+	env := flag.Bool("credential-env", false, "从 MOSHIRO_CREDENTIAL 读取节点凭据")
+	file := flag.String("credential-file", "", "从受限文件读取节点凭据")
+	listen := flag.String("listen", defaultListen(), "本地 API 环回地址")
+	update := flag.String("update-api", os.Getenv("MOSHIRO_UPDATE_API"), "更新 API 地址")
+	flag.BoolVar(&cfg.AllowOpsPatch, "allow-ops-patch", false, "允许包升级")
+	flag.BoolVar(&cfg.AllowShellExec, "allow-shell-exec", false, "允许远程命令")
+	flag.BoolVar(&cfg.AllowShellReboot, "allow-shell-reboot", false, "允许受控重启")
+	flag.StringVar(&cfg.OpsHelperPath, "ops-helper-path", "", "运维辅助程序路径")
+	flag.StringVar(&cfg.OpsHelperSocket, "ops-helper-socket", "", "运维辅助程序套接字")
+	packages := flag.String("ops-allowed-packages", "", "允许升级的包名，逗号分隔")
+	cfg.AuditCollectEnabled = flag.Bool("audit-collect", true, "采集变更审计")
+	service := flag.Bool("service", false, "作为 Windows 系统服务运行")
+	userTask := flag.Bool("user-task", false, "作为 Windows 当前用户登录任务运行")
+	version := flag.Bool("version", false, "显示版本")
+	check := flag.Bool("check", false, "只检查服务端连通性")
 	flag.Parse()
-
-	if *showVersion {
+	if *version {
 		fmt.Println(buildinfo.Version)
 		return
 	}
-
-	fmt.Printf("moshiro-agent %s (%s/%s, %s)\n", buildinfo.String(), runtime.GOOS, runtime.GOARCH, runtime.Version())
-
-	// One-time enrollment mode.
-	if *enrollToken != "" {
-		if *configPath == "" {
-			*configPath = "agent.json"
+	if flag.NArg() != 0 || !validBackend(cfg.BackendURL) {
+		log.Fatal("请通过 -backend 指定有效的 HTTP(S) 服务端地址")
+	}
+	if *check {
+		if err := checkBackend(&http.Client{Timeout: 5 * time.Second}, cfg.BackendURL); err != nil {
+			log.Fatal(err)
 		}
-		client := &http.Client{Timeout: 10 * time.Second}
-		cfg, err := enroll.Run(context.Background(), client, *backend, *enrollToken, buildinfo.Version, buildinfo.Commit)
+		fmt.Println("Backend OK")
+		return
+	}
+	for _, p := range strings.Split(*packages, ",") {
+		if name := strings.TrimSpace(p); name != "" {
+			cfg.OpsAllowedPackages = append(cfg.OpsAllowedPackages, name)
+		}
+	}
+	if *service && *userTask {
+		log.Fatal("只能选择一种 Windows 托管方式")
+	}
+	if *service || *userTask {
+		if *env || *file != "" || cfg.Credential != "" {
+			log.Fatal("Windows 托管模式从注册表读取凭据")
+		}
+		var err error
+		cfg.Credential, err = serviceCredential(*userTask)
 		if err != nil {
 			log.Fatal(err)
 		}
-		if err := enroll.Save(*configPath, cfg); err != nil {
-			log.Fatal(err)
-		}
-		fmt.Printf("Enrolled node %q (id=%d), saved to %s\n", cfg.Name, cfg.NodeID, *configPath)
-		return
 	}
-
-	// Daemon mode when -config is provided.
-	if *configPath != "" {
-		cfg, err := loadConfig(*configPath)
-		if err != nil {
-			log.Fatal(err)
-		}
-		if cfg.BackendURL == "" {
-			cfg.BackendURL = *backend
-		}
-		auditOn := true
-		if cfg.AuditCollectEnabled != nil {
-			auditOn = *cfg.AuditCollectEnabled
-		}
-		api := localapi.New(localapi.Snapshot{
-			NodeID:     cfg.NodeID,
-			Name:       cfg.Name,
-			Version:    buildinfo.Version,
-			Commit:     buildinfo.Commit,
-			OS:         runtime.GOOS,
-			Arch:       runtime.GOARCH,
-			Connected:  false,
-			WorkState:  "idle",
-			ProbePort:  cfg.ProbePort,
-			ProbeReady: false,
-			Protocols:  cfg.Protocols,
-		}, localapi.ConfigView{
-			BackendURL:             cfg.BackendURL,
-			ConfigVersion:          cfg.ConfigVersion,
-			ProbePort:              cfg.ProbePort,
-			Protocols:              cfg.Protocols,
-			HeartbeatSec:           cfg.HeartbeatSec,
-			MaxBandwidthMB:         cfg.MaxBandwidthMB,
-			MaxConcurrency:         cfg.MaxConcurrency,
-			AutoUpdate:             cfg.AutoUpdate,
-			UpdateCheckIntervalMin: cfg.UpdateCheckIntervalMin,
-			UpdateChannel:          cfg.UpdateChannel,
-			UpdatePinnedVersion:    cfg.UpdatePinnedVersion,
-			UpdateDownloadBase:     cfg.UpdateDownloadBase,
-			Paused:                 cfg.Paused,
-			AllowOpsPatch:          cfg.AllowOpsPatch,
-			AllowShellExec:         cfg.AllowShellExec,
-			AllowShellReboot:       cfg.AllowShellReboot,
-			OpsHelperPath:          cfg.OpsHelperPath,
-			OpsHelperSocket:        cfg.OpsHelperSocket,
-			OpsAllowedPackages:     cfg.OpsAllowedPackages,
-			AuditCollectEnabled:    auditOn,
-		})
-
-		srv := &http.Server{Addr: *listen, Handler: api}
-		go func() {
-			if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
-				log.Printf("local api error: %v", err)
-			}
-		}()
-
-		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-		defer stop()
-		control.Run(ctx, cfg, api, control.Options{
-			ConfigPath:    *configPath,
-			UpdateAPIBase: *updateAPI,
-		})
-		shutdownCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-		defer cancel()
-		_ = srv.Shutdown(shutdownCtx)
-		return
-	}
-
-	// Simple connectivity check mode.
-	client := &http.Client{Timeout: 5 * time.Second}
-	if err := checkBackend(client, *backend); err != nil {
+	cred, err := resolveCredential(cfg.Credential, *env, *file)
+	if err != nil {
 		log.Fatal(err)
 	}
-	fmt.Println("Backend OK")
+	cfg.Credential = cred
+	if *userTask {
+		os.Setenv("MOSHIRO_SUPERVISED", "task")
+	}
+	run := func(ctx context.Context) error { return serve(ctx, cfg, *listen, *update) }
+	if *service {
+		if err := runService(run); err != nil {
+			log.Fatal(err)
+		}
+		return
+	}
+	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer cancel()
+	if err := run(ctx); err != nil {
+		log.Fatal(err)
+	}
 }
 
-func defaultConfigPath() string {
-	if os.Geteuid() == 0 {
-		return "/etc/moshiro/agent.json"
-	}
-	if home, err := os.UserHomeDir(); err == nil && home != "" {
-		return home + "/.config/moshiro/agent.json"
-	}
-	return "agent.json"
+func validBackend(raw string) bool {
+	u, err := url.Parse(raw)
+	return err == nil && (u.Scheme == "https" || u.Scheme == "http") && u.Hostname() != "" && u.User == nil && u.RawQuery == "" && u.Fragment == ""
 }
 
-func loadConfig(path string) (enroll.Config, error) {
-	data, err := os.ReadFile(path)
+func resolveCredential(raw string, env bool, file string) (string, error) {
+	if (env && file != "") || (raw != "" && (env || file != "")) {
+		return "", fmt.Errorf("只能指定一种凭据来源")
+	}
+	if env {
+		raw = os.Getenv("MOSHIRO_CREDENTIAL")
+		os.Unsetenv("MOSHIRO_CREDENTIAL")
+	}
+	if file != "" {
+		f, err := os.Open(file)
+		if err != nil {
+			return "", err
+		}
+		defer f.Close()
+		data, err := io.ReadAll(io.LimitReader(f, 1025))
+		if err != nil || len(data) > 1024 {
+			return "", fmt.Errorf("无法读取节点凭据")
+		}
+		raw = string(data)
+	}
+	raw = strings.TrimSpace(raw)
+	if !strings.HasPrefix(raw, "msa_") || len(raw) != 52 {
+		return "", fmt.Errorf("请指定有效的节点凭据")
+	}
+	if _, err := hex.DecodeString(raw[4:]); err != nil {
+		return "", fmt.Errorf("节点凭据格式错误")
+	}
+	return raw, nil
+}
+
+// 安装器从管道读取一次性令牌，标准输出仅供服务管理器接收。
+func exchange(args []string, in io.Reader, out io.Writer) error {
+	fs := flag.NewFlagSet("enroll", flag.ContinueOnError)
+	backend := fs.String("backend", "", "服务端地址")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if fs.NArg() != 0 || !validBackend(*backend) {
+		return fmt.Errorf("请指定有效的 -backend")
+	}
+	raw, err := io.ReadAll(io.LimitReader(in, 1025))
+	token := strings.TrimSpace(string(raw))
+	if err != nil || len(raw) > 1024 || !strings.HasPrefix(token, "mst_") {
+		return fmt.Errorf("需要从标准输入提供一次性认领令牌")
+	}
+	client := &http.Client{Timeout: 15 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	cfg, err := enroll.Run(context.Background(), client, *backend, token, buildinfo.Version, buildinfo.Commit)
 	if err != nil {
-		return enroll.Config{}, err
+		return err
 	}
-	var cfg enroll.Config
-	if err := json.Unmarshal(data, &cfg); err != nil {
-		return enroll.Config{}, err
+	credential, err := resolveCredential(cfg.Credential, false, "")
+	if err != nil {
+		return err
 	}
-	return cfg, nil
+	_, err = fmt.Fprintln(out, credential)
+	return err
 }
 
+func serve(ctx context.Context, cfg enroll.Config, listen, update string) error {
+	addr, err := net.ResolveTCPAddr("tcp", listen)
+	if err != nil || !addr.IP.IsLoopback() {
+		return fmt.Errorf("本地 API 必须监听环回地址")
+	}
+	ln, err := net.ListenTCP("tcp", addr)
+	if err != nil {
+		return err
+	}
+	api := localapi.New(localapi.Snapshot{Version: buildinfo.Version, OS: runtime.GOOS, Arch: runtime.GOARCH}, localapi.ConfigView{})
+	srv := &http.Server{Handler: api, ReadHeaderTimeout: 5 * time.Second}
+	defer srv.Close()
+	go func() {
+		if err := srv.Serve(ln); err != nil && err != http.ErrServerClosed {
+			log.Printf("本地接口异常: %v", err)
+		}
+	}()
+	control.Run(ctx, cfg, api, control.Options{UpdateAPIBase: update})
+	return nil
+}
 func checkBackend(client *http.Client, backend string) error {
 	endpoint, err := url.JoinPath(backend, "api", "healthz")
 	if err != nil {

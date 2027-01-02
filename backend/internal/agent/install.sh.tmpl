@@ -1,0 +1,423 @@
+#!/bin/sh
+set -eu
+umask 077
+export LC_ALL=C
+unset MOSHIRO_LISTEN
+
+# 预检、下载校验、认领、服务注册与健康检查。
+
+BACKEND="@@BACKEND@@"
+TOKEN="@@TOKEN@@"
+DOWNLOAD_BASE="${MOSHIRO_DOWNLOAD_BASE:-@@DOWNLOAD@@}"
+DOWNLOAD_BASE="${DOWNLOAD_BASE%/}"
+RELEASE_API_URL="${MOSHIRO_RELEASE_API_URL:-https://api.github.com/repos/PVPGOOD/moshiro/releases/latest}"
+GITHUB_MIRROR="${MOSHIRO_GITHUB_MIRROR:-@@MIRROR@@}"
+case "$(printf '%s' "$GITHUB_MIRROR" | tr '[:upper:]' '[:lower:]')" in
+  none|off|false|0) GITHUB_MIRROR="" ;;
+esac
+if [ -n "$GITHUB_MIRROR" ]; then
+  case "$GITHUB_MIRROR" in
+    http://*|https://*) ;;
+    *) GITHUB_MIRROR="https://${GITHUB_MIRROR}" ;;
+  esac
+  case "$GITHUB_MIRROR" in
+    */) ;;
+    *) GITHUB_MIRROR="${GITHUB_MIRROR}/" ;;
+  esac
+fi
+
+SERVICE_MODE="user"
+if [ "$(id -u)" = 0 ]; then SERVICE_MODE=system; fi
+WORK_DIR=""
+STAGE_SECRET=""
+STAGE_UNIT=""
+STAGE_BIN=""
+LAST_STAGE="preflight"
+FAIL_KIND="failed"
+FAIL_REASON=""
+REPORTED_TERMINAL=0
+
+json_escape() {
+  printf '%s' "$1" | sed 's/\\/\\\\/g; s/"/\\"/g' | tr '\n\r\t' '   '
+}
+
+report_step() {
+  step="$1"
+  prog="$2"
+  msg="$3"
+  err="${4:-}"
+  case "$step" in
+    healthy|failed|env_error|rolled_back|timeout) REPORTED_TERMINAL=1 ;;
+  esac
+  if command -v curl >/dev/null 2>&1; then
+    esc_msg="$(json_escape "$msg")"
+    esc_err="$(json_escape "$err")"
+    curl -fsS --max-time 3 -X POST "${BACKEND}/api/v1/agent/install/${TOKEN}/status" \
+      -H 'Content-Type: application/json' \
+      -d "{\"step\":\"${step}\",\"progress\":${prog},\"message\":\"${esc_msg}\",\"error\":\"${esc_err}\"}" >/dev/null 2>&1 || true
+  fi
+}
+
+fail_install() {
+  FAIL_KIND="$1"
+  FAIL_REASON="$2"
+  echo "$FAIL_REASON" >&2
+  report_step "$FAIL_KIND" 0 "$FAIL_REASON" "$FAIL_REASON"
+  exit 1
+}
+
+cleanup() {
+  rc=$?
+  if [ "$rc" -ne 0 ] && [ "$REPORTED_TERMINAL" -eq 0 ]; then
+    reason="${FAIL_REASON:-step ${LAST_STAGE} exited with code ${rc}}"
+    report_step "$FAIL_KIND" 0 "$reason" "$reason"
+  fi
+  for stage in "${STAGE_SECRET:-}" "${STAGE_UNIT:-}" "${STAGE_BIN:-}"; do
+    if [ -n "$stage" ]; then rm -f "$stage"; fi
+  done
+  if [ -n "$WORK_DIR" ] && [ -d "$WORK_DIR" ]; then
+    rm -rf "$WORK_DIR"
+  fi
+}
+trap cleanup EXIT
+
+download_file() {
+  url="$1"
+  dest="$2"
+  if curl -fsSL "$url" -o "$dest"; then
+    return 0
+  fi
+  if [ -n "$GITHUB_MIRROR" ]; then
+    case "$url" in
+      https://github.com/*|https://api.github.com/*)
+        echo "Direct download failed, retrying via mirror..."
+        curl -fsSL "${GITHUB_MIRROR}${url}" -o "$dest"
+        return $?
+        ;;
+    esac
+  fi
+  return 1
+}
+
+detect_local_version() {
+  if [ ! -x "$BIN_PATH" ] || ! "$BIN_PATH" -h 2>&1 | grep -q -- "-credential-file"; then
+    return 0
+  fi
+  ver="$("$BIN_PATH" -version 2>/dev/null | head -n 1 | tr -d '\r' || true)"
+  case "$ver" in
+    v[0-9]*)
+      printf '%s' "$ver"
+      return 0
+      ;;
+  esac
+  # Fallback for older binaries without -version flag.
+  hdr="$("$BIN_PATH" -h 2>&1 || true)"
+  printf '%s\n' "$hdr" | sed -n 's/.*moshiro-agent \(v[0-9][0-9A-Za-z._-]*\).*/\1/p' | head -n 1 || true
+}
+
+detect_latest_version() {
+  tag=""
+  api_json="$(curl -fsSL --max-time 8 "$RELEASE_API_URL" 2>/dev/null || true)"
+  if [ -z "$api_json" ] && [ -n "$GITHUB_MIRROR" ]; then
+    api_json="$(curl -fsSL --max-time 8 "${GITHUB_MIRROR}${RELEASE_API_URL}" 2>/dev/null || true)"
+  fi
+  if [ -n "$api_json" ]; then
+    tag="$(printf '%s' "$api_json" | sed -n 's/.*"tag_name"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -n 1 || true)"
+  fi
+  printf '%s' "$tag"
+}
+
+echo "Moshiro Agent installer"
+echo "[1/4] Preflight & environment check"
+LAST_STAGE="preflight"
+report_step "preflight" 10 "正在检查运行环境与依赖"
+
+OS="$(uname -s | tr '[:upper:]' '[:lower:]')"
+ARCH="$(uname -m)"
+case "$ARCH" in
+  x86_64|amd64) ARCH="amd64" ;;
+  aarch64|arm64) ARCH="arm64" ;;
+  *) fail_install "env_error" "不支持的架构: ${ARCH}" ;;
+esac
+
+for dep in curl tar awk; do
+  if ! command -v "$dep" >/dev/null 2>&1; then
+    fail_install "env_error" "缺少必要依赖: ${dep}"
+  fi
+done
+if ! command -v sha256sum >/dev/null 2>&1 && ! command -v shasum >/dev/null 2>&1; then
+  fail_install "env_error" "缺少校验工具: sha256sum 或 shasum"
+fi
+
+case "$OS" in
+  darwin)
+    MANAGER=launchd
+    LABEL=io.moshiro.agent
+    if [ "$SERVICE_MODE" = system ]; then
+      INSTALL_DIR="/Library/Application Support/Moshiro/bin"
+      UNIT="/Library/LaunchDaemons/$LABEL.plist"
+      DOMAIN=system
+    else
+      INSTALL_DIR="$HOME/Library/Application Support/Moshiro/bin"
+      UNIT="$HOME/Library/LaunchAgents/$LABEL.plist"
+      DOMAIN="gui/$(id -u)"
+    fi
+    launchctl print "$DOMAIN" >/dev/null 2>&1 || fail_install env_error "当前用户没有图形登录会话，请登录后重试或使用系统级安装"
+    ;;
+  linux)
+    if [ "$SERVICE_MODE" = system ]; then
+      INSTALL_DIR=/opt/moshiro/bin
+      SECRET=/etc/moshiro/agent.credential
+      if [ -x /sbin/openrc-run ] && command -v rc-service >/dev/null; then
+        MANAGER=openrc
+        UNIT=/etc/init.d/moshiro-agent
+      elif [ -x /sbin/procd ]; then
+        MANAGER=procd
+        INSTALL_DIR=/usr/bin
+        UNIT=/etc/init.d/moshiro-agent
+      else
+        MANAGER=systemd
+        UNIT=/etc/systemd/system/moshiro-agent.service
+        TARGET=multi-user.target
+      fi
+    else
+      INSTALL_DIR="$HOME/.local/bin"
+      SECRET="$HOME/.config/moshiro/agent.credential"
+      MANAGER=systemd
+      UNIT="$HOME/.config/systemd/user/moshiro-agent.service"
+      TARGET=default.target
+    fi
+    ;;
+  *) fail_install env_error "不支持的系统: $OS" ;;
+esac
+systemctl_agent() {
+  if [ "$SERVICE_MODE" = user ]; then systemctl --user "$@"; else systemctl "$@"; fi
+}
+if [ "$MANAGER" = systemd ]; then
+  systemctl_agent list-units --no-pager >/dev/null 2>&1 || fail_install env_error "无法访问 systemd 服务管理器"
+fi
+INSTALL_DIR="${MOSHIRO_AGENT_DIR:-$INSTALL_DIR}"
+case "$INSTALL_DIR" in /*) ;; *) fail_install env_error "请使用绝对安装路径" ;; esac
+if [ "$OS" = linux ]; then
+  case "$INSTALL_DIR:$SECRET" in *[!a-zA-Z0-9_./:-]*) fail_install env_error "Linux 安装路径包含不支持的字符" ;; esac
+fi
+BIN_PATH="$INSTALL_DIR/moshiro-agent"
+BAK_PATH="$BIN_PATH.bak"
+(umask 022; mkdir -p "$INSTALL_DIR" "$(dirname "$UNIT")") || fail_install env_error "安装目录不可写"
+if [ "$OS" = linux ]; then
+  mkdir -p "$(dirname "$SECRET")" || fail_install env_error "凭据目录不可写"
+fi
+LOCAL_VERSION="$(detect_local_version)"
+TARGET_VERSION=""
+NEED_BINARY=0
+BACKUP_CREATED=0
+
+if [ "${MOSHIRO_FORCE_DOWNLOAD:-0}" = "1" ]; then
+  NEED_BINARY=1
+else
+  if [ ! -x "$BIN_PATH" ] || ! "$BIN_PATH" -h 2>&1 | grep -q -- "-credential-file"; then
+    NEED_BINARY=1
+  else
+    TARGET_VERSION="$(detect_latest_version)"
+    if [ -n "$TARGET_VERSION" ] && [ "$LOCAL_VERSION" != "$TARGET_VERSION" ]; then
+      echo "Existing version '${LOCAL_VERSION:-unknown}' differs from target '${TARGET_VERSION}', upgrading..."
+      NEED_BINARY=1
+    else
+      echo "Existing binary ok (${LOCAL_VERSION:-unknown})"
+    fi
+  fi
+fi
+
+echo "[2/4] Binary fetch & atomic install"
+if [ "$NEED_BINARY" -eq 1 ]; then
+  LAST_STAGE="downloading"
+  report_step "downloading" 30 "正在下载与校验 ${OS}/${ARCH} 发行包"
+  ARCHIVE="moshiro-${OS}-${ARCH}.tar.gz"
+  WORK_DIR="$(mktemp -d)"
+  echo "Downloading ${ARCHIVE}..."
+  if ! download_file "${DOWNLOAD_BASE}/${ARCHIVE}" "${WORK_DIR}/${ARCHIVE}"; then
+    fail_install "failed" "下载发行包失败: ${ARCHIVE}"
+  fi
+  if ! download_file "${DOWNLOAD_BASE}/SHA256SUMS" "${WORK_DIR}/SHA256SUMS"; then
+    fail_install "failed" "下载校验文件 SHA256SUMS 失败"
+  fi
+  EXPECTED="$(awk -v name="$ARCHIVE" '$2 == name || $2 == "*" name {print $1; exit}' "${WORK_DIR}/SHA256SUMS")"
+  if [ -z "$EXPECTED" ]; then
+    fail_install "failed" "SHA256SUMS 中未找到 ${ARCHIVE} 校验项"
+  fi
+  if command -v sha256sum >/dev/null 2>&1; then
+    ACTUAL="$(sha256sum "${WORK_DIR}/${ARCHIVE}" | awk '{print $1}')"
+  else
+    ACTUAL="$(shasum -a 256 "${WORK_DIR}/${ARCHIVE}" | awk '{print $1}')"
+  fi
+  if [ "$EXPECTED" != "$ACTUAL" ]; then
+    fail_install "failed" "SHA256 校验不匹配: ${ARCHIVE}"
+  fi
+  ENTRY="$(tar -tzf "${WORK_DIR}/${ARCHIVE}" | awk '$0 == "moshiro-agent" || $0 == "./moshiro-agent" {print $0; exit}')"
+  if [ -z "$ENTRY" ]; then
+    fail_install "failed" "压缩包内未找到 moshiro-agent"
+  fi
+  LAST_STAGE="installing"
+  report_step "installing" 60 "正在备份并原子安装 moshiro-agent"
+  tar -xzf "${WORK_DIR}/${ARCHIVE}" -C "$WORK_DIR" "$ENTRY"
+  if [ -f "$BIN_PATH" ]; then
+    cp -f "$BIN_PATH" "$BAK_PATH"
+    BACKUP_CREATED=1
+  fi
+  STAGE_BIN="$(mktemp "$INSTALL_DIR/.moshiro-agent.new.XXXXXX")"
+  cp -f "${WORK_DIR}/${ENTRY}" "$STAGE_BIN"
+  chmod 0755 "$STAGE_BIN"
+  "$STAGE_BIN" -h 2>&1 | grep -q -- '-credential-file' || fail_install failed "下载的 Agent 不支持单文件启动"
+  mv -f "$STAGE_BIN" "$BIN_PATH"
+  echo "Installed ${BIN_PATH}"
+else
+  echo "Skipping download."
+fi
+
+echo "[3/4] Node enrollment"
+LAST_STAGE=enrolling
+report_step enrolling 75 "正在认领节点"
+"$BIN_PATH" -h 2>&1 | grep -q -- '-credential-file' || fail_install failed "发行包版本过旧，请使用支持单文件启动的 Agent"
+CREDENTIAL="$(printf '%s\n' "$TOKEN" | "$BIN_PATH" enroll -backend "$BACKEND")" || fail_install failed "节点认领失败"
+[ -n "$CREDENTIAL" ] || fail_install failed "未收到节点凭据"
+
+echo "[4/4] Service setup"
+LAST_STAGE=starting
+report_step starting 90 "正在启动服务"
+STAGE_UNIT="$(mktemp "$UNIT.XXXXXX")"
+UNIT_CREDENTIAL=""
+if [ "$MANAGER" = systemd ] && [ "$SERVICE_MODE" = system ] && command -v systemd-creds >/dev/null; then
+  if encrypted="$(printf '%s' "$CREDENTIAL" | systemd-creds encrypt --with-key=host --name=node - - 2>/dev/null)" && [ -n "$encrypted" ]; then
+    UNIT_CREDENTIAL="SetCredentialEncrypted=node:$(printf '%s' "$encrypted" | tr -d '[:space:]')"
+    SECRET="%d/node"
+  fi
+fi
+if [ "$OS" = linux ] && [ -z "$UNIT_CREDENTIAL" ]; then
+  STAGE_SECRET="$(mktemp "$SECRET.XXXXXX")"
+  printf '%s\n' "$CREDENTIAL" > "$STAGE_SECRET"
+  mv -f "$STAGE_SECRET" "$SECRET"
+fi
+case "$MANAGER" in
+  systemd)
+    cat > "$STAGE_UNIT" <<EOF
+[Unit]
+Description=Moshiro Agent
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+$UNIT_CREDENTIAL
+ExecStart="$BIN_PATH" -backend "$BACKEND" -credential-file "$SECRET"
+Restart=always
+RestartSec=5
+Environment=MOSHIRO_SUPERVISED=1
+UMask=0077
+
+[Install]
+WantedBy=$TARGET
+EOF
+    chmod 0644 "$STAGE_UNIT"
+    ;;
+  openrc)
+    cat > "$STAGE_UNIT" <<EOF
+#!/sbin/openrc-run
+description="Moshiro Agent"
+command="$BIN_PATH"
+command_args="-backend $BACKEND -credential-file $SECRET"
+supervisor=supervise-daemon
+respawn_delay=5
+respawn_max=0
+export MOSHIRO_SUPERVISED=1
+depend() {
+    need net
+}
+EOF
+    chmod 0755 "$STAGE_UNIT"
+    ;;
+  procd)
+    cat > "$STAGE_UNIT" <<EOF
+#!/bin/sh /etc/rc.common
+START=95
+STOP=10
+USE_PROCD=1
+start_service() {
+    procd_open_instance
+    procd_set_param command "$BIN_PATH" -backend "$BACKEND" -credential-file "$SECRET"
+    procd_set_param env MOSHIRO_SUPERVISED=1
+    procd_set_param respawn 3600 5 5
+    procd_close_instance
+}
+EOF
+    chmod 0755 "$STAGE_UNIT"
+    ;;
+  launchd)
+    XML_BIN="$(printf '%s' "$BIN_PATH" | sed 's/\&/\&amp;/g; s/</\&lt;/g; s/>/\&gt;/g')"
+    cat > "$STAGE_UNIT" <<EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0"><dict>
+  <key>Label</key><string>$LABEL</string>
+  <key>ProgramArguments</key><array>
+    <string>$XML_BIN</string>
+    <string>-backend</string><string>$BACKEND</string>
+    <string>-credential-env</string>
+  </array>
+  <key>EnvironmentVariables</key><dict>
+    <key>MOSHIRO_CREDENTIAL</key><string>$CREDENTIAL</string>
+    <key>MOSHIRO_SUPERVISED</key><string>1</string>
+  </dict>
+  <key>RunAtLoad</key><true/>
+  <key>KeepAlive</key><true/>
+  <key>ThrottleInterval</key><integer>5</integer>
+</dict></plist>
+EOF
+    plutil -lint "$STAGE_UNIT" >/dev/null
+    ;;
+esac
+unset CREDENTIAL
+mv -f "$STAGE_UNIT" "$UNIT"
+
+start_agent() {
+  case "$MANAGER" in
+    systemd)
+      systemctl_agent daemon-reload && systemctl_agent enable moshiro-agent.service >/dev/null &&
+        systemctl_agent restart moshiro-agent.service && systemctl_agent is-active --quiet moshiro-agent.service
+      ;;
+    openrc) rc-update add moshiro-agent default && rc-service moshiro-agent restart ;;
+    procd) "$UNIT" enable && "$UNIT" restart ;;
+    launchd)
+      launchctl bootout "$DOMAIN/$LABEL" 2>/dev/null || true
+      launchctl enable "$DOMAIN/$LABEL" && launchctl bootstrap "$DOMAIN" "$UNIT"
+      ;;
+  esac
+}
+verify_agent() {
+  i=0
+  while [ "$i" -lt 30 ]; do
+    if "$BIN_PATH" health -json >/dev/null 2>&1; then return 0; fi
+    sleep 1
+    i=$((i+1))
+  done
+  return 1
+}
+if ! start_agent || ! verify_agent; then
+  if [ "$BACKUP_CREATED" = 1 ] && "$BAK_PATH" -h 2>&1 | grep -q -- '-credential-file'; then
+    mv -f "$BAK_PATH" "$BIN_PATH"
+    if start_agent && verify_agent; then fail_install rolled_back "已回滚至可用的上一版程序"; fi
+  fi
+  fail_install failed "健康检查失败，请检查服务状态、控制连接和探测端口"
+fi
+if [ "$MANAGER" = systemd ] && [ "$SERVICE_MODE" = user ] && command -v loginctl >/dev/null; then
+  loginctl enable-linger "$(id -un)" >/dev/null 2>&1 || echo "如需退出登录后继续运行，请启用用户 linger"
+fi
+if [ "$BIN_PATH" = /opt/moshiro/bin/moshiro-agent ] && [ -d /usr/local/bin ]; then
+  LINK=/usr/local/bin/moshiro-agent
+  if [ ! -e "$LINK" ] && [ ! -L "$LINK" ]; then
+    ln -s "$BIN_PATH" "$LINK" || echo "未创建命令链接，请使用 $BIN_PATH"
+  fi
+fi
+report_step healthy 100 "控制连接及探测服务已就绪"
+echo "服务已启动 ($MANAGER): $BIN_PATH"
+if command -v firewall-cmd >/dev/null || command -v ufw >/dev/null; then
+  echo "请检查防火墙 (firewalld / ufw)，按需放行管理端配置的 TCP 和 UDP 探测端口"
+fi

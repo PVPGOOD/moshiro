@@ -8,7 +8,7 @@ const (
 	ModeUnprivileged = "unprivileged"
 )
 
-// Config holds local-only opt-in controls loaded from the agent config file.
+// Config holds local-only opt-in controls provided as startup flags.
 // Backend config.sync never modifies these fields.
 type Config struct {
 	AllowOpsPatch    bool

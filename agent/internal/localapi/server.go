@@ -67,8 +67,8 @@ type Server struct {
 	startedAt time.Time
 	status    Snapshot
 	config    ConfigView
-	onReload  func() (ConfigView, error)
-	mux       *http.ServeMux
+
+	mux *http.ServeMux
 }
 
 func New(status Snapshot, cfg ConfigView) *Server {
@@ -84,14 +84,8 @@ func New(status Snapshot, cfg ConfigView) *Server {
 	s.mux.HandleFunc("GET /healthz", s.handleHealthz)
 	s.mux.HandleFunc("GET /status", s.handleStatus)
 	s.mux.HandleFunc("GET /config", s.handleConfig)
-	s.mux.HandleFunc("POST /reload", s.handleReload)
-	return s
-}
 
-func (s *Server) SetReloadHandler(fn func() (ConfigView, error)) {
-	s.mu.Lock()
-	s.onReload = fn
-	s.mu.Unlock()
+	return s
 }
 
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -172,29 +166,4 @@ func (s *Server) handleConfig(w http.ResponseWriter, _ *http.Request) {
 	cfg := s.config
 	s.mu.RUnlock()
 	writeJSON(w, http.StatusOK, cfg)
-}
-
-func (s *Server) handleReload(w http.ResponseWriter, _ *http.Request) {
-	s.mu.RLock()
-	fn := s.onReload
-	s.mu.RUnlock()
-	if fn == nil {
-		writeJSON(w, http.StatusServiceUnavailable, map[string]any{
-			"status": "error",
-			"error":  "reload handler not ready",
-		})
-		return
-	}
-	cfg, err := fn()
-	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]any{
-			"status": "error",
-			"error":  err.Error(),
-		})
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]any{
-		"status": "reloaded",
-		"config": cfg,
-	})
 }

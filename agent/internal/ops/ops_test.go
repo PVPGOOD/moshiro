@@ -40,7 +40,7 @@ func TestShellAndRebootGuardrails(t *testing.T) {
 	})
 	ctx := context.Background()
 	sr := r.ExecShell(ctx, ShellExecRequest{Cmd: "echo hi"})
-	if sr.OK || !strings.Contains(sr.Error, "disabled") {
+	if sr.OK || sr.Error != "本机未启用 -allow-shell-exec" {
 		t.Fatalf("expected disabled error for shell_exec, got %+v", sr)
 	}
 	rr := r.Reboot(ctx, RebootRequest{Confirm: false})
@@ -48,11 +48,11 @@ func TestShellAndRebootGuardrails(t *testing.T) {
 		t.Fatalf("expected confirm required error, got %+v", rr)
 	}
 	rr2 := r.Reboot(ctx, RebootRequest{Confirm: true})
-	if rr2.OK || !strings.Contains(rr2.Error, "disabled") {
+	if rr2.OK || rr2.Error != "本机未启用 -allow-shell-reboot" {
 		t.Fatalf("expected disabled error for reboot, got %+v", rr2)
 	}
 	pr := r.UpgradePackages(ctx, PkgUpgradeRequest{DryRun: boolPtr(false), Packages: []string{"openssh"}})
-	if pr.OK || !strings.Contains(pr.Error, "disabled") {
+	if pr.OK || pr.Error != "本机未启用 -allow-ops-patch" {
 		t.Fatalf("expected disabled error for non-dry upgrade, got %+v", pr)
 	}
 }

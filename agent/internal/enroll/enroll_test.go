@@ -5,11 +5,11 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
-	"path/filepath"
+
 	"testing"
 )
 
-func TestRunAndSave(t *testing.T) {
+func TestRun(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost || r.URL.Path != "/api/v1/agent/enroll" {
 			http.NotFound(w, r)
@@ -40,9 +40,5 @@ func TestRunAndSave(t *testing.T) {
 	}
 	if cfg.NodeID != 7 || cfg.Credential != "msa_secret_value" || cfg.BackendURL != srv.URL {
 		t.Fatalf("unexpected config: %+v", cfg)
-	}
-	target := filepath.Join(t.TempDir(), "agent.json")
-	if err := Save(target, cfg); err != nil {
-		t.Fatalf("Save: %v", err)
 	}
 }

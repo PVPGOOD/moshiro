@@ -19,11 +19,63 @@
   irm https://<origin>/api/v1/agent/install/<short_token>.ps1 | iex
   ```
 
-安装脚本执行流程：
-1. 自动探测 `OS / arch`（Linux `amd64`/`arm64`、Windows `amd64`/`arm64`、OpenWrt 等）。
-2. 从 GitHub Release 或后端代理下载对应 `moshiro-agent` 产物并校验 SHA-256。
-3. 调用 `POST /api/v1/agent/enroll` 使用一次性令牌兑换独立长效节点凭据（`msa_<hex>`，后端仅存 SHA-256 哈希）。
-4. 写入本地配置文件（权限 `0600`），通过系统托管器（`systemd` / `launchd` / `procd` / Windows SCM）启动并开启自启。
+### 单文件运行
+
+Agent 只需要一个可执行文件。服务端通过 WSS 下发节点身份、探测端口、协议、对端授权、任务计划、上报周期和更新策略。首次收到配置后才启动探测监听，进程重启后重新同步。运行配置只驻留内存。
+
+已有长期凭据时可直接启动。命令行参数可能出现在进程列表或终端历史中，长期运行建议使用安装脚本。
+
+```sh
+moshiro-agent -backend "$BACKEND" -credential "$CREDENTIAL"
+```
+
+持有一次性令牌时，可先兑换凭据。以下命令适用于已安全设置 `BACKEND` 和 `TOKEN` 的 POSIX Shell 环境。请勿直接将兑换结果输出到终端或日志。需要反复启动时，应将凭据存入受限的服务凭据存储。
+
+```sh
+MOSHIRO_CREDENTIAL="$(printf '%s\n' "$TOKEN" | moshiro-agent enroll -backend "$BACKEND")" || exit 1
+unset TOKEN
+export MOSHIRO_CREDENTIAL
+exec moshiro-agent -backend "$BACKEND" -credential-env
+```
+
+| 参数 | 含义 |
+| --- | --- |
+| `-backend` | 管理入口地址，生产环境使用 HTTPS |
+| `-credential`、`-credential-env`、`-credential-file` | 三选一，直接传入、读取环境变量 `MOSHIRO_CREDENTIAL`、读取只含凭据的文件 |
+| `-listen` | 本地只读 API，默认 `127.0.0.1:19401`，仅允许环回地址 |
+| `-check` | 只检查服务端连通性 |
+| `-update-api` | 覆盖更新接口地址 |
+| `-audit-collect=false` | 关闭本机变更审计 |
+| `-allow-ops-patch`、`-allow-shell-exec`、`-allow-shell-reboot` | 本机运维权限，默认关闭，服务端不能通过配置同步开启 |
+| `-ops-helper-path`、`-ops-helper-socket`、`-ops-allowed-packages` | 本机辅助程序、套接字、允许升级的包名列表（逗号分隔） |
+| `-user-task` | 由 Windows 当前用户的登录任务启动 |
+| `-service` | 由 Windows 服务控制管理器启动，从受限注册表项读取凭据 |
+
+### 服务安装
+
+脚本在认领前检查托管器并校验对应架构的发行包 SHA-256。自动注册服务后等待控制连接与探测端口就绪。长效凭据用于重启后连接，认领令牌只使用一次。
+
+| 系统 | 程序目录 | 托管方式与凭据 |
+| --- | --- | --- |
+| Linux 系统级 | `/opt/moshiro/bin` | systemd 系统单元优先使用主机加密凭据，缺少支持时使用 `/etc/moshiro/agent.credential`（0600） |
+| Linux 用户级 | `~/.local/bin` | systemd 用户单元，`~/.config/moshiro/agent.credential`（0600），注销后继续运行需启用 linger |
+| OpenRC / OpenWrt | 分别为 `/opt/moshiro/bin` 和 `/usr/bin` | root 安装到 `/etc/init.d/moshiro-agent`，使用 `/etc/moshiro/agent.credential`（0600） |
+| macOS 系统级 | `/Library/Application Support/Moshiro/bin` | launchd 系统服务，`/Library/LaunchDaemons/io.moshiro.agent.plist`（0600） |
+| macOS 用户级 | `~/Library/Application Support/Moshiro/bin` | launchd 用户服务，`~/Library/LaunchAgents/io.moshiro.agent.plist`（0600），随图形会话登录启动 |
+| Windows 当前用户 | `%LOCALAPPDATA%\Programs\Moshiro\Agent` | 登录计划任务，使用当前用户的 DPAPI 加密凭据并存入 HKCU |
+| Windows 所有用户 | `%ProgramFiles%\Moshiro\Agent` | 管理员 PowerShell 安装自动启动的 `MoshiroAgent` 服务，凭据保存在仅 SYSTEM 和管理员可读的服务 Parameters 注册表项 |
+
+Linux 系统级安装会在 `/usr/local/bin` 创建命令链接，已有文件不覆盖。Linux 和 macOS 可用 `MOSHIRO_AGENT_DIR` 覆盖程序目录。macOS 如需统一放在 `/opt/moshiro/bin`，请在安装时为执行脚本的进程指定该目录并确保有写权限。
+
+Windows 安装脚本提示选择范围，直接回车或输入 `1` 安装给当前用户，输入 `2` 为所有用户安装。用户级需要登录会话，注销后停止。全局服务开机运行。无人值守时可预设 `$env:MOSHIRO_INSTALL_SCOPE = 'user'` 或 `'system'`。更换范围前先卸载旧实例，避免端口冲突。
+
+macOS 的 plist 通过环境变量提供凭据，请勿分享文件内容或完整的 launchctl 输出。当前 macOS 支持控制连接和节点探测，CPU、内存、进程等遥测及路由追踪尚未实现。
+
+### 迁移和检查
+
+先升级 Backend，再用新安装脚本重新认领，或将已有节点凭据转入新的启动参数。旧版 `-config`、`-enroll-token`、本地配置写入及热重载接口已移除。脚本不会读取或删除旧 `agent.json`，确认新服务可用后应安全清理旧凭据。变更本机权限后重启服务，服务端任务变化自动生效。
+
+使用 `moshiro-agent health`、`moshiro-agent status`、`moshiro-agent config` 检查连接、节点身份和生效配置。卸载时在原安装账户下运行对应路径的 `moshiro-agent uninstall`。
 
 ## 2. 节点状态机（后端单一真源）
 
@@ -77,7 +129,7 @@
 | Agent → Backend | `agent.hello` | 连接握手，上报版本、Commit、OS/arch、运行方式、支持协议与探测就绪状态 |
 | Agent → Backend | `agent.heartbeat` | 周期心跳，附带工作态、探测端口状态与主机遥测（含 CPU 频率） |
 | Agent → Backend | `agent.uninstalled` | 卸载前确认回执 |
-| Backend → Agent | `config.sync` / `config.ack` | 下发与回执节点配置（探测端口、采样策略、更新策略与暂停开关） |
+| Backend → Agent | `config.sync` / `config.ack` | 下发与回执节点配置（节点编号与名称、探测端口、采样策略、更新策略与暂停开关） |
 | Backend → Agent | `update.trigger` / `update.status` | 下发更新检查指令并上报更新状态机进度 |
 | Backend → Agent | `agent.uninstall` | 下发远程无残留卸载指令 |
 | Backend → Agent | `probe.trigger` | 通知发送端发起双栈 TCP / TLS / QUIC 探测 |
@@ -91,7 +143,7 @@
 连接规则：
 - 每个节点仅保留一个有效 WSS 连接，新连接建立时踢掉旧连接。
 - 断线后指数退避 + 随机抖动重连（`1s → 2s → 4s → ... → 30s`）。
-- 禁用或删除节点时立即关闭活跃连接并拒绝后续握手；卸载或收到 `410` / 连续两次 `401` 时自动执行无残留自清理退出（也支持 `moshiro-agent uninstall`）。
+- 禁用或删除节点会断开连接。收到卸载指令或 HTTP 410 时执行卸载。HTTP 401 只记录鉴权失败并退避重连。
 
 ## 5. TCP 与 QUIC 窗口测量口径
 
@@ -117,7 +169,7 @@
 ## 7. 当前模块结构
 
 - `agent/cmd/agent/`：CLI 入口（连通性检测、认领注册、守护进程、`uninstall`）。
-- `agent/internal/enroll/`：一次性认领令牌兑换与 `0600` 配置持久化。
+- `agent/internal/enroll/`：一次性令牌兑换和节点凭据验证。
 - `agent/internal/control/`：WSS 控制面连接、退避重连、配置热重载与任务分发。
 - `agent/internal/probe/`：TCP / TLS / QUIC 数据面探测与自适应采样。
 - `agent/internal/diag/`：ICMP / Ping / Trace / DNS / DoT / DoH / HTTP / PMTU 即时诊断。

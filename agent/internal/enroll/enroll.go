@@ -8,8 +8,6 @@ import (
 	"io"
 	"net/http"
 	"net/url"
-	"os"
-	"path/filepath"
 	"runtime"
 	"strings"
 )
@@ -22,7 +20,7 @@ type Request struct {
 	Commit  string `json:"commit"`
 }
 
-// Config is the persisted agent config received from POST /api/v1/agent/enroll and config.sync.
+// Config 仅用于内存中的启动参数和服务端下发的运行配置。
 type Config struct {
 	BackendURL             string   `json:"backend_url,omitempty"`
 	NodeID                 int64    `json:"node_id"`
@@ -95,27 +93,4 @@ func Run(ctx context.Context, client *http.Client, backendURL, token, version, c
 	}
 	cfg.BackendURL = base
 	return cfg, nil
-}
-
-// Save atomically writes the enrolled config with restrictive 0600 permissions.
-func Save(path string, cfg Config) error {
-	dir := filepath.Dir(path)
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return err
-	}
-	data, err := json.MarshalIndent(cfg, "", "  ")
-	if err != nil {
-		return err
-	}
-	payload := append(data, '\n')
-	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, payload, 0o600); err != nil {
-		return err
-	}
-	if err := os.Rename(tmp, path); err != nil {
-		// Windows fallback when destination exists and Rename fails on certain filesystems.
-		_ = os.Remove(tmp)
-		return os.WriteFile(path, payload, 0o600)
-	}
-	return nil
 }

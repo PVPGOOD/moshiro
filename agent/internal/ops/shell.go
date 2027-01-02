@@ -23,7 +23,7 @@ func (r *Runner) ExecShell(ctx context.Context, req ShellExecRequest) ShellExecR
 	}
 	if !cfg.AllowShellExec {
 		res.ExitCode = -1
-		res.Error = "allow_shell_exec is disabled in local agent config.json"
+		res.Error = "本机未启用 -allow-shell-exec"
 		return res
 	}
 	cmdStr := strings.TrimSpace(req.Cmd)
@@ -119,7 +119,7 @@ func (r *Runner) Reboot(ctx context.Context, req RebootRequest) RebootResult {
 		return res
 	}
 	if !cfg.AllowShellReboot {
-		res.Error = "allow_shell_reboot is disabled in local agent config.json"
+		res.Error = "本机未启用 -allow-shell-reboot"
 		return res
 	}
 	if mode == ModeSudoHelper || mode == ModeSocketHelper {

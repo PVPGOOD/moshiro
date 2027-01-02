@@ -238,13 +238,15 @@ func TestRenderInstallScriptsDownloadByPlatform(t *testing.T) {
 		`SHA256SUMS`,
 		`tar -tzf`,
 		`SERVICE_MODE="user"`,
+		`INSTALL_DIR=/opt/moshiro/bin`, `INSTALL_DIR="$HOME/.local/bin"`, `/Library/Application Support/Moshiro/bin`,
 		`.config/moshiro`,
 		`moshiro-agent.service`,
 		`MOSHIRO_SUPERVISED=1`,
 		`is-active --quiet moshiro-agent.service`,
 		`enable-linger`,
 		`firewalld`,
-		`-enroll-token "$TOKEN"`,
+		`enroll -backend "$BACKEND"`,
+		`-credential-file`, `/Library/LaunchDaemons`, `/Library/LaunchAgents`, `openrc-run`, `supervise-daemon`, `launchctl bootstrap`,
 	} {
 		if !strings.Contains(sh, want) {
 			t.Fatalf("shell script missing %q", want)
@@ -266,7 +268,9 @@ func TestRenderInstallScriptsDownloadByPlatform(t *testing.T) {
 		`moshiro-windows-$Arch.zip`,
 		`SHA256SUMS`,
 		`Get-FileHash`,
-		`-enroll-token $Token`,
+		`enroll -backend $Backend`,
+		`MOSHIRO_INSTALL_SCOPE`, `Read-Host`, `$env:LOCALAPPDATA`, `Register-ScheduledTask`, `-RunLevel Limited`, `-user-task -backend`, `DataProtectionScope]::CurrentUser`,
+		`New-Service`, `$env:ProgramFiles`, `Set-Acl`, `-service -backend`,
 	} {
 		if !strings.Contains(ps, want) {
 			t.Fatalf("powershell script missing %q", want)
@@ -609,5 +613,20 @@ func TestTaskGranularProtocolToggle(t *testing.T) {
 	got = resolveTaskProtocols(ProtocolTLSQUIC, []string{ProtocolTCP, ProtocolTLS, ProtocolQUIC}, []string{ProtocolTCP, ProtocolTLS, ProtocolQUIC})
 	if strings.Join(got, ",") != "tls,quic" {
 		t.Fatalf("resolveTaskProtocols(tls_quic) = %v", got)
+	}
+}
+
+func TestInstallScriptSafety(t *testing.T) {
+	for _, script := range []string{RenderShellScript("https://example.com", "mst_test"), RenderPowerShellScript("https://example.com", "mst_test")} {
+		for _, old := range []string{"agent.json", "-enroll-token", "@@", " -config "} {
+			if strings.Contains(script, old) {
+				t.Fatalf("unexpected installer argument %q", old)
+			}
+		}
+	}
+	for _, bad := range []string{"https://example.com/$(exit 1)", "https://example.com/\nfoo", "https://example.com/'"} {
+		if BuildInstallCommands(bad, "mst_test").ShellCmd != "" || strings.Contains(RenderShellScript(bad, "mst_test"), bad) || strings.Contains(RenderPowerShellScript(bad, "mst_test"), bad) {
+			t.Fatal("unsafe origin accepted")
+		}
 	}
 }

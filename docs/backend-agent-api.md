@@ -99,7 +99,7 @@
 | Agent → Backend | `agent.hello` | 上报 `version`、`commit`、`build_time`、`go_version`、`runtime_mode`、`os`、`arch`、`protocols`、`probe_port`、`tcp_ready`、`quic_ready`、`quic_alpn`、`public_ipv4`、`public_ipv6`、`config_applied_version` |
 | Agent → Backend | `agent.heartbeat` | 上报 `work_state`（`idle`/`probing`/`updating`/`paused`）、`probe_ready`、`tcp_ready`、`quic_ready`、`quic_alpn`、`quic_error`、`public_ipv4`、`public_ipv6`、`config_applied_version`、`last_error` 与主机遥测 |
 | Agent → Backend | `agent.uninstalled` | 远程卸载前确认回执 |
-| Backend → Agent | `config.sync` | 下发带版本号的节点配置（`config_version`、`probe_port`、`protocols`、`heartbeat_sec`、`max_bandwidth_mb`、`max_concurrency`、`auto_update`、`update_check_interval_min`、`update_channel`、`update_pinned_version`、`update_download_base`、`update_paused`、`paused` 及遥测/进程采样配置） |
+| Backend → Agent | `config.sync` | 下发节点身份与带版本号的配置（`node_id`、`name`、`config_version`、`probe_port`、`protocols`、`heartbeat_sec`、`max_bandwidth_mb`、`max_concurrency`、`auto_update`、`update_check_interval_min`、`update_channel`、`update_pinned_version`、`update_download_base`、`update_paused`、`paused` 及遥测/进程采样配置） |
 | Agent → Backend | `config.ack` | 回执已生效的 `config_version`、热重载后的 `tcp_ready`/`quic_ready`/`quic_alpn` 及可能错误 |
 | Backend → Agent | `update.trigger` | 触发单节点或批量更新检查（可选 `force` 与 `target_version`） |
 | Agent → Backend | `update.status` | 上报更新状态机（`state`、`progress`、`target_version`、`message`） |

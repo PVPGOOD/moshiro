@@ -24,20 +24,24 @@ if [[ "$mode" != "--web-only" ]]; then
   backend_ldflags="-s -w -X moshiro/internal/buildinfo.Version=$version -X moshiro/internal/buildinfo.Commit=$commit -X moshiro/internal/buildinfo.BuildTime=$build_time"
   agent_ldflags="-s -w -X moshiro-agent/internal/buildinfo.Version=$version -X moshiro-agent/internal/buildinfo.Commit=$commit -X moshiro-agent/internal/buildinfo.BuildTime=$build_time"
 
-  for target in linux/amd64 linux/arm64 windows/amd64 windows/arm64; do
+  for target in linux/amd64 linux/arm64 windows/amd64 windows/arm64 darwin/amd64 darwin/arm64; do
     os=${target%/*}
     arch=${target#*/}
     name="moshiro-$os-$arch"
     package="$staging/$name"
-    mkdir -p "$package/web"
-    cp -R web/display/dist "$package/web/display"
-    cp -R web/admin/dist "$package/web/admin"
+    mkdir -p "$package"
+    if [[ $os != darwin ]]; then
+      mkdir -p "$package/web"
+      cp -R web/display/dist "$package/web/display"
+      cp -R web/admin/dist "$package/web/admin"
+    fi
 
     extension=''
     if [[ $os == windows ]]; then
       extension='.exe'
     fi
     for component in agent backend; do
+      if [[ $os == darwin && $component == backend ]]; then continue; fi
       out="$package/moshiro-$component$extension"
       if [[ $component == agent ]]; then
         (cd agent && CGO_ENABLED=0 GOOS=$os GOARCH=$arch go build -trimpath -ldflags "$agent_ldflags" -o "$out" ./cmd/agent)
