@@ -1,11 +1,9 @@
 package asn
 
 import (
-	"compress/bzip2"
 	"context"
 	"encoding/csv"
 	"encoding/json"
-	"fmt"
 	"io"
 	"net/http"
 	"net/netip"
@@ -51,27 +49,6 @@ type ipmapCacheEntry struct {
 	expiresAt time.Time
 }
 
-type ipmapTable struct {
-	entries   map[netip.Addr]uint32
-	locations []Region
-}
-
-func (d *DB) loadIPMapFromDisk() {
-	if d.cacheDir == "" {
-		return
-	}
-	p := filepath.Join(d.cacheDir, ipmapFile)
-	if err := d.LoadIPMapFile(p); err == nil {
-		d.mu.RLock()
-		n := 0
-		if d.ipmap != nil {
-			n = len(d.ipmap.entries)
-		}
-		d.mu.RUnlock()
-		d.log.Info("loaded cached ripe ipmap database", "entries", n)
-	}
-}
-
 func (d *DB) refreshIPMapIfNeeded(ctx context.Context) {
 	if d.cacheDir == "" {
 		return
@@ -85,104 +62,21 @@ func (d *DB) refreshIPMapIfNeeded(ctx context.Context) {
 	}
 }
 
-// RefreshIPMap downloads the daily RIPE IPmap bzip2 CSV dump, atomically caches it in cacheDir, and swaps it into memory.
 func (d *DB) RefreshIPMap(ctx context.Context) error {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, ipmapDefaultURL, nil)
-	if err != nil {
-		return err
-	}
-	req.Header.Set("User-Agent", defaultHTTPUserAgent)
-	resp, err := d.client.Do(req)
-	if err != nil {
-		return err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("unexpected HTTP %d from %s", resp.StatusCode, ipmapDefaultURL)
-	}
-	if err := os.MkdirAll(d.cacheDir, 0o700); err != nil {
-		return err
-	}
-	target := filepath.Join(d.cacheDir, ipmapFile)
-	tmp := target + ".tmp"
-	f, err := os.OpenFile(tmp, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
-	if err != nil {
-		return err
-	}
-	n, copyErr := io.Copy(f, io.LimitReader(resp.Body, maxIPMapDownload))
-	closeErr := f.Close()
-	if copyErr != nil || closeErr != nil || n < 1024 {
-		_ = os.Remove(tmp)
-		if copyErr != nil {
-			return copyErr
-		}
-		if closeErr != nil {
-			return closeErr
-		}
-		return fmt.Errorf("downloaded ripe ipmap dump too small: %d bytes", n)
-	}
-	if err := d.LoadIPMapFile(tmp); err != nil {
-		_ = os.Remove(tmp)
-		return err
-	}
-	if err := os.Rename(tmp, target); err != nil {
-		_ = os.Remove(tmp)
-		return err
-	}
-	d.mu.RLock()
-	entries := 0
-	if d.ipmap != nil {
-		entries = len(d.ipmap.entries)
-	}
-	d.mu.RUnlock()
-	d.log.Info("refreshed ripe ipmap database", "bytes", n, "entries", entries)
-	return nil
+	return d.downloadIndex(ctx, true, ipmapDefaultURL, maxIPMapDownload)
 }
 
-// LoadIPMapFile parses a local bzip2-compressed RIPE IPmap CSV dump into memory.
-func (d *DB) LoadIPMapFile(path string) error {
-	f, err := os.Open(path)
-	if err != nil {
-		return err
-	}
-	defer f.Close()
-	tbl, err := parseIPMapCSV(bzip2.NewReader(f))
-	if err != nil {
-		return err
-	}
-	d.mu.Lock()
-	d.ipmap = tbl
-	d.mu.Unlock()
-	return nil
-}
-
-// LoadIPMapCSV parses raw uncompressed RIPE IPmap CSV data (useful for tests).
 func (d *DB) LoadIPMapCSV(r io.Reader) error {
-	tbl, err := parseIPMapCSV(r)
-	if err != nil {
-		return err
-	}
-	d.mu.Lock()
-	d.ipmap = tbl
-	d.mu.Unlock()
-	return nil
+	return d.buildIndex(context.Background(), true, r, "", "")
 }
 
 // RIPE IPmap CSV columns:
 // 0: cidr (/32 or /128), 1: location_id, 2: city, 3: state, 4: country_name,
 // 5: country_code_alpha2, 6: country_code_alpha3, 7: lat, 8: lon, 9: score
-func parseIPMapCSV(r io.Reader) (*ipmapTable, error) {
+func scanRegions(r io.Reader, put func(...any) error) error {
 	cr := csv.NewReader(r)
 	cr.FieldsPerRecord = -1
 	cr.ReuseRecord = true
-
-	type regionKey struct {
-		country, cc, province, city, label string
-	}
-	entries := make(map[netip.Addr]uint32, 1<<16)
-	bestScore := make(map[netip.Addr]float64, 1<<16)
-	locIdx := make(map[regionKey]uint32, 1<<13)
-	locations := make([]Region, 0, 1<<13)
 
 	for {
 		rec, err := cr.Read()
@@ -190,7 +84,7 @@ func parseIPMapCSV(r io.Reader) (*ipmapTable, error) {
 			break
 		}
 		if err != nil {
-			return nil, err
+			return err
 		}
 		if len(rec) < 6 {
 			continue
@@ -206,9 +100,6 @@ func parseIPMapCSV(r io.Reader) (*ipmapTable, error) {
 				score = s
 			}
 		}
-		if prevScore, exists := bestScore[addr]; exists && score <= prevScore {
-			continue
-		}
 		city := strings.TrimSpace(rec[2])
 		province := strings.TrimSpace(rec[3])
 		country := strings.TrimSpace(rec[4])
@@ -223,17 +114,11 @@ func parseIPMapCSV(r io.Reader) (*ipmapTable, error) {
 		if reg.Label == "" && reg.CountryCode == "" {
 			continue
 		}
-		rk := regionKey{country: country, cc: cc, province: province, city: city, label: reg.Label}
-		idx, found := locIdx[rk]
-		if !found {
-			idx = uint32(len(locations))
-			locations = append(locations, reg)
-			locIdx[rk] = idx
+		if err := put(addr.AsSlice(), score, country, cc, province, city); err != nil {
+			return err
 		}
-		entries[addr] = idx
-		bestScore[addr] = score
 	}
-	return &ipmapTable{entries: entries, locations: locations}, nil
+	return nil
 }
 
 func parseHostIP(raw string) (netip.Addr, bool) {
@@ -282,17 +167,17 @@ func (d *DB) LookupRegion(rawIP string) (Region, bool) {
 	if isNonGlobalAddr(addr) {
 		return Region{}, false
 	}
+	d.activate()
 	d.mu.RLock()
-	tbl := d.ipmap
-	d.mu.RUnlock()
-	if tbl == nil {
+	defer d.mu.RUnlock()
+	if d.ipmap == nil {
 		return Region{}, false
 	}
-	idx, ok := tbl.entries[addr]
-	if !ok || int(idx) >= len(tbl.locations) {
+	var reg Region
+	if err := d.ipmap.QueryRow("SELECT country,cc,province,city FROM regions WHERE ip=?", addr.AsSlice()).Scan(&reg.Country, &reg.CountryCode, &reg.Province, &reg.City); err != nil {
 		return Region{}, false
 	}
-	reg := tbl.locations[idx]
+	reg.Label = formatRegionLabel(reg.Country, reg.Province, reg.City)
 	reg.Source = "ripe-ipmap"
 	return reg, true
 }
@@ -600,6 +485,14 @@ func (d *DB) Close() {
 		return
 	}
 	d.mu.Lock()
+	if d.tbl != nil {
+		d.tbl.Close()
+		d.tbl = nil
+	}
+	if d.ipmap != nil {
+		d.ipmap.Close()
+		d.ipmap = nil
+	}
 	readers := []*mmdbReader{d.dbip, d.geoCity, d.geoASN, d.mergedIP}
 	d.dbip = nil
 	d.geoCity = nil

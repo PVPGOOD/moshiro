@@ -131,6 +131,7 @@ func (c *Console) Close() error {
 	if c.agentHub != nil {
 		if db := c.agentHub.ASNDB(); db != nil {
 			db.Wait()
+			db.Close()
 		}
 	}
 	if c.updater != nil {

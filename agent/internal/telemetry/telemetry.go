@@ -207,7 +207,7 @@ func NewCollector() *Collector {
 		cpuModel:       cpuModel,
 		cpuBaseMHz:     cpuBaseMHz,
 		rootDev:        resolveRootBlockDev(),
-		healthProbeSec: 60,
+		healthProbeSec: 300,
 	}
 	if s, ok := readCPUSample(); ok {
 		c.prevCPU = s

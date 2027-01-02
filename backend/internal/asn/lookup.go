@@ -2,15 +2,14 @@ package asn
 
 import (
 	"bufio"
-	"compress/gzip"
 	"context"
+	"database/sql"
 	"io"
 	"log/slog"
 	"net/http"
 	"net/netip"
 	"os"
 	"path/filepath"
-	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -31,28 +30,18 @@ type Info struct {
 	Source  string `json:"source,omitempty"`
 }
 
-type ipRange struct {
-	start   netip.Addr
-	end     netip.Addr
-	asn     string
-	country string
-	org     string
-}
-
-type table struct {
-	v4 []ipRange
-	v6 []ipRange
-}
-
 // DB holds upstream IP-to-ASN and router geolocation sources with zero hardcoded CIDR tables:
 // - iptoasn.com (daily offline BGP TSV.gz) + GeoLite2-ASN + Merged-IP ASN + RIPEstat IRR/WHOIS
 // - bgp.tools/asns.csv (daily offline operator name & network class directory: T1/Carrier/Content/Eyeball)
 // - RIPE IPmap (daily offline dump + cached online fallback) + disk-backed GeoLite2-City / Merged-IP / DB-IP City Lite.
 type DB struct {
 	mu            sync.RWMutex
-	tbl           *table
+	tbl           *sql.DB
+	refreshMu     sync.Mutex
+	demand        chan struct{}
+	lazy          sync.Once
 	asns          map[string]ASNMeta
-	ipmap         *ipmapTable
+	ipmap         *sql.DB
 	ipmapAPI      string
 	ipmapCache    map[netip.Addr]ipmapCacheEntry
 	ripeStatAPI   string
@@ -85,19 +74,35 @@ func New(cacheDir, sourceURL string, log *slog.Logger) *DB {
 	if cacheDir != "" {
 		d.ipmapAPI = ipmapAPIURLPrefix
 		d.ripeStatAPI = ripeStatWhoisPrefix
-		if err := d.LoadFile(filepath.Join(cacheDir, "ip2asn-combined.tsv.gz")); err == nil {
-			d.log.Info("loaded cached ip2asn database", "entries_v4", len(d.tbl.v4), "entries_v6", len(d.tbl.v6))
-		}
-		d.loadIPMapFromDisk()
-		d.loadDBIPFromDisk()
-		d.loadGeoLiteFromDisk()
-		d.loadMergedIPFromDisk()
-		d.loadASNCatalogFromDisk()
+		d.demand = make(chan struct{}, 1)
 	}
 	return d
 }
 
-// StartBackgroundRefresh loads from disk if needed and refreshes every interval until ctx is canceled.
+// Open previously built data only when a lookup or explicit refresh needs it.
+func (d *DB) openCached() {
+	if d.cacheDir == "" {
+		return
+	}
+	d.lazy.Do(func() {
+		d.refreshMu.Lock()
+		defer d.refreshMu.Unlock()
+		d.openExisting()
+		d.loadDBIPFromDisk()
+		d.loadGeoLiteFromDisk()
+		d.loadMergedIPFromDisk()
+		d.loadASNCatalogFromDisk()
+	})
+}
+
+func (d *DB) activate() {
+	d.openCached()
+	select {
+	case d.demand <- struct{}{}:
+	default:
+	}
+}
+
 func (d *DB) StartBackgroundRefresh(ctx context.Context, interval time.Duration) {
 	if interval <= 0 {
 		interval = DefaultRefresh
@@ -106,6 +111,12 @@ func (d *DB) StartBackgroundRefresh(ctx context.Context, interval time.Duration)
 	go func() {
 		defer d.wg.Done()
 		runAll := func() {
+			d.refreshMu.Lock()
+			defer d.refreshMu.Unlock()
+			if ctx.Err() != nil {
+				return
+			}
+			d.buildMissing(ctx)
 			if ctx.Err() == nil && d.shouldRefreshNow() {
 				if err := d.Refresh(ctx); err != nil && ctx.Err() == nil {
 					d.log.Warn("ip2asn refresh failed", "error", err)
@@ -127,15 +138,24 @@ func (d *DB) StartBackgroundRefresh(ctx context.Context, interval time.Duration)
 				d.refreshASNCatalogIfNeeded(ctx)
 			}
 		}
-		runAll()
-		ticker := time.NewTicker(interval)
-		defer ticker.Stop()
 		for {
 			select {
 			case <-ctx.Done():
 				return
-			case <-ticker.C:
-				runAll()
+			case <-d.demand:
+			}
+			runAll()
+			// Requests served during the cooldown do not queue another refresh.
+			timer := time.NewTimer(interval)
+			select {
+			case <-ctx.Done():
+				timer.Stop()
+				return
+			case <-timer.C:
+			}
+			select {
+			case <-d.demand:
+			default:
 			}
 		}
 	}()
@@ -160,85 +180,13 @@ func (d *DB) shouldRefreshNow() bool {
 	return time.Since(st.ModTime()) >= DefaultRefresh
 }
 
-// Refresh downloads the latest ip2asn-combined.tsv.gz, atomically writes it to cacheDir, and swaps it into memory.
 func (d *DB) Refresh(ctx context.Context) error {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, d.url, nil)
-	if err != nil {
-		return err
-	}
-	req.Header.Set("User-Agent", defaultHTTPUserAgent)
-	resp, err := d.client.Do(req)
-	if err != nil {
-		return err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return io.ErrUnexpectedEOF
-	}
-	data, err := io.ReadAll(io.LimitReader(resp.Body, maxDownloadBytes))
-	if err != nil {
-		return err
-	}
-	tbl, err := parseGzipTSV(strings.NewReader(string(data)))
-	if err != nil {
-		return err
-	}
-	if d.cacheDir != "" {
-		if err := os.MkdirAll(d.cacheDir, 0o700); err == nil {
-			target := filepath.Join(d.cacheDir, "ip2asn-combined.tsv.gz")
-			tmp := target + ".tmp"
-			if writeErr := os.WriteFile(tmp, data, 0o600); writeErr == nil {
-				_ = os.Rename(tmp, target)
-			}
-		}
-	}
-	d.mu.Lock()
-	d.tbl = tbl
-	d.mu.Unlock()
-	d.log.Info("refreshed ip2asn database", "bytes", len(data), "entries_v4", len(tbl.v4), "entries_v6", len(tbl.v6))
-	return nil
+	return d.downloadIndex(ctx, false, d.url, maxDownloadBytes)
 }
 
-// LoadFile loads a local gzip-compressed ip2asn TSV file into memory.
-func (d *DB) LoadFile(path string) error {
-	f, err := os.Open(path)
-	if err != nil {
-		return err
-	}
-	defer f.Close()
-	tbl, err := parseGzipTSV(f)
-	if err != nil {
-		return err
-	}
-	d.mu.Lock()
-	d.tbl = tbl
-	d.mu.Unlock()
-	return nil
-}
+func (d *DB) LoadTSV(r io.Reader) error { return d.buildIndex(context.Background(), false, r, "", "") }
 
-// LoadTSV loads raw uncompressed ip2asn TSV data (useful for tests).
-func (d *DB) LoadTSV(r io.Reader) error {
-	tbl, err := parseTSV(r)
-	if err != nil {
-		return err
-	}
-	d.mu.Lock()
-	d.tbl = tbl
-	d.mu.Unlock()
-	return nil
-}
-
-func parseGzipTSV(r io.Reader) (*table, error) {
-	gz, err := gzip.NewReader(r)
-	if err != nil {
-		return nil, err
-	}
-	defer gz.Close()
-	return parseTSV(gz)
-}
-
-func parseTSV(r io.Reader) (*table, error) {
-	tbl := &table{}
+func scanRanges(r io.Reader, put func(...any) error) error {
 	sc := bufio.NewScanner(r)
 	sc.Buffer(make([]byte, 0, 64*1024), 1024*1024)
 	for sc.Scan() {
@@ -263,25 +211,15 @@ func parseTSV(r io.Reader) (*table, error) {
 		if strings.EqualFold(org, "not routed") {
 			org = ""
 		}
-		rec := ipRange{
-			start:   start.Unmap(),
-			end:     end.Unmap(),
-			asn:     "AS" + asnNum,
-			country: country,
-			org:     org,
+		start, end = start.Unmap(), end.Unmap()
+		if start.BitLen() != end.BitLen() || start.Compare(end) > 0 {
+			continue
 		}
-		if rec.start.Is4() {
-			tbl.v4 = append(tbl.v4, rec)
-		} else {
-			tbl.v6 = append(tbl.v6, rec)
+		if err := put(start.AsSlice(), end.AsSlice(), "AS"+asnNum, country, org); err != nil {
+			return err
 		}
 	}
-	if err := sc.Err(); err != nil {
-		return nil, err
-	}
-	sort.Slice(tbl.v4, func(i, j int) bool { return tbl.v4[i].start.Compare(tbl.v4[j].start) < 0 })
-	sort.Slice(tbl.v6, func(i, j int) bool { return tbl.v6[i].start.Compare(tbl.v6[j].start) < 0 })
-	return tbl, nil
+	return sc.Err()
 }
 
 // Lookup resolves an IP using offline ASN databases: ip2asn -> GeoLite2-ASN -> Merged-IP.
@@ -297,30 +235,20 @@ func (d *DB) Lookup(rawIP string) (Info, bool) {
 	if d == nil {
 		return Info{}, false
 	}
+	d.activate()
 	d.mu.RLock()
-	tbl := d.tbl
-	d.mu.RUnlock()
-	if tbl != nil {
-		list := tbl.v4
-		if addr.Is6() {
-			list = tbl.v6
-		}
-		idx := sort.Search(len(list), func(i int) bool {
-			return list[i].start.Compare(addr) > 0
-		}) - 1
-		if idx >= 0 && idx < len(list) {
-			rec := list[idx]
-			if addr.Compare(rec.end) <= 0 {
-				return Info{
-					ASN:     rec.asn,
-					Carrier: rec.org,
-					Org:     rec.org,
-					Country: rec.country,
-					Source:  "ip2asn",
-				}, true
-			}
+	if d.tbl != nil {
+		var info Info
+		var end []byte
+		err := d.tbl.QueryRow("SELECT last,asn,country,org FROM ranges WHERE family=? AND first<=? ORDER BY first DESC LIMIT 1", addr.BitLen()/8, addr.AsSlice()).Scan(&end, &info.ASN, &info.Country, &info.Org)
+		if hi, ok := netip.AddrFromSlice(end); err == nil && ok && addr.Compare(hi) <= 0 {
+			d.mu.RUnlock()
+			info.Source = "ip2asn"
+			info.Carrier = info.Org
+			return info, true
 		}
 	}
+	d.mu.RUnlock()
 	if info, ok := d.lookupGeoASN(addr); ok {
 		return info, true
 	}

@@ -134,7 +134,7 @@ func scanNode(scanner interface{ Scan(dest ...any) error }, now time.Time) (Node
 		n.ProcTopK = 10
 	}
 	if n.HealthProbeSec < 0 {
-		n.HealthProbeSec = 60
+		n.HealthProbeSec = 300
 	}
 	n.AutoUpdate = autoUpdate != 0
 	n.UpdateCheckIntervalMin = clampUpdateInterval(n.UpdateCheckIntervalMin)
@@ -287,7 +287,7 @@ func (s *Service) CreateNode(ctx context.Context, origin string, input CreateNod
 			install_step, install_progress, install_message, install_error, install_updated_at, install_deadline_at,
 			install_report_hash, install_report_expires_at,
 			created_at, updated_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 60, 10, 60, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, 0, '等待执行安装脚本', '', ?, ?, ?, ?, ?, ?)
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 60, 10, 300, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, 0, '等待执行安装脚本', '', ?, ?, ?, ?, ?, ?)
 	`, name, strings.TrimSpace(input.Region), strings.TrimSpace(input.ProbeHost),
 		strings.TrimSpace(input.ProbeHostV4), strings.TrimSpace(input.ProbeHostV6), port, string(protocolsJSON),
 		hb, telSample, telReport, lightReport, bw, conc, autoUpdate, updInterval, updChannel, updPinned, updBase,

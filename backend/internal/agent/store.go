@@ -32,7 +32,7 @@ CREATE TABLE IF NOT EXISTS agent_nodes (
 	cpu_freq_enabled INTEGER NOT NULL DEFAULT 1,
 	proc_sample_sec INTEGER NOT NULL DEFAULT 60,
 	proc_top_k INTEGER NOT NULL DEFAULT 10,
-	health_probe_sec INTEGER NOT NULL DEFAULT 60,
+	health_probe_sec INTEGER NOT NULL DEFAULT 300,
 	max_bandwidth_mb INTEGER NOT NULL DEFAULT 100,
 	max_concurrency INTEGER NOT NULL DEFAULT 2,
 	auto_update INTEGER NOT NULL DEFAULT 1,

@@ -583,7 +583,7 @@ func migrateStore(db *sql.DB) error {
 		}
 		rows.Close()
 		if !hasCol {
-			if _, err := tx.Exec(`ALTER TABLE agent_nodes ADD COLUMN health_probe_sec INTEGER NOT NULL DEFAULT 60`); err != nil {
+			if _, err := tx.Exec(`ALTER TABLE agent_nodes ADD COLUMN health_probe_sec INTEGER NOT NULL DEFAULT 300`); err != nil {
 				return err
 			}
 		}

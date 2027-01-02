@@ -67,7 +67,15 @@ func (d *DB) RefreshSource(ctx context.Context, code string) (map[string]string,
 	if d == nil {
 		return nil, errors.New("asn database unavailable")
 	}
+	d.openCached()
+	if !d.refreshMu.TryLock() {
+		return nil, errors.New("IP cache busy")
+	}
+	defer d.refreshMu.Unlock()
 	runOne := func(c string) error {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
 		switch c {
 		case "ip2asn":
 			return d.Refresh(ctx)
@@ -115,6 +123,10 @@ func (d *DB) RemoveSourceFile(code string) error {
 	if d == nil || d.cacheDir == "" {
 		return errors.New("asn database unavailable")
 	}
+	if !d.refreshMu.TryLock() {
+		return errors.New("IP cache busy")
+	}
+	defer d.refreshMu.Unlock()
 	var fileName string
 	for _, s := range managedSources {
 		if s.Code == code {
@@ -129,11 +141,17 @@ func (d *DB) RemoveSourceFile(code string) error {
 	var toClose *mmdbReader
 	switch code {
 	case "ip2asn":
-		d.tbl = nil
+		if d.tbl != nil {
+			d.tbl.Close()
+			d.tbl = nil
+		}
 	case "bgp_asns":
 		d.asns = nil
 	case "ripe_ipmap":
-		d.ipmap = nil
+		if d.ipmap != nil {
+			d.ipmap.Close()
+			d.ipmap = nil
+		}
 	case "dbip":
 		toClose, d.dbip = d.dbip, nil
 	case "geolite_city":
@@ -146,6 +164,11 @@ func (d *DB) RemoveSourceFile(code string) error {
 	d.mu.Unlock()
 	if toClose != nil {
 		toClose.close()
+	}
+	if code == "ip2asn" || code == "ripe_ipmap" {
+		if err := os.Remove(filepath.Join(d.cacheDir, fileName+".sqlite")); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
 	}
 	err := os.Remove(filepath.Join(d.cacheDir, fileName))
 	if errors.Is(err, os.ErrNotExist) {

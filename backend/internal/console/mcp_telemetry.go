@@ -988,7 +988,7 @@ func (c *Console) registerMCPTelemetryTools(srv *mcp.Server) {
 				"cpu_freq_enabled":     map[string]any{"type": "boolean", "description": "是否采集 CPU 频率 MHz"},
 				"proc_sample_sec":      map[string]any{"type": "number", "description": "进程快照周期秒（0 禁用，建议 60）"},
 				"proc_top_k":           map[string]any{"type": "number", "description": "每快照保留 Top-K 进程数（1-50）"},
-				"health_probe_sec":     map[string]any{"type": "number", "description": "超售与读写/内存延迟微基准周期秒（0 禁用，30-3600，建议 60）"},
+				"health_probe_sec":     map[string]any{"type": "number", "description": "超售与读写/内存延迟微基准周期秒（0 禁用，30-3600，建议 300）"},
 			}),
 			Call: func(ctx context.Context, key apikey.Key, args map[string]any) (any, error) {
 				nodeID, nodeName, err := c.resolveNodeID(ctx, args)

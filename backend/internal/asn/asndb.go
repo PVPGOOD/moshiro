@@ -181,6 +181,7 @@ func (d *DB) LookupASNMeta(rawASN string) (ASNMeta, bool) {
 	if asn == "" {
 		return ASNMeta{}, false
 	}
+	d.activate()
 	d.mu.RLock()
 	meta, ok := d.asns[asn]
 	d.mu.RUnlock()
