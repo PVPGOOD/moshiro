@@ -2,7 +2,9 @@ package agent
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
+	"log/slog"
 	"strings"
 	"time"
 
@@ -187,6 +189,7 @@ func (s *Service) RecordHeartbeatPayload(ctx context.Context, id int64, p Heartb
 	quicReady := p.QUICReady
 	pubV4 := sanitizePublicIP(p.PublicIPv4, false)
 	pubV6 := sanitizePublicIP(p.PublicIPv6, true)
+	var telemetryJSON any
 	if p.Telemetry != nil {
 		if pubV4 == "" {
 			pubV4 = sanitizePublicIP(p.Telemetry.PublicIPv4, false)
@@ -204,8 +207,8 @@ func (s *Service) RecordHeartbeatPayload(ctx context.Context, id int64, p Heartb
 		}
 		if len(p.TelemetryBatch) > 0 {
 			batch := p.TelemetryBatch
-			if len(batch) > 10 {
-				batch = batch[len(batch)-10:]
+			if len(batch) > 60 {
+				batch = batch[len(batch)-60:]
 			}
 			if s.metrics != nil {
 				samples := make([]metrics.TelemetrySample, 0, len(batch))
@@ -302,9 +305,13 @@ func (s *Service) RecordHeartbeatPayload(ctx context.Context, id int64, p Heartb
 						healthRaw = append(healthRaw, hs)
 					}
 				}
-				_ = s.metrics.RecordTelemetryBatch(ctx, samples)
+				if err := s.metrics.RecordTelemetryBatch(ctx, samples); err != nil {
+					slog.Error("遥测批次写入失败", "node_id", id, "err", err)
+				}
 				if len(healthRaw) > 0 {
-					_ = s.metrics.RecordHealthRawBatch(ctx, healthRaw)
+					if err := s.metrics.RecordHealthRawBatch(ctx, healthRaw); err != nil {
+						slog.Error("健康指标批次写入失败", "node_id", id, "err", err)
+					}
 				}
 				var hostRxSum, hostTxSum int64
 				for _, tk := range batch {
@@ -312,7 +319,7 @@ func (s *Service) RecordHeartbeatPayload(ctx context.Context, id int64, p Heartb
 					hostTxSum += int64(tk.NetTxBytesPerSec)
 				}
 				if hostRxSum > 0 || hostTxSum > 0 {
-					_ = s.metrics.RecordTrafficDelta(ctx, metrics.TrafficDelta{
+					s.metrics.BufferTraffic(metrics.TrafficDelta{
 						NodeID:      id,
 						TS:          time.Now().UTC().Unix(),
 						HostRxDelta: hostRxSum,
@@ -320,7 +327,7 @@ func (s *Service) RecordHeartbeatPayload(ctx context.Context, id int64, p Heartb
 					})
 				}
 			}
-			p.Telemetry.RecentTicks = batch
+			p.Telemetry.RecentTicks = batch[max(0, len(batch)-10):]
 		} else if s.metrics != nil {
 			_ = s.metrics.RecordTelemetry(ctx, metrics.TelemetrySample{
 				NodeID:           id,
@@ -349,38 +356,26 @@ func (s *Service) RecordHeartbeatPayload(ctx context.Context, id int64, p Heartb
 			}
 		}
 		if b, err := json.Marshal(p.Telemetry); err == nil {
-			_, err = s.db.ExecContext(ctx, `
-				UPDATE agent_nodes SET
-					work_state = ?, probe_ready = ?, tcp_ready = ?, quic_ready = ?,
-					quic_alpn = CASE WHEN ? <> '' THEN ? ELSE quic_alpn END,
-					quic_error = ?,
-					public_ipv4 = CASE WHEN ? <> '' THEN ? ELSE public_ipv4 END,
-					public_ipv6 = CASE WHEN ? <> '' THEN ? ELSE public_ipv6 END,
-					config_applied_version = CASE WHEN ? > config_applied_version THEN ? ELSE config_applied_version END,
-					telemetry_json = ?, last_heartbeat_at = ?, last_error = ?, updated_at = ?
-				WHERE id = ?
-			`, ws, boolToInt(p.ProbeReady), boolToInt(tcpReady), boolToInt(quicReady),
-				strings.TrimSpace(p.QUICALPN), strings.TrimSpace(p.QUICALPN), strings.TrimSpace(p.QUICError),
-				pubV4, pubV4, pubV6, pubV6, p.ConfigAppliedVersion, p.ConfigAppliedVersion,
-				string(b), nowStr, strings.TrimSpace(p.LastError), nowStr, id)
-			return err
+			telemetryJSON = string(b)
 		}
 	}
-	_, err := s.db.ExecContext(ctx, `
-		UPDATE agent_nodes SET
+	return s.writes.Do(ctx, func(ctx context.Context, tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, `
+ UPDATE agent_nodes SET
 			work_state = ?, probe_ready = ?, tcp_ready = ?, quic_ready = ?,
 			quic_alpn = CASE WHEN ? <> '' THEN ? ELSE quic_alpn END,
 			quic_error = ?,
 			public_ipv4 = CASE WHEN ? <> '' THEN ? ELSE public_ipv4 END,
 			public_ipv6 = CASE WHEN ? <> '' THEN ? ELSE public_ipv6 END,
 			config_applied_version = CASE WHEN ? > config_applied_version THEN ? ELSE config_applied_version END,
-			last_heartbeat_at = ?, last_error = ?, updated_at = ?
+			telemetry_json = COALESCE(?,telemetry_json), last_heartbeat_at = ?, last_error = ?, updated_at = ?
 		WHERE id = ?
 	`, ws, boolToInt(p.ProbeReady), boolToInt(tcpReady), boolToInt(quicReady),
-		strings.TrimSpace(p.QUICALPN), strings.TrimSpace(p.QUICALPN), strings.TrimSpace(p.QUICError),
-		pubV4, pubV4, pubV6, pubV6, p.ConfigAppliedVersion, p.ConfigAppliedVersion,
-		nowStr, strings.TrimSpace(p.LastError), nowStr, id)
-	return err
+			strings.TrimSpace(p.QUICALPN), strings.TrimSpace(p.QUICALPN), strings.TrimSpace(p.QUICError),
+			pubV4, pubV4, pubV6, pubV6, p.ConfigAppliedVersion, p.ConfigAppliedVersion,
+			telemetryJSON, nowStr, strings.TrimSpace(p.LastError), nowStr, id)
+		return err
+	})
 }
 
 func (s *Service) RecordConfigAck(ctx context.Context, id int64, p ConfigAckPayload) error {

@@ -2,6 +2,7 @@ package metrics
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 	"time"
 )
@@ -109,28 +110,23 @@ func (s *Store) RecordTelemetryBatch(ctx context.Context, samples []TelemetrySam
 		return nil
 	}
 
-	txDB, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	rawStmt, err := txDB.PrepareContext(ctx, `
+	return s.writes.Do(ctx, func(ctx context.Context, txDB *sql.Tx) error {
+		rawStmt, err := txDB.PrepareContext(ctx, `
 		INSERT OR REPLACE INTO node_telemetry_raw (
 			node_id, ts, cpu, cpu_user, cpu_sys, cpu_softirq, cpu_iowait, cpu_steal, cpu_freq, mem, disk, proc, net_rx, net_tx
 		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 	`)
-	if err != nil {
-		_ = txDB.Rollback()
-		return err
-	}
-	defer rawStmt.Close()
-	for _, sm := range validRaw {
-		if _, err := rawStmt.ExecContext(ctx, sm.NodeID, sm.TS, sm.CPUPercent, sm.CPUUserPct, sm.CPUSysPct, sm.CPUSoftIRQPct, sm.CPUIOWaitPct, sm.CPUStealPct, sm.CPUFreqMHz, sm.MemPercent, sm.DiskPercent, sm.ProcessCount, float64(sm.NetRxBytesPerSec), float64(sm.NetTxBytesPerSec)); err != nil {
-			_ = txDB.Rollback()
+		if err != nil {
 			return err
 		}
-	}
+		defer rawStmt.Close()
+		for _, sm := range validRaw {
+			if _, err := rawStmt.ExecContext(ctx, sm.NodeID, sm.TS, sm.CPUPercent, sm.CPUUserPct, sm.CPUSysPct, sm.CPUSoftIRQPct, sm.CPUIOWaitPct, sm.CPUStealPct, sm.CPUFreqMHz, sm.MemPercent, sm.DiskPercent, sm.ProcessCount, float64(sm.NetRxBytesPerSec), float64(sm.NetTxBytesPerSec)); err != nil {
+				return err
+			}
+		}
 
-	const rollupSQL = `
+		const rollupSQL = `
 		INSERT INTO %s (
 			node_id, bucket_ts, sample_count,
 			cpu_sum, cpu_min, cpu_max,
@@ -161,36 +157,35 @@ func (s *Store) RecordTelemetryBatch(ctx context.Context, samples []TelemetrySam
 			net_tx_sum = net_tx_sum + excluded.net_tx_sum,
 			net_tx_max = MAX(net_tx_max, excluded.net_tx_max)
 	`
-	flushRollup := func(table string, data map[aggKey]*telemetryAcc) error {
-		stmt, err := txDB.PrepareContext(ctx, fmt.Sprintf(rollupSQL, table))
-		if err != nil {
-			return err
-		}
-		defer stmt.Close()
-		for k, a := range data {
-			if _, err := stmt.ExecContext(ctx,
-				k.nodeID, k.bucket, a.count,
-				a.cpuSum, a.cpuMin, a.cpuMax,
-				a.freqSum, a.freqMin, a.freqMax,
-				a.memSum, a.memMin, a.memMax,
-				a.diskSum, a.diskMin, a.diskMax,
-				a.procSum, a.procMax,
-				a.rxSum, a.rxMax, a.txSum, a.txMax,
-			); err != nil {
+		flushRollup := func(table string, data map[aggKey]*telemetryAcc) error {
+			stmt, err := txDB.PrepareContext(ctx, fmt.Sprintf(rollupSQL, table))
+			if err != nil {
 				return err
 			}
+			defer stmt.Close()
+			for k, a := range data {
+				if _, err := stmt.ExecContext(ctx,
+					k.nodeID, k.bucket, a.count,
+					a.cpuSum, a.cpuMin, a.cpuMax,
+					a.freqSum, a.freqMin, a.freqMax,
+					a.memSum, a.memMin, a.memMax,
+					a.diskSum, a.diskMin, a.diskMax,
+					a.procSum, a.procMax,
+					a.rxSum, a.rxMax, a.txSum, a.txMax,
+				); err != nil {
+					return err
+				}
+			}
+			return nil
+		}
+		if err := flushRollup("node_telemetry_minutely", minAgg); err != nil {
+			return err
+		}
+		if err := flushRollup("node_telemetry_hourly", hourAgg); err != nil {
+			return err
 		}
 		return nil
-	}
-	if err := flushRollup("node_telemetry_minutely", minAgg); err != nil {
-		_ = txDB.Rollback()
-		return err
-	}
-	if err := flushRollup("node_telemetry_hourly", hourAgg); err != nil {
-		_ = txDB.Rollback()
-		return err
-	}
-	return txDB.Commit()
+	})
 }
 
 type telemetryAcc struct {

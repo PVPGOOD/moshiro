@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"math"
 	"sort"
@@ -300,7 +301,8 @@ func (s *Service) RecordProbeReport(ctx context.Context, agentID int64, r ProbeR
 	}
 	now := time.Now().UTC()
 	nowStr := now.Format(time.RFC3339)
-	_, err := s.db.ExecContext(ctx, `
+	err := s.writes.Do(ctx, func(ctx context.Context, tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, `
 		INSERT OR IGNORE INTO agent_probe_results (
 			attempt_id, task_id, source_agent_id, target_agent_id, agent_id,
 			protocol, ip_family, remote_ip, alpn, direction, success, http_status, error_kind, error,
@@ -312,15 +314,17 @@ func (s *Service) RecordProbeReport(ctx context.Context, agentID int64, r ProbeR
 			transport_meta_json, created_at
 		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 	`, attemptID, r.TaskID, r.SourceAgentID, r.TargetAgentID, agentID,
-		proto, ipFamily, strings.TrimSpace(r.RemoteIP), strings.TrimSpace(r.ALPN), dir, okInt, r.HTTPStatus, errKind, strings.TrimSpace(r.Error),
-		r.ConnectMS, r.TLSMS, r.TTFBMS, r.TotalMS,
-		r.RTTMS, r.MinRTTMS, r.RTTP50MS, r.RTTP95MS, r.RTTP99MS, r.RTTMaxMS,
-		r.RTTVarMS, r.RTTJitterMS, tailRatio, samplesJSON,
-		r.ThroughputMbps, r.BytesSent, r.BytesReceived,
-		r.CwndBytes, r.MaxCwndBytes, r.InFlightBytes, r.LossRate, r.Retransmits,
-		metaJSON, nowStr)
+			proto, ipFamily, strings.TrimSpace(r.RemoteIP), strings.TrimSpace(r.ALPN), dir, okInt, r.HTTPStatus, errKind, strings.TrimSpace(r.Error),
+			r.ConnectMS, r.TLSMS, r.TTFBMS, r.TotalMS,
+			r.RTTMS, r.MinRTTMS, r.RTTP50MS, r.RTTP95MS, r.RTTP99MS, r.RTTMaxMS,
+			r.RTTVarMS, r.RTTJitterMS, tailRatio, samplesJSON,
+			r.ThroughputMbps, r.BytesSent, r.BytesReceived,
+			r.CwndBytes, r.MaxCwndBytes, r.InFlightBytes, r.LossRate, r.Retransmits,
+			metaJSON, nowStr)
+		return err
+	})
 	if err == nil && s.metrics != nil {
-		_ = s.metrics.RecordProbe(ctx, metrics.ProbeSample{
+		err = s.metrics.RecordProbe(ctx, metrics.ProbeSample{
 			AttemptID:      attemptID,
 			TaskID:         r.TaskID,
 			Protocol:       proto,

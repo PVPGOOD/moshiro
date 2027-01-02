@@ -23,7 +23,7 @@ func computeNodeState(n *Node, enrolled bool, now time.Time) {
 		n.State = StateOffline
 	default:
 		t, err := time.Parse(time.RFC3339, n.LastHeartbeatAt)
-		if err != nil || now.Sub(t) > offlineThreshold {
+		if err != nil || now.Sub(t) > max(offlineThreshold, 2*time.Duration(n.TelemetryReportSec)*time.Second) {
 			n.State = StateOffline
 		} else if n.LastError != "" || !n.ProbeReady {
 			n.State = StateDegraded
@@ -328,10 +328,10 @@ func (s *Service) GetNodeByName(ctx context.Context, name string) (Node, error) 
 	return n, err
 }
 
-func (s *Service) ListNodes(ctx context.Context) (NodeListView, error) {
+func (s *Service) listNodeRows(ctx context.Context) ([]Node, error) {
 	rows, err := s.db.QueryContext(ctx, `SELECT `+selectNodeCols+` FROM agent_nodes ORDER BY id DESC`)
 	if err != nil {
-		return NodeListView{}, err
+		return nil, err
 	}
 	defer rows.Close()
 	now := time.Now().UTC()
@@ -339,9 +339,17 @@ func (s *Service) ListNodes(ctx context.Context) (NodeListView, error) {
 	for rows.Next() {
 		n, err := scanNode(rows, now)
 		if err != nil {
-			return NodeListView{}, err
+			return nil, err
 		}
 		items = append(items, n)
+	}
+	return items, rows.Err()
+}
+
+func (s *Service) ListNodes(ctx context.Context) (NodeListView, error) {
+	items, err := s.listNodeRows(ctx)
+	if err != nil {
+		return NodeListView{}, err
 	}
 	defaults, _ := s.GetDisplayConfig(ctx)
 	quicSummaries := s.recentQUICSummaries(ctx)

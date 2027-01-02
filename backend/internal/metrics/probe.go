@@ -2,6 +2,7 @@ package metrics
 
 import (
 	"context"
+	"database/sql"
 	"sort"
 	"strings"
 	"time"
@@ -111,7 +112,8 @@ func (s *Store) RecordProbe(ctx context.Context, sample ProbeSample) error {
 	if ipFamily == "" {
 		ipFamily = "ipv4"
 	}
-	_, err := s.db.ExecContext(ctx, `
+	return s.writes.Do(ctx, func(ctx context.Context, tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, `
 		INSERT INTO probe_history (
 			attempt_id, task_id, protocol, ip_family, direction,
 			success, http_status, error_kind,
@@ -122,11 +124,12 @@ func (s *Store) RecordProbe(ctx context.Context, sample ProbeSample) error {
 		ON CONFLICT(attempt_id, protocol, ip_family, direction) DO UPDATE SET
 			rtt_jitter_ms = CASE WHEN excluded.rtt_jitter_ms > 0 THEN excluded.rtt_jitter_ms ELSE probe_history.rtt_jitter_ms END
 	`, sample.AttemptID, sample.TaskID, sample.Protocol, ipFamily, sample.Direction,
-		okInt, sample.HTTPStatus, sample.ErrorKind,
-		sample.ConnectMS, sample.TLSMS, sample.TTFBMS,
-		sample.RTTP50MS, sample.RTTP95MS, sample.RTTP99MS, sample.RTTMaxMS, sample.RTTJitterMS, sample.TailRatio,
-		sample.ThroughputMbps, sample.LossRate, sample.Retransmits, ts)
-	return err
+			okInt, sample.HTTPStatus, sample.ErrorKind,
+			sample.ConnectMS, sample.TLSMS, sample.TTFBMS,
+			sample.RTTP50MS, sample.RTTP95MS, sample.RTTP99MS, sample.RTTMaxMS, sample.RTTJitterMS, sample.TailRatio,
+			sample.ThroughputMbps, sample.LossRate, sample.Retransmits, ts)
+		return err
+	})
 }
 
 func (s *Store) QueryProbeSeries(ctx context.Context, taskID, fromTS, toTS int64, direction, ipFamily string) ([]ProbeBucket, []ProbeScatter, error) {

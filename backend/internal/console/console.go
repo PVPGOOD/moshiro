@@ -182,7 +182,7 @@ func (c *Console) wireTrafficAccounting() {
 		if reqBytes == 0 && respBytes == 0 {
 			return
 		}
-		_ = ms.RecordTrafficDelta(context.Background(), metrics.TrafficDelta{
+		ms.BufferTraffic(metrics.TrafficDelta{
 			NodeID: 0,
 			TS:     ts,
 			HTTPRx: reqBytes,

@@ -2,6 +2,7 @@ package metrics
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 	"math"
 	"sort"
@@ -206,7 +207,8 @@ func (s *Store) RecordHealthSample(ctx context.Context, sample HealthSample) err
 		sample.OversellScore = ev.Score
 		sample.OversellLevel = ev.Level
 	}
-	_, err := s.db.ExecContext(ctx, `
+	return s.writes.Do(ctx, func(ctx context.Context, tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, `
 		INSERT INTO node_health_samples (
 			node_id, ts,
 			cpu_steal_pct, cpu_iowait_pct, cpu_sched_jitter_us, cpu_sched_p99_us,
@@ -241,15 +243,16 @@ func (s *Store) RecordHealthSample(ctx context.Context, sample HealthSample) err
 			oversell_score = excluded.oversell_score,
 			oversell_level = excluded.oversell_level
 	`,
-		sample.NodeID, bucketTS,
-		sample.CPUStealPct, sample.CPUIOWaitPct, sample.CPUSchedJitter, sample.CPUSchedP99,
-		sample.PSICPUSome10, sample.PSIMemSome10, sample.PSIMemFull10, sample.PSIIOSome10, sample.PSIIOFull10,
-		sample.MemLatNS, sample.MemSwapPct, sample.MemPgMajFaultPS,
-		sample.DiskReadBps, sample.DiskWriteBps, sample.DiskReadIOPS, sample.DiskWriteIOPS,
-		sample.DiskAwaitMS, sample.DiskUtilPct, sample.DiskReadLatMS, sample.DiskWriteLatMS, sample.DiskFsyncMS,
-		sample.OversellScore, sample.OversellLevel,
-	)
-	return err
+			sample.NodeID, bucketTS,
+			sample.CPUStealPct, sample.CPUIOWaitPct, sample.CPUSchedJitter, sample.CPUSchedP99,
+			sample.PSICPUSome10, sample.PSIMemSome10, sample.PSIMemFull10, sample.PSIIOSome10, sample.PSIIOFull10,
+			sample.MemLatNS, sample.MemSwapPct, sample.MemPgMajFaultPS,
+			sample.DiskReadBps, sample.DiskWriteBps, sample.DiskReadIOPS, sample.DiskWriteIOPS,
+			sample.DiskAwaitMS, sample.DiskUtilPct, sample.DiskReadLatMS, sample.DiskWriteLatMS, sample.DiskFsyncMS,
+			sample.OversellScore, sample.OversellLevel,
+		)
+		return err
+	})
 }
 
 // RecordHealthRawBatch persists per-second host health samples into node_health_raw (short retention, zero minute truncation).
@@ -257,11 +260,8 @@ func (s *Store) RecordHealthRawBatch(ctx context.Context, samples []HealthSample
 	if s == nil || len(samples) == 0 {
 		return nil
 	}
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	stmt, err := tx.PrepareContext(ctx, `
+	return s.writes.Do(ctx, func(ctx context.Context, tx *sql.Tx) error {
+		stmt, err := tx.PrepareContext(ctx, `
 		INSERT INTO node_health_raw (
 			node_id, ts,
 			cpu_steal_pct, cpu_iowait_pct, cpu_sched_jitter_us, cpu_sched_p99_us,
@@ -296,34 +296,33 @@ func (s *Store) RecordHealthRawBatch(ctx context.Context, samples []HealthSample
 			oversell_score = excluded.oversell_score,
 			oversell_level = excluded.oversell_level
 	`)
-	if err != nil {
-		_ = tx.Rollback()
-		return err
-	}
-	defer stmt.Close()
-	for _, sample := range samples {
-		if sample.NodeID <= 0 || sample.TS <= 0 {
-			continue
-		}
-		if sample.OversellLevel == "" {
-			ev := EvaluateOversell(sample)
-			sample.OversellScore = ev.Score
-			sample.OversellLevel = ev.Level
-		}
-		if _, err := stmt.ExecContext(ctx,
-			sample.NodeID, sample.TS,
-			sample.CPUStealPct, sample.CPUIOWaitPct, sample.CPUSchedJitter, sample.CPUSchedP99,
-			sample.PSICPUSome10, sample.PSIMemSome10, sample.PSIMemFull10, sample.PSIIOSome10, sample.PSIIOFull10,
-			sample.MemLatNS, sample.MemSwapPct, sample.MemPgMajFaultPS,
-			sample.DiskReadBps, sample.DiskWriteBps, sample.DiskReadIOPS, sample.DiskWriteIOPS,
-			sample.DiskAwaitMS, sample.DiskUtilPct, sample.DiskReadLatMS, sample.DiskWriteLatMS, sample.DiskFsyncMS,
-			sample.OversellScore, sample.OversellLevel,
-		); err != nil {
-			_ = tx.Rollback()
+		if err != nil {
 			return err
 		}
-	}
-	return tx.Commit()
+		defer stmt.Close()
+		for _, sample := range samples {
+			if sample.NodeID <= 0 || sample.TS <= 0 {
+				continue
+			}
+			if sample.OversellLevel == "" {
+				ev := EvaluateOversell(sample)
+				sample.OversellScore = ev.Score
+				sample.OversellLevel = ev.Level
+			}
+			if _, err := stmt.ExecContext(ctx,
+				sample.NodeID, sample.TS,
+				sample.CPUStealPct, sample.CPUIOWaitPct, sample.CPUSchedJitter, sample.CPUSchedP99,
+				sample.PSICPUSome10, sample.PSIMemSome10, sample.PSIMemFull10, sample.PSIIOSome10, sample.PSIIOFull10,
+				sample.MemLatNS, sample.MemSwapPct, sample.MemPgMajFaultPS,
+				sample.DiskReadBps, sample.DiskWriteBps, sample.DiskReadIOPS, sample.DiskWriteIOPS,
+				sample.DiskAwaitMS, sample.DiskUtilPct, sample.DiskReadLatMS, sample.DiskWriteLatMS, sample.DiskFsyncMS,
+				sample.OversellScore, sample.OversellLevel,
+			); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
 }
 
 // QueryHealthHistoryAdaptive returns 1s/3s raw health points when stepSec < 60 and node_health_raw

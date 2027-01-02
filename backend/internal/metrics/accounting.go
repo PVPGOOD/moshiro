@@ -2,6 +2,7 @@ package metrics
 
 import (
 	"context"
+	"database/sql"
 	"sort"
 	"time"
 )
@@ -84,8 +85,13 @@ func (s *Store) RecordTrafficDelta(ctx context.Context, d TrafficDelta) error {
 	if ts <= 0 {
 		ts = time.Now().UTC().Unix()
 	}
-	bucket := truncateMinute(ts)
-	_, err := s.db.ExecContext(ctx, `
+	return writeDelta(ctx, s.db, d, truncateMinute(ts))
+}
+
+func writeDelta(ctx context.Context, db interface {
+	ExecContext(context.Context, string, ...any) (sql.Result, error)
+}, d TrafficDelta, bucket int64) error {
+	_, err := db.ExecContext(ctx, `
 		INSERT INTO node_traffic_minutely (
 			node_id, bucket_ts,
 			ctrl_raw_rx, ctrl_raw_tx, ctrl_wire_rx, ctrl_wire_tx,

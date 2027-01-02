@@ -737,7 +737,7 @@ func (rs *runtimeState) connectOnce(ctx context.Context, endpoint string) (int, 
 		HTTPHeader: http.Header{
 			"Authorization": {"Bearer " + cred},
 		},
-		CompressionMode: websocket.CompressionContextTakeover,
+		CompressionMode: websocket.CompressionNoContextTakeover,
 	})
 	if err != nil {
 		code := 0
