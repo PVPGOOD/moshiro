@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -8,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"moshiro/backend/internal/agent"
 	"moshiro/backend/internal/console"
 )
 
@@ -313,16 +315,44 @@ func TestDualPortAgentOriginUsesAdminDomain(t *testing.T) {
 	}
 
 	body := createAgent("edge-admin-origin")
-	if !strings.Contains(body, "https://admin.example.com/api/v1/agent/install/") {
-		t.Fatalf("expected install URL to use admin origin, got %s", body)
+	var created agent.CreatedNode
+	if err := json.Unmarshal([]byte(body), &created); err != nil {
+		t.Fatal(err)
 	}
-	if strings.Contains(body, "https://status.example.com/api/v1/agent/install/") {
-		t.Fatalf("install URL must not use display origin, got %s", body)
+	guest := guestRoutes(func() string { return "" }, management, nil)
+	for _, tc := range []struct{ command, marker string }{{created.Install.ShellCmd, "#!/bin/sh"}, {created.Install.PowerShell, "$GlobalInstall"}} {
+		var target string
+		for _, word := range strings.Fields(tc.command) {
+			if strings.HasPrefix(word, "https://admin.example.com/") {
+				target = word
+			}
+		}
+		if len(target) != len("https://admin.example.com/")+5 || strings.Contains(tc.command, created.Install.Token) {
+			t.Fatal("expected five-character path on admin origin")
+		}
+		for _, root := range []http.Handler{admin, guest} {
+			redirect := httptest.NewRecorder()
+			root.ServeHTTP(redirect, httptest.NewRequest(http.MethodGet, target, nil))
+			if redirect.Code != 302 || redirect.Header().Get("Location") != "/api/v1/agent/install/"+target[len(target)-5:] {
+				t.Fatal("invalid short link redirect")
+			}
+			response := httptest.NewRecorder()
+			admin.ServeHTTP(response, httptest.NewRequest(http.MethodGet, redirect.Header().Get("Location"), nil))
+			if response.Code != 200 || !strings.Contains(response.Body.String(), tc.marker) || !strings.Contains(response.Body.String(), created.Install.Token) || response.Header().Get("Cache-Control") != "no-store" {
+				t.Fatalf("wrong script, status %d", response.Code)
+			}
+		}
 	}
-
+	for i, want := range []int{404, 429} {
+		response := httptest.NewRecorder()
+		admin.ServeHTTP(response, httptest.NewRequest("GET", "/api/v1/agent/install/00000", nil))
+		if response.Code != want {
+			t.Fatalf("attempt %d: %d", i, response.Code)
+		}
+	}
 	t.Setenv("MOSHIRO_AGENT_ORIGIN", "https://agent.example.com/")
 	bodyEnv := createAgent("edge-env-origin")
-	if !strings.Contains(bodyEnv, "https://agent.example.com/api/v1/agent/install/") {
+	if !strings.Contains(bodyEnv, "https://agent.example.com/") {
 		t.Fatalf("expected install URL to use MOSHIRO_AGENT_ORIGIN override, got %s", bodyEnv)
 	}
 }

@@ -8,7 +8,11 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"path"
+	"strings"
 	"time"
+
+	"moshiro/backend/internal/installcode"
 )
 
 type requestScopeKey struct{}
@@ -90,6 +94,17 @@ func (w *statusWriter) Write(data []byte) (int, error) {
 	return w.ResponseWriter.Write(data)
 }
 
+func RedactInstallPath(p string) string {
+	clean := path.Clean(p)
+	if len(clean) == 6 && installcode.Valid(clean[1:]) {
+		return "/{redacted}"
+	}
+	if strings.HasPrefix(clean, "/api/v1/agent/install/") {
+		return "/api/v1/agent/install/{redacted}"
+	}
+	return p
+}
+
 func LogRequests(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		started := time.Now()
@@ -123,7 +138,10 @@ func logRequest(r *http.Request, scope *requestScope, status int, started time.T
 		}
 	}
 	duration := time.Since(started).Milliseconds()
-	path := r.URL.EscapedPath()
+	path := RedactInstallPath(r.URL.Path)
+	if path == r.URL.Path {
+		path = r.URL.EscapedPath()
+	}
 	if len(path) > 256 {
 		path = path[:256]
 	}

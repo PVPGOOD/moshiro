@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/alexedwards/scs/v2"
+	"golang.org/x/time/rate"
 	"moshiro/backend/internal/agent"
 	"moshiro/backend/internal/apikey"
 	"moshiro/backend/internal/asn"
@@ -29,6 +30,8 @@ import (
 const sessionMember = "member_id"
 
 type Console struct {
+	installBudget  *rate.Limiter
+	installClients *httpx.RateLimiter
 	db             *sql.DB
 	dbPath         string
 	members        memberDirectory
@@ -102,7 +105,12 @@ func Open(path string, secureCookies bool) (*Console, error) {
 	sessions.Cookie.Secure = secureCookies
 	sessions.Cookie.Persist = false
 	agentSvc := agent.New(db)
-	c := &Console{db: db, dbPath: path, members: members, audit: audit, system: sys, updater: upd, notify: notifier, apikeys: apikey.New(db), agents: agentSvc, sessions: sessions}
+	c := &Console{
+		installBudget:  rate.NewLimiter(rate.Every(2*time.Second), 30),
+		installClients: httpx.NewRateLimiter(),
+		db:             db, dbPath: path, members: members, audit: audit, system: sys, updater: upd,
+		notify: notifier, apikeys: apikey.New(db), agents: agentSvc, sessions: sessions,
+	}
 	c.agentHub = agent.NewHub(agentSvc, func() bool {
 		return c.updater != nil && c.updater.Status().AgentsPaused
 	})

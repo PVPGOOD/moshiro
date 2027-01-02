@@ -8,15 +8,15 @@
 
 ## 1. 一键部署与节点认领
 
-管理员在管理端填写节点信息（名称、区域/标签、探测地址与端口、允许协议）后，后端签发**短期一次性认领令牌**（默认 15 分钟有效，兑换即失效），并生成短指令：
+管理员在管理端填写节点信息（名称、区域/标签、探测地址与端口、允许协议）后，后端签发**短期一次性认领令牌**（默认 15 分钟有效，兑换即失效），并生成两条安装指令。每条链接使用独立的五位短码，包含大小写字母和数字，区分大小写。任选一条执行即可，认领成功或重签后两条链接同时失效。请勿分享链接。
 
 - Linux / OpenWrt / macOS：
   ```sh
-  curl -fsSL https://<origin>/api/v1/agent/install/<short_token> | sh
+  curl -fsSL https://<origin>/<shell_code> | sh
   ```
 - Windows（PowerShell）：
   ```powershell
-  irm https://<origin>/api/v1/agent/install/<short_token>.ps1 | iex
+  irm https://<origin>/<windows_code> | iex
   ```
 
 ### 单文件运行
@@ -98,6 +98,7 @@ macOS 的 plist 通过环境变量提供凭据，请勿分享文件内容或完�
 
 | 方法 | 路径 | 鉴权 | 说明 |
 | --- | --- | --- | --- |
+| `GET` | `/{code}` | 五位短码 | 同域跳转至安装脚本，自动匹配平台 |
 | `GET` | `/api/v1/agent/install/{token}` | 短令牌 | 返回 `sh` 一键安装与注册脚本 |
 | `GET` | `/api/v1/agent/install/{token}.ps1` | 短令牌 | 返回 PowerShell 安装与注册脚本 |
 | `POST` | `/api/v1/agent/install/{token}/status` | 安装上报令牌 | 上报安装阶段、进度与错误信息（仅管理端口暴露） |

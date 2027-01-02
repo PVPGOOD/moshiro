@@ -143,7 +143,7 @@ func classifyPath(p string) string {
 }
 
 func NormalizePath(raw string) string {
-	clean := path.Clean(raw)
+	clean := path.Clean(logging.RedactInstallPath(raw))
 	if !strings.HasPrefix(clean, "/") {
 		clean = "/" + clean
 	}
@@ -200,7 +200,7 @@ func Middleware(store *Store, trusted []*net.IPNet, next http.Handler) http.Hand
 		}
 		normPath := NormalizePath(r.URL.Path)
 		kind := classifyPath(normPath)
-		store.ObserveResponse(ip, r.Method, r.URL.Path, normPath, kind, rec.status)
+		store.ObserveResponse(ip, r.Method, logging.RedactInstallPath(r.URL.Path), normPath, kind, rec.status)
 		store.Record(Event{
 			Ts:        start.Unix(),
 			Method:    r.Method,

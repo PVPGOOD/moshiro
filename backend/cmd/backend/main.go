@@ -17,6 +17,7 @@ import (
 
 	"github.com/kardianos/service"
 	"moshiro/backend/internal/console"
+	"moshiro/backend/internal/installcode"
 	"moshiro/backend/internal/logging"
 	"moshiro/backend/internal/metrics"
 	"moshiro/backend/internal/migrate"
@@ -329,6 +330,14 @@ func newStaticHandler(resolveDir func() string, spaFallback bool) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if strings.HasPrefix(r.URL.Path, "/api/") || r.URL.Path == "/api" {
 			writeNotFoundJSON(w)
+			return
+		}
+		// A single domain can route root requests to the display server and
+		// agent requests to the admin server. Never resolve credentials here.
+		if r.Method == http.MethodGet && len(r.URL.Path) == 6 && installcode.Valid(r.URL.Path[1:]) {
+			w.Header().Set("Cache-Control", "no-store")
+			w.Header().Set("Referrer-Policy", "no-referrer")
+			http.Redirect(w, r, "/api/v1/agent/install/"+r.URL.Path[1:], http.StatusFound)
 			return
 		}
 		dir := strings.TrimSpace(resolveDir())

@@ -267,18 +267,22 @@ func (s *Service) CreateNode(ctx context.Context, origin string, input CreateNod
 		}
 	}
 
-	tokHex, err := randomHex(12)
-	if err != nil {
-		return CreatedNode{}, err
-	}
-	token := "mst_" + tokHex
-	tokenHash := hashToken(token)
-	tokenPrefix := token[:10]
 	now := time.Now().UTC()
 	nowStr := now.Format(time.RFC3339)
 	expiresAt := now.Add(tokenTTL).Format(time.RFC3339)
-
-	res, err := s.db.ExecContext(ctx, `
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return CreatedNode{}, err
+	}
+	defer tx.Rollback()
+	links, err := reserveInstallLinks(ctx, tx, nowStr, expiresAt)
+	if err != nil {
+		return CreatedNode{}, err
+	}
+	token := links.token
+	tokenHash := hashToken(token)
+	tokenPrefix := token[:10]
+	res, err := tx.ExecContext(ctx, `
 		INSERT INTO agent_nodes (
 			name, region, probe_host, probe_host_v4, probe_host_v6, probe_port, protocols_json,
 			heartbeat_sec, telemetry_sample_sec, telemetry_report_sec, light_report_sec, cpu_freq_enabled, proc_sample_sec, proc_top_k, health_probe_sec, max_bandwidth_mb, max_concurrency,
@@ -301,11 +305,14 @@ func (s *Service) CreateNode(ctx context.Context, origin string, input CreateNod
 		return CreatedNode{}, err
 	}
 	id, _ := res.LastInsertId()
+	if err := tx.Commit(); err != nil {
+		return CreatedNode{}, err
+	}
 	node, err := s.GetNode(ctx, id)
 	if err != nil {
 		return CreatedNode{}, err
 	}
-	cmds := BuildInstallCommands(origin, token)
+	cmds := BuildInstallCommands(origin, token, links.shell, links.windows)
 	cmds.ExpiresAt = expiresAt
 	return CreatedNode{Node: node, Install: cmds}, nil
 }
@@ -627,17 +634,22 @@ func (s *Service) RotateToken(ctx context.Context, origin string, id int64) (Cre
 	if _, err := s.GetNode(ctx, id); err != nil {
 		return CreatedNode{}, err
 	}
-	tokHex, err := randomHex(12)
+	now := time.Now().UTC()
+	nowStr := now.Format(time.RFC3339)
+	expiresAt := now.Add(tokenTTL).Format(time.RFC3339)
+	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return CreatedNode{}, err
 	}
-	token := "mst_" + tokHex
+	defer tx.Rollback()
+	links, err := reserveInstallLinks(ctx, tx, nowStr, expiresAt)
+	if err != nil {
+		return CreatedNode{}, err
+	}
+	token := links.token
 	tokenHash := hashToken(token)
 	tokenPrefix := token[:10]
-	now := time.Now().UTC()
-	expiresAt := now.Add(tokenTTL).Format(time.RFC3339)
-	nowStr := now.Format(time.RFC3339)
-	if _, err := s.db.ExecContext(ctx, `
+	if _, err := tx.ExecContext(ctx, `
 		UPDATE agent_nodes SET
 			enroll_token_hash = ?, enroll_token_prefix = ?, enroll_expires_at = ?,
 			install_step = ?, install_progress = 0, install_message = '等待执行安装脚本', install_error = '',
@@ -647,11 +659,14 @@ func (s *Service) RotateToken(ctx context.Context, origin string, id int64) (Cre
 	`, tokenHash, tokenPrefix, expiresAt, InstallStepPending, nowStr, expiresAt, tokenHash, expiresAt, nowStr, id); err != nil {
 		return CreatedNode{}, err
 	}
+	if err := tx.Commit(); err != nil {
+		return CreatedNode{}, err
+	}
 	node, err := s.GetNode(ctx, id)
 	if err != nil {
 		return CreatedNode{}, err
 	}
-	cmds := BuildInstallCommands(origin, token)
+	cmds := BuildInstallCommands(origin, token, links.shell, links.windows)
 	cmds.ExpiresAt = expiresAt
 	return CreatedNode{Node: node, Install: cmds}, nil
 }
@@ -778,7 +793,7 @@ func (s *Service) HasToken(ctx context.Context, token string) (bool, error) {
 	if disabled != 0 {
 		return false, nil
 	}
-	if t, err := time.Parse(time.RFC3339, expiresAt); err == nil && time.Now().UTC().After(t) {
+	if t, err := time.Parse(time.RFC3339, expiresAt); err != nil || !time.Now().UTC().Before(t) {
 		return false, nil
 	}
 	return true, nil
@@ -822,7 +837,7 @@ func (s *Service) Enroll(ctx context.Context, origin string, input EnrollInput) 
 		return EnrollResult{}, ErrDisabled
 	}
 	now := time.Now().UTC()
-	if t, err := time.Parse(time.RFC3339, expiresAt); err == nil && now.After(t) {
+	if t, err := time.Parse(time.RFC3339, expiresAt); err != nil || !now.Before(t) {
 		return EnrollResult{}, ErrInvalidToken
 	}
 	credHex, err := randomHex(24)
@@ -831,16 +846,22 @@ func (s *Service) Enroll(ctx context.Context, origin string, input EnrollInput) 
 	}
 	cred := "msa_" + credHex
 	nowStr := now.Format(time.RFC3339)
-	if _, err := s.db.ExecContext(ctx, `
+	result, err := s.db.ExecContext(ctx, `
 		UPDATE agent_nodes SET
 			enroll_token_hash = '', enroll_token_prefix = '', enroll_expires_at = '',
 			cred_hash = ?, enrolled_at = ?, os = ?, arch = ?, version = ?, commit_hash = ?,
 			install_step = ?, install_progress = 75, install_message = '节点已完成认领，等待启动服务', install_error = '',
 			install_updated_at = ?, updated_at = ?
-		WHERE id = ?
+		WHERE id = ? AND enroll_token_hash = ? AND disabled = 0 AND enroll_expires_at > ?
 	`, hashToken(cred), nowStr, strings.TrimSpace(input.OS), strings.TrimSpace(input.Arch),
-		strings.TrimSpace(input.Version), strings.TrimSpace(input.Commit), InstallStepEnrolling, nowStr, nowStr, id); err != nil {
+		strings.TrimSpace(input.Version), strings.TrimSpace(input.Commit), InstallStepEnrolling, nowStr, nowStr, id, wantHash, nowStr)
+	if err != nil {
 		return EnrollResult{}, err
+	}
+	if n, err := result.RowsAffected(); err != nil {
+		return EnrollResult{}, err
+	} else if n != 1 {
+		return EnrollResult{}, ErrInvalidToken
 	}
 	var rawProtos []string
 	_ = json.Unmarshal([]byte(protocolsJSON), &rawProtos)

@@ -14,11 +14,13 @@
 
 | 方法 | 路径 | 响应类型 |
 | --- | --- | --- |
+| `GET` | `/{code}` | 同域 302 跳转，客户端需跟随重定向 |
+| `GET` | `/api/v1/agent/install/{code}` | 由短码确定 Shell 或 PowerShell 脚本类型 |
 | `GET` | `/api/v1/agent/install/{token}` | `text/x-shellscript`（POSIX `sh`） |
 | `GET` | `/api/v1/agent/install/{token}.ps1` | `text/plain`（PowerShell） |
 | `POST` | `/api/v1/agent/install/{token}/status` | JSON（上报安装阶段、进度与错误，仅管理端口暴露） |
 
-令牌无效、已使用或过期时返回 `404`。
+短码由大小写字母和数字混合组成，共五位。两个平台链接共用一次认领机会，15 分钟有效。脚本接口对无效、已认领或过期的链接返回 `404`，短码请求超限返回 `429`。代理需将五位短码根路径转发给后端，避免缓存脚本或记录完整安装路径。
 
 ---
 

@@ -625,7 +625,7 @@ func TestInstallScriptSafety(t *testing.T) {
 		}
 	}
 	for _, bad := range []string{"https://example.com/$(exit 1)", "https://example.com/\nfoo", "https://example.com/'"} {
-		if BuildInstallCommands(bad, "mst_test").ShellCmd != "" || strings.Contains(RenderShellScript(bad, "mst_test"), bad) || strings.Contains(RenderPowerShellScript(bad, "mst_test"), bad) {
+		if BuildInstallCommands(bad, "mst_test", "Abc12", "Def34").ShellCmd != "" || strings.Contains(RenderShellScript(bad, "mst_test"), bad) || strings.Contains(RenderPowerShellScript(bad, "mst_test"), bad) {
 			t.Fatal("unsafe origin accepted")
 		}
 	}

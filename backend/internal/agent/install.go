@@ -5,20 +5,22 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
+
+	"moshiro/backend/internal/installcode"
 )
 
-func BuildInstallCommands(origin, token string) InstallCommands {
+func BuildInstallCommands(origin, token, shell, windows string) InstallCommands {
 	base := strings.TrimRight(strings.TrimSpace(origin), "/")
 	if base == "" {
 		base = "http://127.0.0.1:8080"
 	}
-	if !safeOrigin.MatchString(base) || !safeToken.MatchString(token) {
+	if !safeOrigin.MatchString(base) || !safeToken.MatchString(token) || !installcode.Valid(shell) || !installcode.Valid(windows) || shell == windows {
 		return InstallCommands{}
 	}
 	return InstallCommands{
 		Token:      token,
-		ShellCmd:   fmt.Sprintf("curl -fsSL %s/api/v1/agent/install/%s | sh", base, token),
-		PowerShell: fmt.Sprintf("irm %s/api/v1/agent/install/%s.ps1 | iex", base, token),
+		ShellCmd:   fmt.Sprintf("curl -fsSL %s/%s | sh", base, shell),
+		PowerShell: fmt.Sprintf("irm %s/%s | iex", base, windows),
 	}
 }
 

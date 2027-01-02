@@ -37,3 +37,16 @@ func TestLogRequests(t *testing.T) {
 		t.Fatalf("unexpected request log: %s", output.String())
 	}
 }
+
+func TestRedactInstallPath(t *testing.T) {
+	for path, want := range map[string]string{
+		"/Ab3dE":                               "/{redacted}",
+		"/api/v1/agent/install/Ab3dE":          "/api/v1/agent/install/{redacted}",
+		"/api/v1/agent/install/example/status": "/api/v1/agent/install/{redacted}",
+		"/login":                               "/login", "/setup": "/setup", "/tasks": "/tasks",
+	} {
+		if got := RedactInstallPath(path); got != want {
+			t.Errorf("got %q want %q", got, want)
+		}
+	}
+}

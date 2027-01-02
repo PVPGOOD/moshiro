@@ -62,7 +62,25 @@ func (c *Console) agentOrigin(r *http.Request) string {
 }
 
 func (c *Console) agentInstallScript(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
 	rawToken := r.PathValue("token")
+	if len(rawToken) == 5 {
+		if !c.installBudget.Allow() || !c.installClients.Allow("install", r, httpx.RateSetup) {
+			http.Error(w, "try again later", http.StatusTooManyRequests)
+			return
+		}
+		token, windows, err := c.agents.ResolveInstallCode(r.Context(), rawToken)
+		if err != nil {
+			http.Error(w, "internal error", http.StatusInternalServerError)
+			return
+		}
+		if token == "" {
+			http.NotFound(w, r)
+			return
+		}
+		c.writeInstallScript(w, r, token, windows)
+		return
+	}
 	isPS := strings.HasSuffix(rawToken, ".ps1")
 	token := strings.TrimSuffix(rawToken, ".ps1")
 	ok, err := c.agents.HasToken(r.Context(), token)
@@ -74,6 +92,10 @@ func (c *Console) agentInstallScript(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "invalid or expired token", http.StatusNotFound)
 		return
 	}
+	c.writeInstallScript(w, r, token, isPS)
+}
+
+func (c *Console) writeInstallScript(w http.ResponseWriter, r *http.Request, token string, isPS bool) {
 	origin := c.agentOrigin(r)
 	ghMirror := agent.DefaultGitHubMirror
 	if c.updater != nil {

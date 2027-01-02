@@ -16,6 +16,13 @@ import (
 )
 
 const Schema = `
+CREATE TABLE IF NOT EXISTS agent_install_links (
+ code_hash TEXT PRIMARY KEY,
+ nonce TEXT NOT NULL,
+ windows INTEGER NOT NULL,
+ expires_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_agent_install_links_expiry ON agent_install_links(expires_at);
 CREATE TABLE IF NOT EXISTS agent_nodes (
 	id INTEGER PRIMARY KEY AUTOINCREMENT,
 	name TEXT NOT NULL UNIQUE,
