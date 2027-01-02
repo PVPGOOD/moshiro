@@ -185,6 +185,8 @@ type Collector struct {
 	pgMajFaultPS   float64
 	swapInPS       float64
 	swapOutPS      float64
+	platform       platformCache
+	diskReady      bool
 	prevDisk       rawDiskStat
 	diskReadBps    uint64
 	diskWriteBps   uint64
@@ -219,9 +221,7 @@ func NewCollector() *Collector {
 	if vm := readVMStat(); vm.valid {
 		c.prevVM = vm
 	}
-	if ds := readDiskStats(c.rootDev); ds.valid {
-		c.prevDisk = ds
-	}
+	c.prevDisk = readDiskStats(c.rootDev)
 	return c
 }
 
@@ -313,6 +313,10 @@ func (c *Collector) SetCPUFreqEnabled(enabled bool) {
 func (c *Collector) sampleHealthProcLocked() {
 	c.psiCPUSome10, c.psiMemSome10, c.psiMemFull10, c.psiIOSome10, c.psiIOFull10 = readPSI()
 	c.swapTotal, c.swapUsed = readSwapInfo()
+	c.platform.refresh(c.cpuFreqOn)
+	if p := c.platform.data; p.PageTotal != nil && p.PageUsed != nil {
+		c.swapTotal, c.swapUsed = *p.PageTotal, *p.PageUsed
+	}
 	c.swapPct = 0
 	if c.swapTotal > 0 {
 		c.swapPct = round1(float64(c.swapUsed) * 100.0 / float64(c.swapTotal))
@@ -334,50 +338,39 @@ func (c *Collector) sampleHealthProcLocked() {
 		}
 		c.prevVM = vm
 	}
-	if ds := readDiskStats(c.rootDev); ds.valid {
-		if c.prevDisk.valid {
-			dt := ds.at.Sub(c.prevDisk.at).Seconds()
-			if dt >= 0.2 {
-				dReads := uint64(0)
-				if ds.reads >= c.prevDisk.reads {
-					dReads = ds.reads - c.prevDisk.reads
-				}
-				dWrites := uint64(0)
-				if ds.writes >= c.prevDisk.writes {
-					dWrites = ds.writes - c.prevDisk.writes
-				}
-				if ds.readSec >= c.prevDisk.readSec {
-					c.diskReadBps = uint64(float64((ds.readSec-c.prevDisk.readSec)*512) / dt)
-				}
-				if ds.writeSec >= c.prevDisk.writeSec {
-					c.diskWriteBps = uint64(float64((ds.writeSec-c.prevDisk.writeSec)*512) / dt)
-				}
-				c.diskReadIOPS = round1(float64(dReads) / dt)
-				c.diskWriteIOPS = round1(float64(dWrites) / dt)
-				dOps := dReads + dWrites
-				dWaitMS := uint64(0)
-				if ds.readMS >= c.prevDisk.readMS {
-					dWaitMS += ds.readMS - c.prevDisk.readMS
-				}
-				if ds.writeMS >= c.prevDisk.writeMS {
-					dWaitMS += ds.writeMS - c.prevDisk.writeMS
-				}
-				if dOps > 0 {
-					c.diskAwaitMS = round2(float64(dWaitMS) / float64(dOps))
-				} else {
-					c.diskAwaitMS = 0
-				}
-				if ds.ioTimeMS >= c.prevDisk.ioTimeMS {
-					util := float64(ds.ioTimeMS-c.prevDisk.ioTimeMS) / (dt * 10.0)
-					if util > 100 {
-						util = 100
-					}
-					c.diskUtilPct = round1(util)
-				}
-			}
-		}
-		c.prevDisk = ds
+	ds := readDiskStats(c.rootDev)
+	if runtime.GOOS != "linux" {
+		ds = c.platform.data.disk
 	}
+	c.updateDisk(ds)
+}
+
+func (c *Collector) updateDisk(ds rawDiskStat) {
+	prev := c.prevDisk
+	if !ds.valid || !prev.valid || ds.readSec < prev.readSec || ds.writeSec < prev.writeSec || ds.reads < prev.reads || ds.writes < prev.writes || ds.readMS < prev.readMS || ds.writeMS < prev.writeMS || ds.ioTimeMS < prev.ioTimeMS {
+		c.diskReady = false
+		c.diskReadBps, c.diskWriteBps = 0, 0
+		c.diskReadIOPS, c.diskWriteIOPS = 0, 0
+		c.diskAwaitMS, c.diskUtilPct = 0, 0
+		c.prevDisk = ds
+		return
+	}
+	dt := ds.at.Sub(prev.at).Seconds()
+	if dt < 0.2 {
+		return
+	}
+	c.prevDisk = ds
+	c.diskReady = true
+	reads, writes := ds.reads-prev.reads, ds.writes-prev.writes
+	c.diskReadBps = uint64(float64(ds.readSec-prev.readSec) * 512 / dt)
+	c.diskWriteBps = uint64(float64(ds.writeSec-prev.writeSec) * 512 / dt)
+	c.diskReadIOPS = round1(float64(reads) / dt)
+	c.diskWriteIOPS = round1(float64(writes) / dt)
+	c.diskAwaitMS = 0
+	if ops := reads + writes; ops > 0 {
+		c.diskAwaitMS = round2(float64((ds.readMS-prev.readMS)+(ds.writeMS-prev.writeMS)) / float64(ops))
+	}
+	c.diskUtilPct = round1(min(100, float64(ds.ioTimeMS-prev.ioTimeMS)/(dt*10)))
 }
 
 func (c *Collector) populateTickHealthLocked(tk *Tick) {
@@ -413,7 +406,7 @@ func (c *Collector) CollectTick() Tick {
 	c.sampleHealthProcLocked()
 	var freq float64
 	if c.cpuFreqOn {
-		freq = round1(readCPUFreqMHz())
+		freq = round1(c.frequency())
 	}
 	tk := Tick{
 		TS:               now.UTC().Unix(),
@@ -520,6 +513,11 @@ func (c *Collector) CollectTopProcesses(topK int) ProcSnapshot {
 	if len(entries) > topK {
 		entries = entries[:topK]
 	}
+	if commandLine != nil {
+		for i := range entries {
+			entries[i].Cmdline = commandLine(entries[i].PID)
+		}
+	}
 	return ProcSnapshot{
 		TS:      now.UTC().Unix(),
 		Entries: entries,
@@ -562,7 +560,7 @@ func (c *Collector) Collect() Snapshot {
 	}
 	var freq float64
 	if c.cpuFreqOn {
-		freq = round1(readCPUFreqMHz())
+		freq = round1(c.frequency())
 	}
 
 	// Refresh PSI, swap, vmstat, and block diskstats (all lightweight /proc reads, zero disk writes).

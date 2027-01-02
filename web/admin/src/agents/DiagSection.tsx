@@ -324,7 +324,7 @@ export function DiagSection() {
         kind: runKind,
         target: runTargetMode === 'peer' ? '' : runTarget.trim(),
         ip_family: runIPFamily,
-        protocol: runProtocol === 'auto' ? undefined : runProtocol,
+        protocol: (runKind === 'trace' && !runTraceSupported(runProtocol)) || runProtocol === 'auto' ? undefined : runProtocol,
         server: runServer.trim() || undefined,
         record_type: ['dns', 'dot', 'doh'].includes(runKind) ? runRecordType : undefined,
       }
@@ -394,7 +394,7 @@ export function DiagSection() {
         interval_sec: tInterval,
         params: {
           ip_family: tIPFamily,
-          protocol: tProtocol === 'auto' ? undefined : tProtocol,
+          protocol: (tKind === 'trace' && !traceSupported(tAgentID, tProtocol)) || tProtocol === 'auto' ? undefined : tProtocol,
           server: tServer.trim() || undefined,
         },
       })
@@ -450,6 +450,10 @@ export function DiagSection() {
     return error ? <p className="error" role="alert">{error}</p> : <p className="data-state" role="status">加载中…</p>
   }
 
+  const traceSupported = (id: number, proto: string) =>
+    nodes.find(n => n.id === id)?.telemetry?.health?.capabilities?.includes('trace_' + proto) ?? true
+  const runTraceSupported = (proto: string) => traceSupported(runNodeID, proto) &&
+    (!runBidirectional || runTargetMode !== 'peer' || traceSupported(runPeerID, proto))
   const peerSupported = ['pmtu', 'ping', 'trace'].includes(runKind)
 
   return (
@@ -485,6 +489,7 @@ export function DiagSection() {
                 onChange={e => {
                   const k = e.target.value
                   setRunKind(k)
+                  setRunProtocol('auto')
                   setRunTarget(defaultTargetForKind(k))
                   if (!['pmtu', 'ping', 'trace'].includes(k)) setRunTargetMode('external')
                 }}
@@ -560,10 +565,10 @@ export function DiagSection() {
               <label className="notify-field">
                 <span>追踪协议</span>
                 <select value={runProtocol} onChange={e => setRunProtocol(e.target.value)}>
-                  <option value="auto">自动 (ICMP/UDP)</option>
+                  <option value="auto">自动</option>
                   <option value="icmp">ICMP</option>
-                  <option value="udp">UDP</option>
-                  <option value="tcp">TCP SYN</option>
+                  {runTraceSupported('udp') && <option value="udp">UDP</option>}
+                  {runTraceSupported('tcp') && <option value="tcp">TCP SYN</option>}
                 </select>
               </label>
             )}
@@ -746,7 +751,7 @@ export function DiagSection() {
             </label>
             <label className="notify-field">
               <span>诊断类型</span>
-              <select value={tKind} onChange={e => { const k = e.target.value; setTKind(k); setTTarget(defaultTargetForKind(k)); setTPeerID(0) }}>
+              <select value={tKind} onChange={e => { const k = e.target.value; setTKind(k); setTProtocol('auto'); setTTarget(defaultTargetForKind(k)); setTPeerID(0) }}>
                 {tasks.kind_options.map(opt => <option key={opt.code} value={opt.code}>{opt.label}</option>)}
               </select>
             </label>
@@ -780,11 +785,19 @@ export function DiagSection() {
               ) : (
                 <select value={tProtocol} onChange={e => setTProtocol(e.target.value)}>
                   <option value="auto">自动</option>
-                  <option value="h1">HTTP/1.1</option>
-                  <option value="h2">HTTP/2</option>
-                  <option value="h3">HTTP/3</option>
-                  <option value="icmp">ICMP</option>
-                  <option value="tcp">TCP</option>
+                  {tKind === 'trace' || tKind === 'ping' ? (
+                    <>
+                      <option value="icmp">ICMP</option>
+                      {tKind === 'trace' && traceSupported(tAgentID, 'udp') && <option value="udp">UDP</option>}
+                      {(tKind === 'ping' || traceSupported(tAgentID, 'tcp')) && <option value="tcp">TCP</option>}
+                    </>
+                  ) : (
+                    <>
+                      <option value="h1">HTTP/1.1</option>
+                      <option value="h2">HTTP/2</option>
+                      <option value="h3">HTTP/3</option>
+                    </>
+                  )}
                 </select>
               )}
             </label>

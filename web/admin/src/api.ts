@@ -505,6 +505,7 @@ export type AgentOption = {
 }
 
 export type AgentTelemetry = {
+  health?: { capabilities?: string[] }
   cpu_cores: number
   cpu_percent: number
   load1?: number

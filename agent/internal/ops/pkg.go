@@ -58,6 +58,9 @@ func CheckPackagesDirect(ctx context.Context, pkgManager string, req PkgCheckReq
 
 	cctx, cancel := context.WithTimeout(ctx, 120*time.Second)
 	defer cancel()
+	if desktopManager(pkgManager) {
+		return desktopPackages(cctx, res, pkgs, allowlist)
+	}
 
 	var stdout, stderr string
 	var exitCode int
@@ -181,6 +184,9 @@ func UpgradePackagesDirect(ctx context.Context, pkgManager string, req PkgUpgrad
 	}
 	cctx, cancel := context.WithTimeout(ctx, time.Duration(timeout)*time.Second)
 	defer cancel()
+	if desktopManager(pkgManager) {
+		return desktopPackages(cctx, res, pkgs, allowlist)
+	}
 
 	// Snapshot versions before upgrade to emit an accurate before/after diff for audit history.
 	beforeVers := ReadKeyPkgVersions(ctx, pkgManager)

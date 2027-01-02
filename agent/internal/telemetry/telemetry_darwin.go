@@ -30,6 +30,7 @@ func init() {
 	purego.RegisterLibFunc(&hostSelf, lib, "mach_host_self")
 	purego.RegisterLibFunc(&hostStatistics, lib, "host_statistics")
 	purego.RegisterLibFunc(&pidInfo, lib, "proc_pidinfo")
+	purego.RegisterLibFunc(&pidUsage, lib, "proc_pid_rusage")
 	purego.RegisterLibFunc(&timebase, lib, "mach_timebase_info")
 	hostPort = hostSelf()
 	var scale [2]uint32
@@ -169,7 +170,11 @@ func readRawProcesses() []rawProcSample {
 		if !ok {
 			continue
 		}
-		out = append(out, rawProcSample{pid: pid, ppid: p.Eproc.Ppid, comm: unix.ByteSliceToString(p.Proc.P_comm[:]), threads: int(t.Threads), cpuTicks: t.User + t.System, rssBytes: t.Resident})
+		var usage usageV2
+		if pidUsage != nil {
+			pidUsage(pid, 2, &usage)
+		}
+		out = append(out, rawProcSample{ioRead: usage.Read, ioWrite: usage.Write, pid: pid, ppid: p.Eproc.Ppid, comm: unix.ByteSliceToString(p.Proc.P_comm[:]), threads: int(t.Threads), cpuTicks: t.User + t.System, rssBytes: t.Resident})
 	}
 	return out
 }

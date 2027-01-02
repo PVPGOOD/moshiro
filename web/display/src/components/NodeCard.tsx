@@ -154,7 +154,7 @@ export function NodeCard({ node, onSelect }: { node: PublicNode; onSelect: (name
             </span> : <span className="badge" data-tone="neutral">{h.virt_label}</span>}
           </div>
           <div className="node-quick-grid">
-            {h.oversell_supported && node.os === 'linux' && <div className="node-quick-cell">
+            {h.oversell_supported && (h.capabilities?.includes('steal') ?? node.os === 'linux') && <div className="node-quick-cell">
               <span>Steal</span>
               <strong className="tabular">{(h.cpu_steal_pct ?? 0).toFixed(1)}%</strong>
             </div>}

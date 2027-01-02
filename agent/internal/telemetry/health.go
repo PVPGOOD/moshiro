@@ -11,6 +11,13 @@ import (
 // HostHealth holds host virtualization, oversell/contention signals, memory/disk latency,
 // and real block I/O statistics. Optional zero values are omitted for cross-platform safety.
 type HostHealth struct {
+	Capabilities []string `json:"capabilities,omitempty"`
+	TCPCount     *uint64  `json:"tcp_established,omitempty"`
+	Temperature  *float64 `json:"cpu_temp_c,omitempty"`
+	Queue        *uint64  `json:"processor_queue,omitempty"`
+	Commit       *float64 `json:"commit_pct,omitempty"`
+	Pressure     uint32   `json:"memory_pressure,omitempty"`
+
 	VirtType        string  `json:"virt_type,omitempty"`
 	CPUModel        string  `json:"cpu_model,omitempty"`
 	CPUBaseMHz      float64 `json:"cpu_base_mhz,omitempty"`
@@ -299,5 +306,6 @@ func (c *Collector) buildHealthLocked(now time.Time) HostHealth {
 		h.DiskFsyncMS = c.lastBench.diskFsyncMS
 		h.BenchAt = c.lastBench.at.UTC().Format(time.RFC3339)
 	}
+	c.addPlatform(&h)
 	return h
 }

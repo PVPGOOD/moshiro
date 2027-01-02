@@ -1,9 +1,11 @@
-//go:build linux
+//go:build linux || darwin
 
 package diag
 
 import (
+	"bytes"
 	"context"
+	"crypto/rand"
 	"encoding/binary"
 	"net"
 	"os"
@@ -71,7 +73,7 @@ func sendICMPEcho(ctx context.Context, ip net.IP, seq int, ttl int, timeout time
 	}
 	binary.BigEndian.PutUint16(pkt[4:6], id)
 	binary.BigEndian.PutUint16(pkt[6:8], uint16(seq))
-	copy(pkt[8:], "moshiro!")
+	rand.Read(pkt[8:])
 	if !isV6 {
 		binary.BigEndian.PutUint16(pkt[2:4], icmpChecksum(pkt))
 	}
@@ -103,7 +105,7 @@ func sendICMPEcho(ctx context.Context, ip net.IP, seq int, ttl int, timeout time
 		peerIP := sockaddrIP(from)
 		var respTTL int
 		payload := buf[:n]
-		if !isV6 && isRaw && len(payload) >= 20 {
+		if !isV6 && len(payload) >= 20 && payload[0]>>4 == 4 {
 			ihl := int(payload[0]&0x0F) * 4
 			respTTL = int(payload[8])
 			if ihl < len(payload) {
@@ -116,7 +118,7 @@ func sendICMPEcho(ctx context.Context, ip net.IP, seq int, ttl int, timeout time
 		typ := payload[0]
 		if (!isV6 && typ == 0) || (isV6 && typ == 129) {
 			rseq := int(binary.BigEndian.Uint16(payload[6:8]))
-			if !isRaw || (binary.BigEndian.Uint16(payload[4:6]) == id && rseq == seq) {
+			if peerIP == ip.String() && rseq == int(uint16(seq)) && len(payload) >= 16 && bytes.Equal(payload[8:16], pkt[8:]) && (!isRaw || binary.BigEndian.Uint16(payload[4:6]) == id) {
 				return icmpProbeReply{PeerIP: peerIP, RTTMS: rtt, TTL: respTTL, Status: "ok"}, nil
 			}
 		}

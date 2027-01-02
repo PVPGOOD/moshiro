@@ -20,6 +20,7 @@ func (p *HeartbeatPayload) expand(prev *Telemetry) bool {
 		t.PublicIPv4 = prev.PublicIPv4
 		t.PublicIPv6 = prev.PublicIPv6
 		t.Health.VirtType = prev.Health.VirtType
+		t.Health.Capabilities = prev.Health.Capabilities
 		t.Health.CPUModel = prev.Health.CPUModel
 		t.Health.CPUBaseMHz = prev.Health.CPUBaseMHz
 	}

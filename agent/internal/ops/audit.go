@@ -100,6 +100,9 @@ func (b AuditBatch) Empty() bool {
 }
 
 func diffMap(ts int64, kind string, prev, cur map[string]string) []DriftEvent {
+	if prev == nil || cur == nil {
+		return nil
+	}
 	var out []DriftEvent
 	for k, nv := range cur {
 		ov, existed := prev[k]

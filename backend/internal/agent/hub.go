@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -757,6 +758,13 @@ func (h *Hub) RunDiagStream(ctx context.Context, nodeID int64, req DiagRunReques
 		return DiagResult{}, ErrOffline
 	}
 
+	if kind == DiagTrace && node.Telemetry != nil && node.Telemetry.Health != nil {
+		caps := node.Telemetry.Health.Capabilities
+		proto := strings.ToLower(strings.TrimSpace(req.Protocol))
+		if len(caps) > 0 && proto != "" && proto != "auto" && !slices.Contains(caps, "trace_"+proto) {
+			return DiagResult{}, ErrBadInput
+		}
+	}
 	if req.TargetAgentID > 0 {
 		peer, err := h.svc.GetNode(ctx, req.TargetAgentID)
 		if err != nil {
@@ -898,6 +906,16 @@ func (h *Hub) RunBidirectionalDiag(ctx context.Context, req DiagRunRequest) (Bid
 		p := strings.ToLower(strings.TrimSpace(req.Protocol))
 		if p == "" || p == "auto" {
 			req.Protocol = "udp"
+			for _, id := range []int64{req.AgentID, req.TargetAgentID} {
+				n, err := h.svc.GetNode(ctx, id)
+				if err != nil {
+					return BidirectionalDiagResult{}, err
+				}
+				if n.OS == "windows" || (n.Telemetry != nil && n.Telemetry.Health != nil && len(n.Telemetry.Health.Capabilities) > 0 && !slices.Contains(n.Telemetry.Health.Capabilities, "trace_udp")) {
+					req.Protocol = "icmp"
+					break
+				}
+			}
 		}
 	}
 	out := BidirectionalDiagResult{

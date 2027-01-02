@@ -1,6 +1,10 @@
 package control
 
-import "moshiro-agent/internal/telemetry"
+import (
+	"slices"
+
+	"moshiro-agent/internal/telemetry"
+)
 
 // compact only touches the outgoing snapshot and the drained tick buffer.
 // Each WSS session starts with a full hello. A capacity or address change resets the baseline.
@@ -23,6 +27,7 @@ func (p *HeartbeatPayload) compact(prev telemetry.Snapshot) {
 		t.PublicIPv4 == prev.PublicIPv4 &&
 		t.PublicIPv6 == prev.PublicIPv6 &&
 		t.Health.VirtType == prev.Health.VirtType &&
+		slices.Equal(t.Health.Capabilities, prev.Health.Capabilities) &&
 		t.Health.CPUModel == prev.Health.CPUModel &&
 		t.Health.CPUBaseMHz == prev.Health.CPUBaseMHz {
 		p.SameHost = true
@@ -38,6 +43,7 @@ func (p *HeartbeatPayload) compact(prev telemetry.Snapshot) {
 		t.PublicIPv4 = ""
 		t.PublicIPv6 = ""
 		t.Health.VirtType = ""
+		t.Health.Capabilities = nil
 		t.Health.CPUModel = ""
 		t.Health.CPUBaseMHz = 0
 	}

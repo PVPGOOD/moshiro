@@ -24,6 +24,12 @@ export type PublicTelemetryTick = {
 }
 
 export type PublicHostHealth = {
+  capabilities?: string[]
+  processor_queue?: number
+  commit_pct?: number
+  cpu_temp_c?: number
+  memory_pressure_label?: string
+  tcp_established?: number
   virt_type?: string
   virt_label?: string
   oversell_supported?: boolean
@@ -112,6 +118,7 @@ export type PublicTelemetry = {
   agent_uptime_sec?: number
   collected_at?: string
   recent_ticks?: PublicTelemetryTick[]
+  cpu_freq_mhz?: number
   health?: PublicHostHealth
 }
 

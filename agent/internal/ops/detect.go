@@ -10,6 +10,14 @@ import (
 )
 
 func DetectPkgManager() string {
+	if runtime.GOOS == "darwin" || runtime.GOOS == "windows" {
+		for _, pm := range []string{"brew", "winget"} {
+			if desktopPath(pm) != "" {
+				return pm
+			}
+		}
+		return "none"
+	}
 	candidates := []struct {
 		bin  string
 		name string

@@ -312,7 +312,7 @@ func readRawProcesses() []rawProcSample {
 		if pid > 0 {
 			comm := windows.UTF16ToString(pe.ExeFile[:])
 			s := rawProcSample{
-				pid:  pid,
+				pid: pid, threads: int(pe.Threads),
 				ppid: int32(pe.ParentProcessID),
 				comm: comm,
 			}

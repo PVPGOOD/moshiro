@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"slices"
 	"strings"
 
 	"moshiro/backend/internal/metrics"
@@ -457,6 +458,14 @@ type Telemetry struct {
 
 // HostHealth mirrors agent telemetry.HostHealth plus backend-computed oversell assessment.
 type HostHealth struct {
+	Capabilities  []string `json:"capabilities,omitempty"`
+	TCPCount      *uint64  `json:"tcp_established,omitempty"`
+	Temperature   *float64 `json:"cpu_temp_c,omitempty"`
+	Queue         *uint64  `json:"processor_queue,omitempty"`
+	Commit        *float64 `json:"commit_pct,omitempty"`
+	Pressure      uint32   `json:"memory_pressure,omitempty"`
+	PressureLabel string   `json:"memory_pressure_label,omitempty"`
+
 	VirtLabel         string   `json:"virt_label,omitempty"`
 	OversellSupported bool     `json:"oversell_supported,omitempty"`
 	VirtType          string   `json:"virt_type,omitempty"`
@@ -529,13 +538,14 @@ func (h *HostHealth) ToSample(nodeID, ts int64) metrics.HealthSample {
 }
 
 func (h *HostHealth) describeHost() {
+	h.PressureLabel = map[uint32]string{1: "正常", 2: "警告", 4: "严重"}[h.Pressure]
 	h.OversellSupported = false
 	switch h.VirtType {
 	case "baremetal":
 		h.VirtLabel = "物理机"
 	case "kvm", "vmware", "virtualbox", "hyperv", "xen", "vm":
 		h.VirtLabel = "虚拟机"
-		h.OversellSupported = true
+		h.OversellSupported = len(h.Capabilities) == 0 || slices.Contains(h.Capabilities, "steal")
 	case "lxc", "docker", "openvz", "container":
 		h.VirtLabel = "容器"
 	default:
@@ -620,6 +630,7 @@ func DefaultDisplayTelemetryFields() DisplayTelemetryFields {
 // PublicTelemetry is the server-filtered telemetry view returned to visitors.
 // Disabled fields are nil and omitted from JSON so hidden metrics are never leaked.
 type PublicTelemetry struct {
+	CPUFreqMHz       float64               `json:"cpu_freq_mhz,omitempty"`
 	CPUCores         *int                  `json:"cpu_cores,omitempty"`
 	CPUPercent       *float64              `json:"cpu_percent,omitempty"`
 	Load1            *float64              `json:"load1,omitempty"`
@@ -654,12 +665,24 @@ func FilterPublicTelemetry(t *Telemetry, fields DisplayTelemetryFields) *PublicT
 	out := &PublicTelemetry{CollectedAt: t.CollectedAt}
 	if fields.Health && t.Health != nil {
 		h := *t.Health
+		if !fields.Network {
+			h.TCPCount = nil
+		}
+		if !fields.CPU {
+			h.Temperature = nil
+			h.Queue = nil
+		}
+		if !fields.Memory {
+			h.Commit = nil
+			h.Pressure = 0
+		}
 		h.describeHost()
 		out.Health = &h
 	}
 	if fields.CPU {
 		cores := t.CPUCores
 		pct := t.CPUPercent
+		out.CPUFreqMHz = t.CPUFreqMHz
 		out.CPUCores = &cores
 		out.CPUPercent = &pct
 		if t.Load1 > 0 {
@@ -754,9 +777,13 @@ func FilterPublicTelemetry(t *Telemetry, fields DisplayTelemetryFields) *PublicT
 				awaitMS := tk.DiskAwaitMS
 				util := tk.DiskUtilPct
 				score := tk.OversellScore
-				pt.CPUStealPct = &steal
-				pt.DiskAwaitMS = &awaitMS
-				pt.DiskUtilPct = &util
+				if out.Health == nil || len(out.Health.Capabilities) == 0 || slices.Contains(out.Health.Capabilities, "steal") {
+					pt.CPUStealPct = &steal
+				}
+				if out.Health == nil || len(out.Health.Capabilities) == 0 || slices.Contains(out.Health.Capabilities, "disk_latency") {
+					pt.DiskAwaitMS = &awaitMS
+					pt.DiskUtilPct = &util
+				}
 				if out.Health != nil && out.Health.OversellSupported {
 					pt.OversellScore = &score
 				}

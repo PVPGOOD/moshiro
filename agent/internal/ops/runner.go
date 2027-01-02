@@ -85,6 +85,14 @@ func (r *Runner) Capabilities(ctx context.Context) Capabilities {
 		RebootPackages:   rebootPkgs,
 		KeyPkgVersions:   vers,
 	}
+	if pm == "brew" && isRoot {
+		caps.Notes = "Homebrew 需要以安装它的普通用户运行"
+		return caps
+	}
+	if desktopManager(pm) {
+		caps.Notes = "仅支持当前账户下的指定软件包升级"
+		return caps
+	}
 	switch mode {
 	case ModeUnprivileged:
 		if inContainer {
@@ -144,7 +152,7 @@ func (r *Runner) UpgradePackages(ctx context.Context, req PkgUpgradeRequest) Pkg
 			Error:         "本机未启用 -allow-ops-patch",
 		}
 	}
-	if mode == ModeUnprivileged && !dryRun {
+	if mode == ModeUnprivileged && !dryRun && !desktopManager(pm) {
 		return PkgResult{
 			RequestID:     req.RequestID,
 			PkgManager:    pm,
@@ -167,7 +175,9 @@ func (r *Runner) UpgradePackages(ctx context.Context, req PkgUpgradeRequest) Pkg
 			TimeoutSec:   req.TimeoutSec,
 		})
 	}
-	return UpgradePackagesDirect(ctx, pm, req, cfg.AllowedPackages)
+	res := UpgradePackagesDirect(ctx, pm, req, cfg.AllowedPackages)
+	res.ExecutionMode = mode
+	return res
 }
 
 func (r *Runner) callHelperPkg(ctx context.Context, mode, reqID, pm string, hreq HelperRequest) PkgResult {

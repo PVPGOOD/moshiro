@@ -95,7 +95,7 @@ export function NodeDetailView({
   const [liveSamples, setLiveSamples] = useState<LiveSample[]>([])
   const [healthTab, setHealthTab] = useState<HealthSubTab>('overview')
   const t = node.telemetry
-  const linux = node.os === 'linux'
+  const has = (code: string) => t?.health?.capabilities?.includes(code) ?? (node.os === 'linux' && code !== 'pagefile')
   const [liveUptimeSec, setLiveUptimeSec] = useState<number | undefined>(t?.host_uptime_sec)
   const lastSyncRef = useRef<number>(0)
 
@@ -495,7 +495,7 @@ export function NodeDetailView({
                     <TelemetryChart title="存储 (磁盘) 占用" icon="storage" unit="%" points={series.disk} range={activeRange} stepSec={activeStepSec} color="#226344" fixedMax={100} loading={loading} onZoomRange={onZoomRange} isZoomed={isZoomed} onResetZoom={onResetZoom} />
                     {t?.health && (
                       <div className="health-summary-grid">
-                        {linux && (<>
+                        {has('disk_io') && (<>
                           <div className="health-kv-card">
                             <span className="kv-label">读写吞吐</span>
                             <strong className="tabular">R {formatBytesRate(t.health.disk_read_bps ?? 0)} / W {formatBytesRate(t.health.disk_write_bps ?? 0)}</strong>
@@ -504,15 +504,15 @@ export function NodeDetailView({
                             <span className="kv-label">IOPS</span>
                             <strong className="tabular">R {(t.health.disk_read_iops ?? 0).toFixed(0)} / W {(t.health.disk_write_iops ?? 0).toFixed(0)}</strong>
                           </div>
-                          <div className="health-kv-card">
+                          {has('disk_latency') && <div className="health-kv-card">
                             <span className="kv-label">队列 await / 繁忙度</span>
                             <strong className="tabular">{(t.health.disk_await_ms ?? 0).toFixed(2)} ms · {(t.health.disk_util_pct ?? 0).toFixed(1)}%</strong>
-                          </div>
+                          </div>}
                         </>)}
-                        <div className="health-kv-card">
+                        {t.health.bench_at && <div className="health-kv-card">
                           <span className="kv-label">4KB 读 / 写 / fsync</span>
                           <strong className="tabular">{(t.health.disk_read_lat_ms ?? 0).toFixed(2)} / {(t.health.disk_write_lat_ms ?? 0).toFixed(2)} / {(t.health.disk_fsync_ms ?? 0).toFixed(2)} ms</strong>
-                        </div>
+                        </div>}
                       </div>
                     )}
                   </div>
@@ -541,28 +541,41 @@ export function NodeDetailView({
                             </span>
                           </div>
                         )}
+                        {[
+                          ['CPU 频率', t.cpu_freq_mhz, ' MHz'],
+                          ['CPU 温度', t.health.cpu_temp_c, ' °C'],
+                          ['处理器队列', t.health.processor_queue, ''],
+                          ['内存压力', t.health.memory_pressure_label, ''],
+                          ['已提交内存占比', t.health.commit_pct, '%'],
+                          ['已建立 TCP 连接', t.health.tcp_established, ''],
+                        ].map(([title, value, unit]) => value != null && (
+                          <div className="health-kv-card" key={title}>
+                            <span className="kv-label">{title}</span>
+                            <strong className="tabular">{value}{unit}</strong>
+                          </div>
+                        ))}
                         <div className="health-kv-card">
                           <span className="kv-label">CPU 调度与抢占</span>
-                          {linux && t.health.oversell_supported && (
+                          {has('steal') && t.health.oversell_supported && (
                             <strong className="tabular">{(t.health.cpu_steal_pct ?? 0).toFixed(2)}% Steal</strong>
                           )}
                           <span className="meter-sub tabular">
-                            P99 {t.health.cpu_sched_p99_us ? `${(t.health.cpu_sched_p99_us / 1000).toFixed(2)} ms` : '—'}{linux && ` · PSI ${(t.health.psi_cpu_some10 ?? 0).toFixed(1)}%`}
+                            P99 {t.health.cpu_sched_p99_us ? `${(t.health.cpu_sched_p99_us / 1000).toFixed(2)} ms` : '—'}{has('psi') && ` · PSI ${(t.health.psi_cpu_some10 ?? 0).toFixed(1)}%`}
                           </span>
                         </div>
                         <div className="health-kv-card">
                           <span className="kv-label">内存访问延迟</span>
                           <strong className="tabular">{t.health.mem_lat_ns && t.health.mem_lat_ns > 0 ? `${Math.round(t.health.mem_lat_ns)} ns` : '—'}</strong>
                           <span className="meter-sub tabular">
-                            {t.health.mem_swap_total_bytes ? `Swap ${(t.health.mem_swap_pct ?? 0).toFixed(1)}%` : ''}{linux && ` PSI ${(t.health.psi_mem_some10 ?? 0).toFixed(1)}%`}
+                            {t.health.mem_swap_total_bytes ? `${has('pagefile') ? '分页文件' : 'Swap'} ${(t.health.mem_swap_pct ?? 0).toFixed(1)}%` : ''}{has('psi') && ` PSI ${(t.health.psi_mem_some10 ?? 0).toFixed(1)}%`}
                           </span>
                         </div>
                         <div className="health-kv-card">
                           <span className="kv-label">磁盘 I/O 延迟</span>
                           <strong className="tabular">{t.health.disk_fsync_ms && t.health.disk_fsync_ms > 0 ? `${t.health.disk_fsync_ms.toFixed(2)} ms` : '—'} fsync</strong>
-                          {linux && (
+                          {has('disk_latency') && (
                             <span className="meter-sub tabular">
-                              await {(t.health.disk_await_ms ?? 0).toFixed(2)} ms · PSI {(t.health.psi_io_some10 ?? 0).toFixed(1)}%
+                              await {(t.health.disk_await_ms ?? 0).toFixed(2)} ms{has('psi') && ` · PSI ${(t.health.psi_io_some10 ?? 0).toFixed(1)}%`}
                             </span>
                           )}
                         </div>
@@ -616,7 +629,7 @@ export function NodeDetailView({
 
                     {healthTab === 'cpu' && (
                       <div className="health-chart-stack">
-                        {linux && t?.health?.oversell_supported && (
+                        {has('steal') && t?.health?.oversell_supported && (
                           <TelemetryChart title="CPU Steal 比例" icon="cpu" unit="%" points={series.steal} range={activeRange} stepSec={activeHealthStepSec} color="#9e2a2b" loading={loading} onZoomRange={onZoomRange} isZoomed={isZoomed} onResetZoom={onResetZoom} />
                         )}
                         <TelemetryChart title="CPU 调度唤醒 P99 延迟" icon="schedule" unit=" ms" points={series.sched} range={activeRange} stepSec={activeHealthStepSec} color="#262626" loading={loading} onZoomRange={onZoomRange} isZoomed={isZoomed} onResetZoom={onResetZoom} />
@@ -629,14 +642,14 @@ export function NodeDetailView({
                     {healthTab === 'memory' && (
                       <div className="health-chart-stack">
                         <TelemetryChart title="内存随机访问延迟 (8 MiB 指针链)" icon="memory" unit=" ns" points={series.memLat} range={activeRange} stepSec={activeHealthStepSec} color="#2d55a6" loading={loading} onZoomRange={onZoomRange} isZoomed={isZoomed} onResetZoom={onResetZoom} />
-                        {t?.health && (linux || !!t.health.mem_swap_total_bytes) && (
+                        {t?.health && (has('vmstat') || !!t.health.mem_swap_total_bytes) && (
                           <div className="health-summary-grid">
-                            <div className="health-kv-card">
-                              <span className="kv-label">Swap 占用</span>
+                            {!!t.health.mem_swap_total_bytes && <div className="health-kv-card">
+                              <span className="kv-label">{has('pagefile') ? '分页文件' : 'Swap'} 占用</span>
                               <strong className="tabular">{(t.health.mem_swap_pct ?? 0).toFixed(1)}%</strong>
                               <span className="meter-sub tabular">{formatBytes(t.health.mem_swap_used_bytes)} / {formatBytes(t.health.mem_swap_total_bytes)}</span>
-                            </div>
-                            {linux && (<>
+                            </div>}
+                            {has('vmstat') && (<>
                               <div className="health-kv-card">
                                 <span className="kv-label">换入 / 换出</span>
                                 <strong className="tabular">{(t.health.mem_swap_in_ps ?? 0).toFixed(1)} / {(t.health.mem_swap_out_ps ?? 0).toFixed(1)} p/s</strong>
@@ -645,10 +658,10 @@ export function NodeDetailView({
                                 <span className="kv-label">主缺页率</span>
                                 <strong className="tabular">{(t.health.mem_pgmajfault_ps ?? 0).toFixed(1)} /s</strong>
                               </div>
-                              <div className="health-kv-card">
+                              {has('psi') && <div className="health-kv-card">
                                 <span className="kv-label">内存 PSI (some / full)</span>
                                 <strong className="tabular">{(t.health.psi_mem_some10 ?? 0).toFixed(1)}% / {(t.health.psi_mem_full10 ?? 0).toFixed(1)}%</strong>
-                              </div>
+                              </div>}
                             </>)}
                           </div>
                         )}
@@ -661,20 +674,20 @@ export function NodeDetailView({
                           <div className="health-chart-cell">
                             <TelemetryChart title="磁盘 fsync 延迟" icon="storage" unit=" ms" points={series.diskLat} range={activeRange} stepSec={activeHealthStepSec} color="#226344" compact loading={loading} onZoomRange={onZoomRange} isZoomed={isZoomed} onResetZoom={onResetZoom} />
                           </div>
-                          {linux && (
+                          {has('disk_latency') && (
                             <div className="health-chart-cell">
                               <TelemetryChart title="队列平均等待 await" icon="schedule" unit=" ms" points={series.diskAwait} range={activeRange} stepSec={activeHealthStepSec} color="#7a5311" compact loading={loading} onZoomRange={onZoomRange} isZoomed={isZoomed} onResetZoom={onResetZoom} />
                             </div>
                           )}
                         </div>
-                        {linux && (
+                        {has('disk_latency') && (
                           <div className="health-chart-cell">
                             <TelemetryChart title="磁盘繁忙度 util" icon="speed" unit="%" points={series.diskUtil} range={activeRange} stepSec={activeHealthStepSec} color="#262626" fixedMax={100} loading={loading} onZoomRange={onZoomRange} isZoomed={isZoomed} onResetZoom={onResetZoom} />
                           </div>
                         )}
                         {t?.health && (
                           <div className="health-summary-grid">
-                            {linux && (<>
+                            {has('disk_io') && (<>
                               <div className="health-kv-card">
                                 <span className="kv-label">读写吞吐</span>
                                 <strong className="tabular">R {formatBytesRate(t.health.disk_read_bps ?? 0)} / W {formatBytesRate(t.health.disk_write_bps ?? 0)}</strong>
@@ -683,18 +696,18 @@ export function NodeDetailView({
                                 <span className="kv-label">IOPS</span>
                                 <strong className="tabular">R {(t.health.disk_read_iops ?? 0).toFixed(0)} / W {(t.health.disk_write_iops ?? 0).toFixed(0)}</strong>
                               </div>
-                              <div className="health-kv-card">
+                              {has('disk_latency') && <div className="health-kv-card">
                                 <span className="kv-label">队列 await / 繁忙度</span>
                                 <strong className="tabular">{(t.health.disk_await_ms ?? 0).toFixed(2)} ms · {(t.health.disk_util_pct ?? 0).toFixed(1)}%</strong>
-                              </div>
+                              </div>}
                             </>)}
-                            <div className="health-kv-card">
+                            {t.health.bench_at && <div className="health-kv-card">
                               <span className="kv-label">4KB 读 / 写 / fsync</span>
                               <strong className="tabular">{(t.health.disk_read_lat_ms ?? 0).toFixed(2)} / {(t.health.disk_write_lat_ms ?? 0).toFixed(2)} / {(t.health.disk_fsync_ms ?? 0).toFixed(2)} ms</strong>
-                            </div>
+                            </div>}
                           </div>
                         )}
-                        {linux && (history?.health?.length ?? 0) > 0 && (
+                        {has('disk_io') && (history?.health?.length ?? 0) > 0 && (
                           <div className="health-table-wrap">
                             <table className="health-data-table">
                               <thead>
@@ -702,8 +715,7 @@ export function NodeDetailView({
                                   <th>时间</th>
                                   <th>读 / 写</th>
                                   <th>IOPS</th>
-                                  <th>await</th>
-                                  <th>繁忙度</th>
+                                  {has('disk_latency') && <><th>await</th><th>繁忙度</th></>}
                                   <th>4KB 读 / 写 / fsync</th>
                                 </tr>
                               </thead>
@@ -716,8 +728,8 @@ export function NodeDetailView({
                                       <td>{new Date(row.ts * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })}</td>
                                       <td>{formatBytesRate(row.disk_read_bps_avg ?? 0)} / {formatBytesRate(row.disk_write_bps_avg ?? 0)}</td>
                                       <td>{(row.disk_read_iops_avg ?? 0).toFixed(0)} / {(row.disk_write_iops_avg ?? 0).toFixed(0)}</td>
-                                      <td>{(row.disk_await_ms_avg ?? 0).toFixed(2)} ms</td>
-                                      <td>{(row.disk_util_pct_avg ?? 0).toFixed(1)}%</td>
+                                      {has('disk_latency') && <><td>{(row.disk_await_ms_avg ?? 0).toFixed(2)} ms</td>
+                                      <td>{(row.disk_util_pct_avg ?? 0).toFixed(1)}%</td></>}
                                       <td>{(row.disk_read_lat_ms_avg ?? 0).toFixed(2)} / {(row.disk_write_lat_ms_avg ?? 0).toFixed(2)} / {(row.disk_fsync_ms_avg ?? 0).toFixed(2)} ms</td>
                                     </tr>
                                   ))}
