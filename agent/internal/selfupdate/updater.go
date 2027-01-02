@@ -124,7 +124,7 @@ func (u *Updater) CheckAndApply(ctx context.Context, force bool, targetVersion s
 
 	rel, err := u.fetchRelease(ctx, targetVersion)
 	if err != nil {
-		u.emit(Status{State: "failed", Progress: 0, Message: err.Error()})
+		u.emit(Status{State: "failed", Progress: 0, TargetVersion: targetVersion, Message: err.Error()})
 		return err
 	}
 	if !force && !isNewerVersion(u.cfg.CurrentVersion, rel.TagName) {

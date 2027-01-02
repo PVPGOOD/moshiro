@@ -149,6 +149,8 @@ func (c *Console) enrollAgent(r *http.Request) (httpx.Result, error) {
 			return httpx.Result{}, err
 		}
 	}
+	// The newly issued credential has not left this handler yet. Retire the previous session.
+	c.agentHub.Disconnect(res.NodeID)
 	_ = c.audit.Record(r.Context(), nil, auditEvent{
 		Action: "agent_enrolled",
 		Actor:  "agent:" + res.Name,

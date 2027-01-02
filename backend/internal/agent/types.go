@@ -916,6 +916,8 @@ type AdminAgentOverviewItem struct {
 	WorkStateTone        string             `json:"work_state_tone"`
 	Version              string             `json:"version,omitempty"`
 	Commit               string             `json:"commit,omitempty"`
+	UpdateMessage        string             `json:"update_message,omitempty"`
+	UpdateTargetVersion  string             `json:"update_target_version,omitempty"`
 	UpdateAvailable      bool               `json:"update_available"`
 	AutoUpdate           bool               `json:"auto_update"`
 	UpdateChannel        string             `json:"update_channel"`

@@ -4,11 +4,15 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"log/slog"
+	"net/url"
+	"regexp"
 	"strings"
 	"time"
 
 	"moshiro/backend/internal/metrics"
+	"moshiro/internal/update"
 )
 
 type HelloPayload struct {
@@ -56,6 +60,7 @@ func (s *Service) RecordHello(ctx context.Context, id int64, p HelloPayload) err
 	quicReady := p.QUICReady
 	pubV4 := sanitizePublicIP(p.PublicIPv4, false)
 	pubV6 := sanitizePublicIP(p.PublicIPv6, true)
+	var telemetryJSON any
 	if p.Telemetry != nil {
 		if pubV4 == "" {
 			pubV4 = sanitizePublicIP(p.Telemetry.PublicIPv4, false)
@@ -84,88 +89,82 @@ func (s *Service) RecordHello(ctx context.Context, id int64, p HelloPayload) err
 			}
 		}
 		if b, err := json.Marshal(p.Telemetry); err == nil {
-			ver := strings.TrimSpace(p.Version)
-			rtMode := strings.TrimSpace(p.RuntimeMode)
-			_, err = s.db.ExecContext(ctx, `
-				UPDATE agent_nodes SET
-					version = ?, commit_hash = ?, build_time = ?, go_version = ?, runtime_mode = ?,
-					os = ?, arch = ?, probe_ready = ?, tcp_ready = ?, quic_ready = ?, quic_alpn = ?, quic_error = ?,
-					public_ipv4 = CASE WHEN ? <> '' THEN ? ELSE public_ipv4 END,
-					public_ipv6 = CASE WHEN ? <> '' THEN ? ELSE public_ipv6 END,
-					config_applied_version = CASE WHEN ? > config_applied_version THEN ? ELSE config_applied_version END,
-					update_state = CASE
-						WHEN ? <> '' AND update_target_version = ? AND update_state IN ('checking', 'downloading', 'applying', 'failed') THEN 'up_to_date'
-						WHEN ? = 'container' AND update_state = 'failed' THEN 'up_to_date'
-						ELSE update_state
-					END,
-					update_progress = CASE
-						WHEN ? <> '' AND update_target_version = ? AND update_state IN ('checking', 'downloading', 'applying', 'failed') THEN 100
-						WHEN ? = 'container' AND update_state = 'failed' THEN 100
-						ELSE update_progress
-					END,
-					update_message = CASE
-						WHEN ? <> '' AND update_target_version = ? AND update_state IN ('checking', 'downloading', 'applying', 'failed') THEN '当前已是最新版本'
-						WHEN ? = 'container' AND update_state = 'failed' THEN '容器模式由宿主机自动更新管理'
-						ELSE update_message
-					END,
-					install_step = 'healthy', install_progress = 100, install_message = '节点已上线就绪', install_error = '',
-					install_updated_at = ?, install_deadline_at = '',
-					install_report_hash = '', install_report_expires_at = '',
-					telemetry_json = ?, last_heartbeat_at = ?, updated_at = ?
-				WHERE id = ?
-			`, ver, strings.TrimSpace(p.Commit), strings.TrimSpace(p.BuildTime),
-				strings.TrimSpace(p.GoVersion), rtMode,
-				strings.TrimSpace(p.OS), strings.TrimSpace(p.Arch),
-				boolToInt(p.ProbeReady), boolToInt(tcpReady), boolToInt(quicReady), strings.TrimSpace(p.QUICALPN), strings.TrimSpace(p.QUICError),
-				pubV4, pubV4, pubV6, pubV6, p.ConfigAppliedVersion, p.ConfigAppliedVersion,
-				ver, ver, rtMode,
-				ver, ver, rtMode,
-				ver, ver, rtMode,
-				nowStr,
-				string(b), nowStr, nowStr, id)
-			return err
+			telemetryJSON = string(b)
 		}
 	}
-	ver := strings.TrimSpace(p.Version)
-	rtMode := strings.TrimSpace(p.RuntimeMode)
-	_, err := s.db.ExecContext(ctx, `
-		UPDATE agent_nodes SET
-			version = ?, commit_hash = ?, build_time = ?, go_version = ?, runtime_mode = ?,
-			os = ?, arch = ?, probe_ready = ?, tcp_ready = ?, quic_ready = ?, quic_alpn = ?, quic_error = ?,
-			public_ipv4 = CASE WHEN ? <> '' THEN ? ELSE public_ipv4 END,
-			public_ipv6 = CASE WHEN ? <> '' THEN ? ELSE public_ipv6 END,
-			config_applied_version = CASE WHEN ? > config_applied_version THEN ? ELSE config_applied_version END,
-			update_state = CASE
-				WHEN ? <> '' AND update_target_version = ? AND update_state IN ('checking', 'downloading', 'applying', 'failed') THEN 'up_to_date'
-				WHEN ? = 'container' AND update_state = 'failed' THEN 'up_to_date'
-				ELSE update_state
-			END,
-			update_progress = CASE
-				WHEN ? <> '' AND update_target_version = ? AND update_state IN ('checking', 'downloading', 'applying', 'failed') THEN 100
-				WHEN ? = 'container' AND update_state = 'failed' THEN 100
-				ELSE update_progress
-			END,
-			update_message = CASE
-				WHEN ? <> '' AND update_target_version = ? AND update_state IN ('checking', 'downloading', 'applying', 'failed') THEN '当前已是最新版本'
-				WHEN ? = 'container' AND update_state = 'failed' THEN '容器模式由宿主机自动更新管理'
-				ELSE update_message
-			END,
-			install_step = 'healthy', install_progress = 100, install_message = '节点已上线就绪', install_error = '',
-			install_updated_at = ?, install_deadline_at = '',
-			install_report_hash = '', install_report_expires_at = '',
-			last_heartbeat_at = ?, updated_at = ?
-		WHERE id = ?
-	`, ver, strings.TrimSpace(p.Commit), strings.TrimSpace(p.BuildTime),
-		strings.TrimSpace(p.GoVersion), rtMode,
-		strings.TrimSpace(p.OS), strings.TrimSpace(p.Arch),
-		boolToInt(p.ProbeReady), boolToInt(tcpReady), boolToInt(quicReady), strings.TrimSpace(p.QUICALPN), strings.TrimSpace(p.QUICError),
-		pubV4, pubV4, pubV6, pubV6, p.ConfigAppliedVersion, p.ConfigAppliedVersion,
-		ver, ver, rtMode,
-		ver, ver, rtMode,
-		ver, ver, rtMode,
-		nowStr,
-		nowStr, nowStr, id)
-	return err
+	ver, mode := strings.TrimSpace(p.Version), strings.TrimSpace(p.RuntimeMode)
+	return s.writes.Do(ctx, func(ctx context.Context, tx *sql.Tx) error {
+		var state, target, channel, step string
+		var waitingForEnroll bool
+		err := tx.QueryRowContext(ctx, `
+			UPDATE agent_nodes SET
+				version = ?, commit_hash = ?, build_time = ?, go_version = ?, runtime_mode = ?,
+				os = ?, arch = ?, probe_ready = ?, tcp_ready = ?, quic_ready = ?, quic_alpn = ?, quic_error = ?,
+				public_ipv4 = COALESCE(NULLIF(?, ''), public_ipv4),
+				public_ipv6 = COALESCE(NULLIF(?, ''), public_ipv6),
+				config_applied_version = CASE WHEN ? BETWEEN config_applied_version AND config_version AND config_sync_error = '' THEN ? ELSE config_applied_version END,
+				work_state = 'idle', last_error = '', telemetry_json = COALESCE(?, telemetry_json), last_heartbeat_at = ?, updated_at = ?
+			WHERE id = ? AND disabled = 0
+			RETURNING update_state, update_target_version, update_channel, install_step, enroll_token_hash<>''
+		`, ver, strings.TrimSpace(p.Commit), strings.TrimSpace(p.BuildTime), strings.TrimSpace(p.GoVersion), mode,
+			strings.TrimSpace(p.OS), strings.TrimSpace(p.Arch), boolToInt(p.ProbeReady), boolToInt(tcpReady), boolToInt(quicReady), strings.TrimSpace(p.QUICALPN), strings.TrimSpace(p.QUICError),
+			pubV4, pubV6, p.ConfigAppliedVersion, p.ConfigAppliedVersion, telemetryJSON, nowStr, nowStr, id).Scan(&state, &target, &channel, &step, &waitingForEnroll)
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		// A reconnect from the existing installation cannot finish a newly issued install.
+		if !waitingForEnroll && p.ProbeReady && (IsActiveInstallStep(step) || step == "") {
+			_, err = tx.ExecContext(ctx, `UPDATE agent_nodes SET
+				install_step = 'healthy', install_progress = 100, install_message = '节点已上线就绪', install_error = '',
+				install_updated_at = ?, install_deadline_at = '', install_report_hash = '', install_report_expires_at = '' WHERE id = ?`, nowStr, id)
+			if err != nil {
+				return err
+			}
+		}
+		if next, ok := reconcileUpdate(ver, mode, channel, state, target); ok {
+			_, err = tx.ExecContext(ctx, `UPDATE agent_nodes SET update_state=?,update_progress=?,update_target_version=?,update_message=? WHERE id=?`, next.State, next.Progress, next.TargetVersion, next.Message, id)
+		}
+		return err
+	})
+}
+
+// Compare only stable tags. Development builds do not establish that a release was installed.
+var releaseVersion = regexp.MustCompile(`^v?[0-9]+\.[0-9]+\.[0-9]+$`)
+
+func newerRelease(candidate, current string) bool {
+	return releaseVersion.MatchString(candidate) && releaseVersion.MatchString(current) && update.CompareVersions(candidate, current) > 0
+}
+
+func reconcileUpdate(version, mode, channel, state, target string) (UpdateStatusPayload, bool) {
+	switch state {
+	case "failed", "checking", "downloading", "applying", "succeeded", "up_to_date":
+	default:
+		return UpdateStatusPayload{}, false
+	}
+	if mode == "container" && state == "failed" {
+		return UpdateStatusPayload{State: "up_to_date", Progress: 100, Message: "容器模式由宿主机自动更新管理"}, true
+	}
+	exact := version != "" && target != "" && strings.TrimPrefix(version, "v") == strings.TrimPrefix(target, "v")
+	reached := exact || channel != UpdateChannelPinned && newerRelease(version, target)
+	if reached {
+		if state == "succeeded" && exact {
+			return UpdateStatusPayload{State: "succeeded", Progress: 100, TargetVersion: version, Message: "已运行更新版本"}, true
+		}
+		if state == "up_to_date" && version == target {
+			return UpdateStatusPayload{}, false
+		}
+		return UpdateStatusPayload{State: "up_to_date", Progress: 100, TargetVersion: version, Message: "已运行目标版本或更高版本"}, true
+	}
+	if (newerRelease(target, version) || channel == UpdateChannelPinned && newerRelease(version, target)) && (state == "succeeded" || state == "up_to_date") {
+		return UpdateStatusPayload{State: "failed", TargetVersion: target, Message: "重连后运行版本与更新目标不符，请检查重启或回滚记录"}, true
+	}
+	if state == "checking" || state == "downloading" || state == "applying" {
+		return UpdateStatusPayload{State: "idle"}, true
+	}
+	return UpdateStatusPayload{}, false
 }
 
 func (s *Service) RecordHeartbeat(ctx context.Context, id int64, workState string, probeReady bool, lastError string, telemetry *Telemetry) error {
@@ -361,17 +360,17 @@ func (s *Service) RecordHeartbeatPayload(ctx context.Context, id int64, p Heartb
 	}
 	return s.writes.Do(ctx, func(ctx context.Context, tx *sql.Tx) error {
 		_, err := tx.ExecContext(ctx, `
- UPDATE agent_nodes SET
+		UPDATE agent_nodes SET
 			work_state = ?, probe_ready = ?, tcp_ready = ?, quic_ready = ?,
-			quic_alpn = CASE WHEN ? <> '' THEN ? ELSE quic_alpn END,
+			quic_alpn = ?,
 			quic_error = ?,
 			public_ipv4 = CASE WHEN ? <> '' THEN ? ELSE public_ipv4 END,
 			public_ipv6 = CASE WHEN ? <> '' THEN ? ELSE public_ipv6 END,
-			config_applied_version = CASE WHEN ? > config_applied_version THEN ? ELSE config_applied_version END,
+			config_applied_version = CASE WHEN ? BETWEEN config_applied_version AND config_version AND config_sync_error = '' THEN ? ELSE config_applied_version END,
 			telemetry_json = COALESCE(?,telemetry_json), last_heartbeat_at = ?, last_error = ?, updated_at = ?
-		WHERE id = ?
+		WHERE id = ? AND disabled = 0
 	`, ws, boolToInt(p.ProbeReady), boolToInt(tcpReady), boolToInt(quicReady),
-			strings.TrimSpace(p.QUICALPN), strings.TrimSpace(p.QUICALPN), strings.TrimSpace(p.QUICError),
+			strings.TrimSpace(p.QUICALPN), strings.TrimSpace(p.QUICError),
 			pubV4, pubV4, pubV6, pubV6, p.ConfigAppliedVersion, p.ConfigAppliedVersion,
 			telemetryJSON, nowStr, strings.TrimSpace(p.LastError), nowStr, id)
 		return err
@@ -382,27 +381,53 @@ func (s *Service) RecordConfigAck(ctx context.Context, id int64, p ConfigAckPayl
 	nowStr := time.Now().UTC().Format(time.RFC3339)
 	_, err := s.db.ExecContext(ctx, `
 		UPDATE agent_nodes SET
-			config_applied_version = CASE WHEN ? > 0 THEN ? ELSE config_applied_version END,
+			config_applied_version = CASE WHEN ? = '' THEN config_version ELSE config_applied_version END,
 			config_synced_at = ?,
 			config_sync_error = ?,
 			probe_ready = ?,
 			tcp_ready = ?,
 			quic_ready = ?,
-			quic_alpn = CASE WHEN ? <> '' THEN ? ELSE quic_alpn END,
+			quic_alpn = ?,
 			quic_error = ?,
 			last_heartbeat_at = ?,
 			updated_at = ?
-		WHERE id = ?
-	`, p.ConfigVersion, p.ConfigVersion, nowStr, strings.TrimSpace(p.Error),
+		WHERE id = ? AND config_version = ? AND disabled = 0
+	`, strings.TrimSpace(p.Error), nowStr, strings.TrimSpace(p.Error),
 		boolToInt(p.ProbeReady), boolToInt(p.TCPReady), boolToInt(p.QUICReady),
-		strings.TrimSpace(p.QUICALPN), strings.TrimSpace(p.QUICALPN), strings.TrimSpace(p.QUICError),
-		nowStr, nowStr, id)
+		strings.TrimSpace(p.QUICALPN), strings.TrimSpace(p.QUICError),
+		nowStr, nowStr, id, p.ConfigVersion)
 	return err
+}
+
+var updateURL = regexp.MustCompile(`(?i)https?://[^\s"']+`)
+
+func cleanUpdateMessage(message string) string {
+	text := updateURL.ReplaceAllStringFunc(strings.TrimSpace(message), func(raw string) string {
+		u, err := url.Parse(raw)
+		if err != nil || u.Hostname() == "" {
+			return "[URL]"
+		}
+		if strings.HasSuffix(u.Path, "/SHA256SUMS") {
+			return u.Hostname() + "/SHA256SUMS"
+		}
+		return u.Hostname()
+	})
+	if len(text) > 512 {
+		runes := []rune(text)
+		return string(runes[:min(512, len(runes))])
+	}
+	return text
 }
 
 func (s *Service) RecordUpdateStatus(ctx context.Context, id int64, p UpdateStatusPayload) error {
 	nowStr := time.Now().UTC().Format(time.RFC3339)
 	st := strings.TrimSpace(p.State)
+	switch st {
+	case "checking", "downloading", "applying", "failed", "succeeded", "up_to_date", "idle":
+	default:
+		return ErrBadInput
+	}
+	target := strings.TrimSpace(p.TargetVersion)
 	prog := p.Progress
 	if prog < 0 {
 		prog = 0
@@ -415,10 +440,14 @@ func (s *Service) RecordUpdateStatus(ctx context.Context, id int64, p UpdateStat
 	}
 	_, err := s.db.ExecContext(ctx, `
 		UPDATE agent_nodes SET
-			update_state = ?, update_progress = ?, update_target_version = ?, update_message = ?,
+			update_state = ?, update_progress = ?,
+			update_target_version = CASE
+				WHEN ? = 'failed' AND ? = '' AND update_state IN ('checking', 'downloading', 'applying') THEN update_target_version
+				ELSE ? END,
+			update_message = ?,
 			work_state = ?, last_heartbeat_at = ?, updated_at = ?
-		WHERE id = ?
-	`, st, prog, strings.TrimSpace(p.TargetVersion), strings.TrimSpace(p.Message), workState, nowStr, nowStr, id)
+		WHERE id = ? AND disabled = 0
+	`, st, prog, st, target, target, cleanUpdateMessage(p.Message), workState, nowStr, nowStr, id)
 	return err
 }
 
@@ -536,15 +565,6 @@ func (s *Service) recentQUICSummaries(ctx context.Context) map[int64]*QUICHealth
 	return out
 }
 
-func versionDiffers(current, latest string) bool {
-	c := strings.TrimPrefix(strings.TrimSpace(current), "v")
-	l := strings.TrimPrefix(strings.TrimSpace(latest), "v")
-	if c == "" || c == "dev" || l == "" || l == "dev" {
-		return false
-	}
-	return c != l
-}
-
 func (s *Service) GetAdminOverview(ctx context.Context, latestReleaseTag string) (AdminAgentOverview, error) {
 	view, err := s.ListNodes(ctx)
 	if err != nil {
@@ -557,7 +577,7 @@ func (s *Service) GetAdminOverview(ctx context.Context, latestReleaseTag string)
 	for _, n := range view.Items {
 		ov.Total++
 		switch n.State {
-		case StateOnline:
+		case StateOnline, StateUpdating:
 			ov.Online++
 		case StateDegraded:
 			ov.Degraded++
@@ -571,6 +591,16 @@ func (s *Service) GetAdminOverview(ctx context.Context, latestReleaseTag string)
 		}
 		if n.PublicIPv4 != "" && n.PublicIPv6 != "" {
 			ov.DualStackCount++
+		}
+		latest := ov.LatestReleaseTag
+		if n.UpdateChannel == UpdateChannelPinned {
+			latest = n.UpdatePinnedVersion
+		}
+		available := newerRelease(latest, n.Version)
+		if available && n.UpdateState == "up_to_date" {
+			n.UpdateState = "idle"
+			n.UpdateStateLabel, n.UpdateStateTone = UpdateStateMeta(n.UpdateState)
+			n.UpdateMessage = ""
 		}
 		ov.Nodes = append(ov.Nodes, AdminAgentOverviewItem{
 			ID:                   n.ID,
@@ -586,12 +616,14 @@ func (s *Service) GetAdminOverview(ctx context.Context, latestReleaseTag string)
 			WorkStateTone:        n.WorkStateTone,
 			Version:              n.Version,
 			Commit:               n.Commit,
-			UpdateAvailable:      versionDiffers(n.Version, ov.LatestReleaseTag),
+			UpdateAvailable:      available,
 			AutoUpdate:           n.AutoUpdate,
 			UpdateChannel:        n.UpdateChannel,
 			UpdateState:          n.UpdateState,
 			UpdateStateLabel:     n.UpdateStateLabel,
 			UpdateStateTone:      n.UpdateStateTone,
+			UpdateMessage:        n.UpdateMessage,
+			UpdateTargetVersion:  n.UpdateTargetVersion,
 			InstallStep:          n.InstallStep,
 			InstallStepLabel:     n.InstallStepLabel,
 			InstallStepTone:      n.InstallStepTone,

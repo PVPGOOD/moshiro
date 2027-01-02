@@ -1,3 +1,4 @@
+import { UpdateFailure } from './agents/UpdateFailure'
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react'
 import { Link, useLocation, useNavigate } from 'react-router'
 import { AnimatePresence, motion } from 'motion/react'
@@ -386,6 +387,7 @@ export function OverviewPage() {
                           <div className="node-cell-sub">
                             {node.commit ? node.commit.slice(0, 7) : '—'} · {node.auto_update ? (node.update_channel === 'pinned' ? '锁定版本' : '静默更新') : '手动更新'}
                           </div>
+                        <UpdateFailure node={node} />
                         </td>
                         <td className="traffic-nowrap">
                           <div className="node-badge-line">

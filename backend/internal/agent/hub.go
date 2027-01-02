@@ -1241,6 +1241,12 @@ func (h *Hub) HandleConnect(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			return
 		}
+		h.mu.RLock()
+		current := h.conns[node.ID] == ac
+		h.mu.RUnlock()
+		if !current {
+			return
+		}
 		recordCtrl(node.ID, int64(len(data)), 0)
 		var env Envelope
 		if err := json.Unmarshal(data, &env); err != nil || env.V != ProtocolVersion {

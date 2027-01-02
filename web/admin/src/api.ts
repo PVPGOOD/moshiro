@@ -648,6 +648,8 @@ export type AdminAgentOverviewItem = {
   version?: string
   commit?: string
   update_available: boolean
+  update_message?: string
+  update_target_version?: string
   auto_update: boolean
   update_channel: string
   update_state: string

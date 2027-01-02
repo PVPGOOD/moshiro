@@ -1,3 +1,4 @@
+import { UpdateFailure } from './UpdateFailure'
 import { useEffect, useState, type FormEvent } from 'react'
 import { AnimatePresence, motion } from 'motion/react'
 import { api, errorMessage, type AgentInstallCommands, type AgentNode, type AgentNodeListView, type DisplayTelemetryFields } from '../api'
@@ -500,6 +501,7 @@ export function NodesSection() {
                 )}
               </div>
             )}
+            {node && <UpdateFailure node={node} />}
             <div className="toggle-list">
               <label className="toggle-row">
                 <span className="toggle-row-text">
@@ -721,6 +723,7 @@ export function NodesSection() {
                             ? (node.update_channel === 'pinned' ? `锁定 ${node.update_pinned_version || '—'}` : `自动 · 每 ${node.update_check_interval_min}m`)
                             : '手动更新'}
                       </div>
+                    <UpdateFailure node={node} />
                     </td>
                     <td className="is-num">
                       <div className="row-actions is-compact" style={{ justifyContent: 'flex-end' }}>

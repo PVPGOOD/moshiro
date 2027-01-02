@@ -426,9 +426,7 @@ func (rs *runtimeState) applyConfig(ctx context.Context, next ConfigSyncPayload)
 		s.QUICError = st.QUICError
 		s.Protocols = cfgSnap.Protocols
 		s.WorkState = rs.currentWorkState()
-		if st.LastError != "" {
-			s.LastError = st.LastError
-		}
+		s.LastError = st.LastError
 	})
 	_ = rs.send(ctx, "config.ack", ConfigAckPayload{
 		ConfigVersion: cfgSnap.ConfigVersion,

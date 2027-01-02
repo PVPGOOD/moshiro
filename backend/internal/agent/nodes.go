@@ -17,18 +17,30 @@ func computeNodeState(n *Node, enrolled bool, now time.Time) {
 		n.State = StateDisabled
 	case !enrolled:
 		n.State = StatePending
-	case n.WorkState == WorkUpdating:
-		n.State = StateUpdating
 	case n.LastHeartbeatAt == "":
 		n.State = StateOffline
 	default:
 		t, err := time.Parse(time.RFC3339, n.LastHeartbeatAt)
 		if err != nil || now.Sub(t) > max(offlineThreshold, 2*time.Duration(n.TelemetryReportSec)*time.Second) {
 			n.State = StateOffline
+		} else if n.WorkState == WorkUpdating {
+			n.State = StateUpdating
 		} else if n.LastError != "" || !n.ProbeReady {
 			n.State = StateDegraded
 		} else {
 			n.State = StateOnline
+		}
+	}
+	if n.State == StateOffline || n.State == StateDisabled || n.State == StatePending {
+		if n.WorkState == WorkUpdating || n.WorkState == WorkProbing {
+			n.WorkState = WorkIdle
+		}
+		switch n.UpdateState {
+		case "checking", "downloading", "applying":
+			n.UpdateState = "idle"
+			n.UpdateProgress = 0
+			n.UpdateMessage = ""
+			n.UpdateTargetVersion = ""
 		}
 	}
 	n.StateLabel, n.StateTone = stateMeta(n.State)
@@ -37,9 +49,11 @@ func computeNodeState(n *Node, enrolled bool, now time.Time) {
 	}
 	n.WorkStateLabel, n.WorkStateTone = workStateMeta(n.WorkState)
 	n.UpdateStateLabel, n.UpdateStateTone = UpdateStateMeta(n.UpdateState)
+	n.UpdateMessage = cleanUpdateMessage(n.UpdateMessage)
 
 	// Install step state machine with timeout fallback (single source of truth).
-	if n.State == StateOnline {
+	if n.State == StateOnline && n.TokenExpiresAt == "" && (IsActiveInstallStep(n.InstallStep) || n.InstallStep == "") {
+		n.InstallMessage = "节点已上线就绪"
 		n.InstallStep = InstallStepHealthy
 		if n.InstallProgress < 100 {
 			n.InstallProgress = 100
@@ -49,7 +63,7 @@ func computeNodeState(n *Node, enrolled bool, now time.Time) {
 	} else if !enrolled && n.InstallStep == "" {
 		n.InstallStep = InstallStepPending
 	}
-	if IsActiveInstallStep(n.InstallStep) && n.InstallStep != InstallStepPending || (!enrolled && IsActiveInstallStep(n.InstallStep)) {
+	if IsActiveInstallStep(n.InstallStep) {
 		dlRaw := n.InstallDeadlineAt
 		if dlRaw == "" {
 			dlRaw = n.TokenExpiresAt
@@ -60,9 +74,7 @@ func computeNodeState(n *Node, enrolled bool, now time.Time) {
 				if n.InstallError == "" {
 					n.InstallError = "超过 15 分钟未完成安装或未收到节点上线回报，请检查网络/环境并重新签发令牌。"
 				}
-				if n.InstallMessage == "" {
-					n.InstallMessage = "安装超时"
-				}
+				n.InstallMessage = "安装超时"
 			}
 		}
 	}
@@ -732,7 +744,7 @@ func (s *Service) RecordInstallStatus(ctx context.Context, token string, input I
 		return ErrDisabled
 	}
 	now := time.Now().UTC()
-	if t, err := time.Parse(time.RFC3339, expiresAt); err == nil && now.After(t) {
+	if t, err := time.Parse(time.RFC3339, expiresAt); err != nil || !now.Before(t) {
 		return ErrInvalidToken
 	}
 	prog := input.Progress
@@ -753,24 +765,31 @@ func (s *Service) RecordInstallStatus(ctx context.Context, token string, input I
 		errMsg = errMsg[:500]
 	}
 	nowStr := now.Format(time.RFC3339)
-	clearReport := step == InstallStepHealthy
-	if clearReport {
-		_, err = s.db.ExecContext(ctx, `
+	var res sql.Result
+	if step == InstallStepHealthy {
+		res, err = s.db.ExecContext(ctx, `
 			UPDATE agent_nodes SET
 				install_step = ?, install_progress = ?, install_message = ?, install_error = '',
 				install_updated_at = ?, install_deadline_at = '',
 				install_report_hash = '', install_report_expires_at = '',
 				updated_at = ?
-			WHERE id = ?
-		`, step, prog, msg, nowStr, nowStr, id)
+			WHERE id = ? AND install_report_hash=? AND disabled=0 AND enroll_token_hash=''
+		`, step, prog, msg, nowStr, nowStr, id, wantHash)
+	} else {
+		res, err = s.db.ExecContext(ctx, `
+			UPDATE agent_nodes SET
+				install_step = ?, install_progress = ?, install_message = ?, install_error = ?,
+				install_updated_at = ?, updated_at = ?
+			WHERE id = ? AND install_report_hash=? AND disabled=0
+		`, step, prog, msg, errMsg, nowStr, nowStr, id, wantHash)
+	}
+	if err != nil {
 		return err
 	}
-	_, err = s.db.ExecContext(ctx, `
-		UPDATE agent_nodes SET
-			install_step = ?, install_progress = ?, install_message = ?, install_error = ?,
-			install_updated_at = ?, updated_at = ?
-		WHERE id = ?
-	`, step, prog, msg, errMsg, nowStr, nowStr, id)
+	n, err := res.RowsAffected()
+	if err == nil && n != 1 {
+		return ErrInvalidToken
+	}
 	return err
 }
 
@@ -850,6 +869,9 @@ func (s *Service) Enroll(ctx context.Context, origin string, input EnrollInput) 
 		UPDATE agent_nodes SET
 			enroll_token_hash = '', enroll_token_prefix = '', enroll_expires_at = '',
 			cred_hash = ?, enrolled_at = ?, os = ?, arch = ?, version = ?, commit_hash = ?,
+			update_state = 'idle', update_progress = 0, update_target_version = '', update_message = '',
+			work_state = 'idle', last_heartbeat_at = '', last_error = '', probe_ready = 0, tcp_ready = 0, quic_ready = 0, quic_alpn = '', quic_error = '',
+			config_applied_version = 0, config_sync_error = '', config_synced_at = '', telemetry_json = '', build_time = '', go_version = '', runtime_mode = '', public_ipv4 = '', public_ipv6 = '',
 			install_step = ?, install_progress = 75, install_message = '节点已完成认领，等待启动服务', install_error = '',
 			install_updated_at = ?, updated_at = ?
 		WHERE id = ? AND enroll_token_hash = ? AND disabled = 0 AND enroll_expires_at > ?

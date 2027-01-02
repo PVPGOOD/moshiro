@@ -316,6 +316,17 @@
   flex-wrap: nowrap;
   white-space: nowrap;
 }
+.node-update-failure {
+  max-inline-size: min(24rem, 70vw);
+  color: var(--md-sys-color-error);
+  font-size: 0.8rem;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.node-update-failure summary {
+  cursor: pointer;
+  padding-block: 0.4rem;
+}
 .node-cell-sub {
   margin-block-start: 0.16rem;
   font-size: 0.74rem;
