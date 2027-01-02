@@ -185,10 +185,53 @@ jobs:
           retention-days: 1
           if-no-files-found: error
 
+  native:
+    name: Cross-build ${{ matrix.os }}-${{ matrix.arch }}
+    needs: changes
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/') && needs.changes.outputs.release_scope == 'full'
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        os: [linux, windows, darwin]
+        arch: [amd64, arm64]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Resolve Go cache paths
+        id: go-env
+        run: |
+          echo "gocache=$(go env GOCACHE)" >> "$GITHUB_OUTPUT"
+          echo "gomodcache=$(go env GOMODCACHE)" >> "$GITHUB_OUTPUT"
+      - name: Cache Go cross-build intermediates
+        uses: actions/cache@v6
+        with:
+          path: |
+            ${{ steps.go-env.outputs.gocache }}
+            ${{ steps.go-env.outputs.gomodcache }}
+          key: go-cross-${{ matrix.os }}-${{ matrix.arch }}-${{ hashFiles('go.mod', 'go.sum', 'agent/go.mod', 'agent/go.sum') }}
+          restore-keys: |
+            go-cross-${{ matrix.os }}-${{ matrix.arch }}-
+      - name: Build target packages
+        env:
+          TARGET: ${{ matrix.os }}/${{ matrix.arch }}
+        run: bash .github/scripts/package-release.sh "$GITHUB_REF_NAME" --target "$TARGET"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: native-${{ matrix.os }}-${{ matrix.arch }}
+          path: dist/
+          compression-level: 0
+          retention-days: 1
+          if-no-files-found: error
+
   package:
     name: Package release (${{ needs.changes.outputs.release_scope }})
     if: ${{ !failure() && !cancelled() && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/') }}
-    needs: [changes, go, web]
+    needs: [changes, go, web, native]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -197,28 +240,12 @@ jobs:
           persist-credentials: false
       - name: Verify release commit
         run: git merge-base --is-ancestor HEAD origin/main
-      - uses: actions/setup-go@v7
+      - uses: actions/download-artifact@v8
         if: needs.changes.outputs.release_scope == 'full'
         with:
-          go-version-file: go.mod
-          cache: false
-      - name: Resolve Go cache paths
-        if: needs.changes.outputs.release_scope == 'full'
-        id: go-env
-        run: |
-          echo "gocache=$(go env GOCACHE)" >> "$GITHUB_OUTPUT"
-          echo "gomodcache=$(go env GOMODCACHE)" >> "$GITHUB_OUTPUT"
-      - name: Cache Go cross-build intermediates
-        if: needs.changes.outputs.release_scope == 'full'
-        uses: actions/cache@v6
-        with:
-          path: |
-            ${{ steps.go-env.outputs.gocache }}
-            ${{ steps.go-env.outputs.gomodcache }}
-          key: go-cross-build-${{ runner.os }}-${{ hashFiles('go.mod', 'go.sum', 'agent/go.mod', 'agent/go.sum') }}
-          restore-keys: |
-            go-cross-build-${{ runner.os }}-
-            setup-go-Linux-x64-
+          pattern: native-*
+          merge-multiple: true
+          path: dist
       - uses: actions/download-artifact@v8
         with:
           name: web-display-dist
@@ -234,7 +261,7 @@ jobs:
           if [[ "$RELEASE_SCOPE" == "web" ]]; then
             bash .github/scripts/package-release.sh "$GITHUB_REF_NAME" --web-only
           else
-            bash .github/scripts/package-release.sh "$GITHUB_REF_NAME"
+            bash .github/scripts/package-release.sh "$GITHUB_REF_NAME" --assemble
           fi
       - uses: actions/upload-artifact@v7
         with:

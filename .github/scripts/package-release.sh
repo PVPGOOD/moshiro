@@ -7,7 +7,16 @@ if [[ ! $version =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; the
   echo 'Expected a release version such as v0.1.0' >&2
   exit 1
 fi
-if [[ ! -f web/display/dist/index.html || ! -f web/admin/dist/index.html ]]; then
+targets=(linux/amd64 linux/arm64 windows/amd64 windows/arm64 darwin/amd64 darwin/arm64)
+case "$mode" in
+  --target)
+    [[ ${3:-} =~ ^(linux|windows|darwin)/(amd64|arm64)$ ]] || exit 1
+    targets=("$3")
+    ;;
+  ""|--web-only|--assemble) ;;
+  *) echo "Unknown package mode: $mode" >&2; exit 1 ;;
+esac
+if [[ $mode != --target ]] && [[ ! -f web/display/dist/index.html || ! -f web/admin/dist/index.html ]]; then
   echo 'Build both frontends before packaging' >&2
   exit 1
 fi
@@ -19,7 +28,7 @@ staging=$(mktemp -d)
 trap 'rm -rf -- "$staging"' EXIT
 mkdir "$staging/assets"
 
-if [[ "$mode" != "--web-only" ]]; then
+if [[ -z $mode || $mode == --target ]]; then
   commit=$(git rev-parse --short=7 HEAD 2>/dev/null || echo "dev")
   build_time=$(date -u +"%Y-%m-%dT%H:%M:%SZ")
   backend_ldflags="-s -w -X moshiro/internal/buildinfo.Version=$version -X moshiro/internal/buildinfo.Commit=$commit -X moshiro/internal/buildinfo.BuildTime=$build_time"
@@ -34,7 +43,7 @@ if [[ "$mode" != "--web-only" ]]; then
     -gcflags='crypto/tls=-l'
   )
 
-  for target in linux/amd64 linux/arm64 windows/amd64 windows/arm64 darwin/amd64 darwin/arm64; do
+  for target in "${targets[@]}"; do
     os=${target%/*}
     arch=${target#*/}
     extension=''
@@ -51,7 +60,7 @@ if [[ "$mode" != "--web-only" ]]; then
       else
         CGO_ENABLED=0 GOOS=$os GOARCH=$arch go build -trimpath -ldflags "$backend_ldflags" -o "$out" ./backend/cmd/backend
       fi
-      if [[ $os == linux ]]; then
+      if [[ $os == linux && $mode != --target ]]; then
         mkdir -p "$output_dir/bin/linux-$arch"
         cp "$out" "$output_dir/bin/linux-$arch/moshiro-$component"
       fi
@@ -59,6 +68,28 @@ if [[ "$mode" != "--web-only" ]]; then
         (cd "$staging" && zip -9q "assets/$name.zip" "$binary")
       else
         tar -cf - -C "$staging" "$binary" | gzip -9n > "$staging/assets/$name.tar.gz"
+      fi
+    done
+  done
+fi
+
+if [[ $mode == --target ]]; then
+  mv -f -- "$staging/assets/"* "$output_dir/"
+  exit 0
+fi
+
+if [[ $mode == --assemble ]]; then
+  for target in "${targets[@]}"; do
+    platform="${target%/*}-${target#*/}"
+    ext=tar.gz
+    if [[ $target == windows/* ]]; then ext=zip; fi
+    for component in agent backend; do
+      if [[ $target == darwin/* && $component == backend ]]; then continue; fi
+      archive="moshiro-$component-$platform.$ext"
+      cp "$output_dir/$archive" "$staging/assets/"
+      if [[ $target == linux/* ]]; then
+        mkdir -p "$output_dir/bin/$platform"
+        tar -xzf "$staging/assets/$archive" -C "$output_dir/bin/$platform" "moshiro-$component"
       fi
     done
   done
