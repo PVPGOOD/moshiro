@@ -109,7 +109,7 @@ func removeSecret(path string) error {
 
 func removeBinaries(binPath string, logf func(string, ...any)) {
 	const link = "/usr/local/bin/moshiro-agent"
-	if binPath == "/opt/moshiro/bin/moshiro-agent" {
+	if binPath == "/opt/moshiro" {
 		if target, err := os.Readlink(link); err == nil && target == binPath {
 			_ = os.Remove(link)
 		}

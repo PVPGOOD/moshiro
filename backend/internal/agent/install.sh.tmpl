@@ -154,11 +154,11 @@ case "$OS" in
     MANAGER=launchd
     LABEL=io.moshiro.agent
     if [ "$SERVICE_MODE" = system ]; then
-      INSTALL_DIR="/Library/Application Support/Moshiro/bin"
+      INSTALL_DIR=/opt
       UNIT="/Library/LaunchDaemons/$LABEL.plist"
       DOMAIN=system
     else
-      INSTALL_DIR="$HOME/Library/Application Support/Moshiro/bin"
+      INSTALL_DIR="$HOME/Library/Application Support/Moshiro"
       UNIT="$HOME/Library/LaunchAgents/$LABEL.plist"
       DOMAIN="gui/$(id -u)"
     fi
@@ -166,7 +166,7 @@ case "$OS" in
     ;;
   linux)
     if [ "$SERVICE_MODE" = system ]; then
-      INSTALL_DIR=/opt/moshiro/bin
+      INSTALL_DIR=/opt
       SECRET=/etc/moshiro/agent.credential
       if [ -x /sbin/openrc-run ] && command -v rc-service >/dev/null; then
         MANAGER=openrc
@@ -202,6 +202,10 @@ if [ "$OS" = linux ]; then
   case "$INSTALL_DIR:$SECRET" in *[!a-zA-Z0-9_./:-]*) fail_install env_error "Linux 安装路径包含不支持的字符" ;; esac
 fi
 BIN_PATH="$INSTALL_DIR/moshiro-agent"
+if [ "$INSTALL_DIR" = /opt ]; then BIN_PATH=/opt/moshiro; fi
+if [ -d "$BIN_PATH" ] || [ -L "$BIN_PATH" ]; then
+  fail_install env_error "目标路径为目录或符号链接，请先迁移或设置 MOSHIRO_AGENT_DIR: $BIN_PATH"
+fi
 BAK_PATH="$BIN_PATH.bak"
 (umask 022; mkdir -p "$INSTALL_DIR" "$(dirname "$UNIT")") || fail_install env_error "安装目录不可写"
 if [ "$OS" = linux ]; then
@@ -410,7 +414,7 @@ fi
 if [ "$MANAGER" = systemd ] && [ "$SERVICE_MODE" = user ] && command -v loginctl >/dev/null; then
   loginctl enable-linger "$(id -un)" >/dev/null 2>&1 || echo "如需退出登录后继续运行，请启用用户 linger"
 fi
-if [ "$BIN_PATH" = /opt/moshiro/bin/moshiro-agent ] && [ -d /usr/local/bin ]; then
+if [ "$BIN_PATH" = /opt/moshiro ] && [ -d /usr/local/bin ]; then
   LINK=/usr/local/bin/moshiro-agent
   if [ ! -e "$LINK" ] && [ ! -L "$LINK" ]; then
     ln -s "$BIN_PATH" "$LINK" || echo "未创建命令链接，请使用 $BIN_PATH"

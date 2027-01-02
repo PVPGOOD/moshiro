@@ -55,17 +55,17 @@ exec moshiro-agent -backend "$BACKEND" -credential-env
 
 脚本在认领前检查托管器并校验对应架构的发行包 SHA-256。自动注册服务后等待控制连接与探测端口就绪。长效凭据用于重启后连接，认领令牌只使用一次。
 
-| 系统 | 程序目录 | 托管方式与凭据 |
+| 系统 | 程序路径 | 托管方式与凭据 |
 | --- | --- | --- |
-| Linux 系统级 | `/opt/moshiro/bin` | systemd 系统单元优先使用主机加密凭据，缺少支持时使用 `/etc/moshiro/agent.credential`（0600） |
-| Linux 用户级 | `~/.local/bin` | systemd 用户单元，`~/.config/moshiro/agent.credential`（0600），注销后继续运行需启用 linger |
-| OpenRC / OpenWrt | 分别为 `/opt/moshiro/bin` 和 `/usr/bin` | root 安装到 `/etc/init.d/moshiro-agent`，使用 `/etc/moshiro/agent.credential`（0600） |
-| macOS 系统级 | `/Library/Application Support/Moshiro/bin` | launchd 系统服务，`/Library/LaunchDaemons/io.moshiro.agent.plist`（0600） |
-| macOS 用户级 | `~/Library/Application Support/Moshiro/bin` | launchd 用户服务，`~/Library/LaunchAgents/io.moshiro.agent.plist`（0600），随图形会话登录启动 |
-| Windows 当前用户 | `%LOCALAPPDATA%\Programs\Moshiro\Agent` | 登录计划任务，使用当前用户的 DPAPI 加密凭据并存入 HKCU |
-| Windows 所有用户 | `%ProgramFiles%\Moshiro\Agent` | 管理员 PowerShell 安装自动启动的 `MoshiroAgent` 服务，凭据保存在仅 SYSTEM 和管理员可读的服务 Parameters 注册表项 |
+| Linux 系统级 | `/opt/moshiro` | systemd 系统单元优先使用主机加密凭据，缺少支持时使用 `/etc/moshiro/agent.credential`（0600） |
+| Linux 用户级 | `~/.local/bin/moshiro-agent` | systemd 用户单元，`~/.config/moshiro/agent.credential`（0600），注销后继续运行需启用 linger |
+| OpenRC / OpenWrt | 分别为 `/opt/moshiro` 和 `/usr/bin/moshiro-agent` | root 安装到 `/etc/init.d/moshiro-agent`，使用 `/etc/moshiro/agent.credential`（0600） |
+| macOS 系统级 | `/opt/moshiro` | launchd 系统服务，`/Library/LaunchDaemons/io.moshiro.agent.plist`（0600） |
+| macOS 用户级 | `~/Library/Application Support/Moshiro/moshiro-agent` | launchd 用户服务，`~/Library/LaunchAgents/io.moshiro.agent.plist`（0600），随图形会话登录启动 |
+| Windows 当前用户 | `%LOCALAPPDATA%\Programs\Moshiro\Agent\moshiro-agent.exe` | 登录计划任务，使用当前用户的 DPAPI 加密凭据并存入 HKCU |
+| Windows 所有用户 | `%ProgramFiles%\Moshiro\Agent\moshiro-agent.exe` | 管理员 PowerShell 安装自动启动的 `MoshiroAgent` 服务，凭据保存在仅 SYSTEM 和管理员可读的服务 Parameters 注册表项 |
 
-Linux 系统级安装会在 `/usr/local/bin` 创建命令链接，已有文件不覆盖。Linux 和 macOS 可用 `MOSHIRO_AGENT_DIR` 覆盖程序目录。macOS 如需统一放在 `/opt/moshiro/bin`，请在安装时为执行脚本的进程指定该目录并确保有写权限。
+Linux 和 macOS 系统级安装直接将可执行文件写入 `/opt/moshiro`。若该路径已有旧版目录，请先迁移或用 `MOSHIRO_AGENT_DIR` 指定其他目录。其他目录下的文件名为 `moshiro-agent`。默认安装时，若 `/usr/local/bin` 存在且命令名空闲，会创建 `moshiro-agent` 命令链接。
 
 Windows 安装脚本提示选择范围，直接回车或输入 `1` 安装给当前用户，输入 `2` 为所有用户安装。用户级需要登录会话，注销后停止。全局服务开机运行。无人值守时可预设 `$env:MOSHIRO_INSTALL_SCOPE = 'user'` 或 `'system'`。更换范围前先卸载旧实例，避免端口冲突。
 

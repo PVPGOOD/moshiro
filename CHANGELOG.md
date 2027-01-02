@@ -6,7 +6,7 @@
 
 ### 新增
 
-- Agent 改为命令行启动，节点身份、配置和探测计划由 Backend 下发。支持 systemd、OpenRC、launchd、procd 和 Windows SCM，新增 macOS 双架构 Agent 包。Linux 系统级程序默认安装到 `/opt/moshiro/bin`，Windows 支持当前用户和全局两种安装范围。
+- Agent 改为命令行启动，节点身份、配置和探测计划由 Backend 下发。支持 systemd、OpenRC、launchd、procd 和 Windows SCM，新增 macOS 双架构 Agent 包。Linux 和 macOS 系统级安装直接使用可执行文件 `/opt/moshiro`，Windows 支持当前用户和全局两种安装范围。
 
 ### 移除
 

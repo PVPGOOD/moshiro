@@ -238,7 +238,7 @@ func TestRenderInstallScriptsDownloadByPlatform(t *testing.T) {
 		`SHA256SUMS`,
 		`tar -tzf`,
 		`SERVICE_MODE="user"`,
-		`INSTALL_DIR=/opt/moshiro/bin`, `INSTALL_DIR="$HOME/.local/bin"`, `/Library/Application Support/Moshiro/bin`,
+		`INSTALL_DIR=/opt`, `BIN_PATH=/opt/moshiro; fi`, `[ -d "$BIN_PATH" ]`, `INSTALL_DIR="$HOME/.local/bin"`, `/Library/Application Support/Moshiro"`,
 		`.config/moshiro`,
 		`moshiro-agent.service`,
 		`MOSHIRO_SUPERVISED=1`,
