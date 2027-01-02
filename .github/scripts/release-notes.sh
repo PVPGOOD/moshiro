@@ -79,8 +79,8 @@ else
 ### Windows
 - [amd64](${base}/moshiro-windows-amd64.zip) | [arm64](${base}/moshiro-windows-arm64.zip)
 
-### macOS
-- 暂未提供预构建发行包，可使用 Go 从源码运行
+### macOS（仅 Agent）
+- [Apple 芯片 · arm64](${base}/moshiro-darwin-arm64.tar.gz) | [Intel · amd64](${base}/moshiro-darwin-amd64.tar.gz)
 
 ### 前端与校验文件
 - [\`moshiro-web-display.tar.gz\`](${base}/moshiro-web-display.tar.gz) | [\`moshiro-web-admin.tar.gz\`](${base}/moshiro-web-admin.tar.gz) | [\`SHA256SUMS\`](${base}/SHA256SUMS)
