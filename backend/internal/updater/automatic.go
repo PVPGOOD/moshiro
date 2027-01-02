@@ -20,7 +20,7 @@ func (s *Service) automaticCheck() {
 		s.mu.Unlock()
 		return
 	}
-	s.automaticTimer = time.AfterFunc(6*time.Hour, s.automaticCheck)
+	s.automaticTimer = time.AfterFunc(15*time.Minute, s.automaticCheck)
 	state := s.snapshot.State
 	skip := s.busy || state.IsActive() || state == update.StatePaused || state == update.StatePending
 	s.mu.Unlock()
@@ -28,10 +28,20 @@ func (s *Service) automaticCheck() {
 		return
 	}
 	snap, err := s.Check(context.Background())
-	if err != nil || snap.State != update.StateAvailable || !stableTag.MatchString(snap.TargetVersion) {
+	if err != nil || !stableTag.MatchString(snap.TargetVersion) {
 		return
 	}
-	_, _ = s.startApply(snap.TargetVersion)
+	if snap.State == update.StateAvailable {
+		_, _ = s.startApply(snap.TargetVersion)
+		return
+	}
+	// Announce only a full release already running past the boot guard window.
+	s.mu.Lock()
+	ready := !s.closed && s.snapshot.TargetVersion == snap.TargetVersion && snap.TargetVersion == s.cfg.CurrentVersion && s.downloadURL != "" && s.checksumURL != ""
+	s.mu.Unlock()
+	if ready && s.cfg.OnStableRelease != nil {
+		s.cfg.OnStableRelease(snap.TargetVersion)
+	}
 }
 
 // Remember attempts across restarts so a failed release cannot trigger a rollback loop.

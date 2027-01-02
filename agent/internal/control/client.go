@@ -114,6 +114,7 @@ type ConfigAckPayload struct {
 }
 
 type UpdateTriggerPayload struct {
+	Automatic     bool   `json:"automatic,omitempty"`
 	Force         bool   `json:"force,omitempty"`
 	TargetVersion string `json:"target_version,omitempty"`
 }
@@ -373,7 +374,8 @@ func (rs *runtimeState) applyConfig(ctx context.Context, next ConfigSyncPayload)
 		rs.cfg.MaxConcurrency = next.MaxConcurrency
 	}
 	rs.cfg.AutoUpdate = next.AutoUpdate
-	if next.UpdateCheckIntervalMin >= 15 {
+	intervalChanged := next.UpdateCheckIntervalMin >= 15 && next.UpdateCheckIntervalMin != rs.cfg.UpdateCheckIntervalMin
+	if intervalChanged {
 		rs.cfg.UpdateCheckIntervalMin = next.UpdateCheckIntervalMin
 	}
 	if next.UpdateChannel != "" {
@@ -390,9 +392,11 @@ func (rs *runtimeState) applyConfig(ctx context.Context, next ConfigSyncPayload)
 	if cliBase == "" && rs.updater != nil {
 		rs.updater.SetAPIBase(cfgSnap.UpdateDownloadBase)
 	}
-	select {
-	case rs.updateWakeCh <- struct{}{}:
-	default:
+	if intervalChanged {
+		select {
+		case rs.updateWakeCh <- struct{}{}:
+		default:
+		}
 	}
 	select {
 	case rs.hbWakeCh <- struct{}{}:
@@ -878,7 +882,17 @@ func (rs *runtimeState) connectOnce(ctx context.Context, endpoint string) (int, 
 			}
 		case "update.trigger":
 			var trig UpdateTriggerPayload
-			_ = json.Unmarshal(env.Payload, &trig)
+			if json.Unmarshal(env.Payload, &trig) != nil {
+				continue
+			}
+			if trig.Automatic {
+				rs.mu.RLock()
+				enabled := rs.cfg.AutoUpdate && !rs.updatePaused && rs.cfg.UpdateChannel == "stable"
+				rs.mu.RUnlock()
+				if !enabled || trig.Force || rs.activeProbes.Load() > 0 {
+					continue
+				}
+			}
 			go rs.runUpdate(ctx, trig.Force, trig.TargetVersion)
 		case "agent.uninstall":
 			ackCtx, ackCancel := context.WithTimeout(context.Background(), 3*time.Second)

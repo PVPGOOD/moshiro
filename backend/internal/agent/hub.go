@@ -16,6 +16,7 @@ import (
 	"github.com/coder/websocket"
 	"moshiro/backend/internal/asn"
 	"moshiro/backend/internal/metrics"
+	"moshiro/internal/update"
 )
 
 const ProtocolVersion = 1
@@ -75,6 +76,7 @@ type ConfigSyncPayload struct {
 }
 
 type UpdateTriggerPayload struct {
+	Automatic     bool   `json:"automatic,omitempty"`
 	Force         bool   `json:"force,omitempty"`
 	TargetVersion string `json:"target_version,omitempty"`
 }
@@ -89,12 +91,13 @@ type LightBatchPayload struct {
 }
 
 type agentConn struct {
-	nodeID     int64
-	conn       *websocket.Conn
-	remoteIP   string
-	writeMu    sync.Mutex
-	lastConfig [sha256.Size]byte
-	onBytes    func(nodeID int64, rxRaw, txRaw int64)
+	nodeID        int64
+	conn          *websocket.Conn
+	remoteIP      string
+	writeMu       sync.Mutex
+	lastConfig    [sha256.Size]byte
+	lastAutomatic string // guarded by Hub.configMu
+	onBytes       func(nodeID int64, rxRaw, txRaw int64)
 }
 
 func (ac *agentConn) writeEnvelope(ctx context.Context, msgType string, payload any) error {
@@ -151,12 +154,13 @@ type Hub struct {
 	runningTasks     map[int64]bool
 	runningDiagTasks map[int64]bool
 
-	configMu    sync.Mutex
-	pendingMu   sync.Mutex
-	pending     map[int64]bool
-	subMu       sync.Mutex
-	displaySubs map[chan struct{}]struct{}
-	probeSubs   map[chan []PublicProbeLightTick]struct{}
+	configMu      sync.Mutex
+	stableRelease string
+	pendingMu     sync.Mutex
+	pending       map[int64]bool
+	subMu         sync.Mutex
+	displaySubs   map[chan struct{}]struct{}
+	probeSubs     map[chan []PublicProbeLightTick]struct{}
 }
 
 func NewHub(svc *Service, isUpdatePaused func() bool) *Hub {
@@ -431,6 +435,25 @@ func (h *Hub) SyncNodes(ctx context.Context, ids ...int64) {
 	h.syncConfig(ctx, targets, false)
 }
 
+// SetStableRelease reuses the bounded config fan-out. Reconnecting agents receive
+// the same offer after their configuration, without another release lookup.
+func (h *Hub) SetStableRelease(target string) {
+	h.configMu.Lock()
+	defer h.configMu.Unlock()
+	if h.stableRelease == target {
+		return
+	}
+	h.stableRelease = target
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	h.syncConfigLocked(ctx, nil, false)
+}
+
+func automaticTarget(n Node, paused bool, target, last string) bool {
+	return target != "" && target != last && !paused && !n.Disabled && n.AutoUpdate &&
+		n.UpdateChannel == UpdateChannelStable && n.RuntimeMode != "container" && update.CompareVersions(target, n.Version) > 0
+}
+
 func (h *Hub) BroadcastConfig(ctx context.Context) {
 	h.syncConfig(ctx, nil, false)
 }
@@ -506,8 +529,17 @@ func (h *Hub) syncConfigLocked(ctx context.Context, changed map[int64]bool, peer
 			slots <- struct{}{}
 			sends.Go(func() {
 				defer func() { <-slots }()
-				if err := ac.writeEnvelope(ctx, "config.sync", h.configPayload(n, byID, byNode[n.ID])); err != nil {
+				cfg := h.configPayload(n, byID, byNode[n.ID])
+				if err := ac.writeEnvelope(ctx, "config.sync", cfg); err != nil {
 					slog.Warn("配置下发失败", "node_id", n.ID, "err", err)
+					return
+				}
+				if automaticTarget(n, cfg.UpdatePaused, h.stableRelease, ac.lastAutomatic) {
+					if err := ac.writeEnvelope(ctx, "update.trigger", UpdateTriggerPayload{TargetVersion: h.stableRelease, Automatic: true}); err == nil {
+						ac.lastAutomatic = h.stableRelease
+					} else {
+						slog.Warn("更新通知下发失败", "node_id", n.ID, "err", err)
+					}
 				}
 			})
 		}
@@ -1203,6 +1235,9 @@ func (h *Hub) HandleConnect(w http.ResponseWriter, r *http.Request) {
 				previous = p.Telemetry
 				if h.svc.RecordHello(r.Context(), node.ID, p) == nil {
 					refreshAddress(p.PublicIPv4, p.PublicIPv6, p.Telemetry)
+					if node.Version != p.Version {
+						h.queueConfig(node.ID)
+					}
 				}
 				h.notifyDisplay()
 			}

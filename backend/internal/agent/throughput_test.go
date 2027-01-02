@@ -155,3 +155,78 @@ func TestDueDiagIDs(t *testing.T) {
 		}
 	}
 }
+
+func TestStableReleaseOnReconnect(t *testing.T) {
+	db := openTestDB(t)
+	db.SetMaxOpenConns(1)
+	svc := New(db)
+	h := NewHub(svc, nil)
+	srv := httptest.NewTLSServer(http.HandlerFunc(h.HandleConnect))
+	defer srv.Close()
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	node, err := svc.CreateNode(ctx, srv.URL, CreateNodeInput{Name: "test", Protocols: []string{"tcp"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	enrolled, err := svc.Enroll(ctx, srv.URL, EnrollInput{Token: node.Install.Token, OS: "linux", Arch: "amd64"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := range 2 {
+		c, _, err := websocket.Dial(ctx, srv.URL, &websocket.DialOptions{HTTPClient: srv.Client(), HTTPHeader: http.Header{"Authorization": {"Bearer " + enrolled.Credential}}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer c.CloseNow()
+		if err = c.Write(ctx, websocket.MessageText, []byte(`{"v":1,"type":"agent.hello","payload":{"version":"v0.7.17-11-gabcdef","runtime_mode":"native"}}`)); err != nil {
+			t.Fatal(err)
+		}
+		read := func(want string) json.RawMessage {
+			t.Helper()
+			_, raw, err := c.Read(ctx)
+			var env Envelope
+			if err != nil || json.Unmarshal(raw, &env) != nil || env.Type != want {
+				t.Fatalf("want %s got %s err=%v", want, env.Type, err)
+			}
+			return env.Payload
+		}
+		read("config.sync")
+		if i == 0 {
+			h.SetStableRelease("v0.7.18")
+		}
+		var msg UpdateTriggerPayload
+		if json.Unmarshal(read("update.trigger"), &msg) != nil || !msg.Automatic || msg.Force || msg.TargetVersion != "v0.7.18" {
+			t.Fatal("unexpected automatic update")
+		}
+		h.BroadcastConfig(ctx)
+		if err = h.TriggerUpdate(ctx, node.Node.ID, false, ""); err != nil {
+			t.Fatal(err)
+		}
+		msg = UpdateTriggerPayload{}
+		if json.Unmarshal(read("update.trigger"), &msg) != nil || msg.Automatic || msg.TargetVersion != "" {
+			t.Fatal("expected manual trigger without duplicate automatic update")
+		}
+		if err = c.CloseNow(); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestAutomaticTargetPolicy(t *testing.T) {
+	n := Node{Version: "v0.7.17", AutoUpdate: true, UpdateChannel: UpdateChannelStable}
+	const target = "v0.7.18"
+	if !automaticTarget(n, false, target, "") || automaticTarget(n, true, target, "") || automaticTarget(n, false, target, target) {
+		t.Fatal("pause or deduplication")
+	}
+	for _, change := range []func(*Node){
+		func(n *Node) { n.Version = target }, func(n *Node) { n.Version = "v0.8.0" }, func(n *Node) { n.Version = "dev" },
+		func(n *Node) { n.AutoUpdate = false }, func(n *Node) { n.Disabled = true }, func(n *Node) { n.UpdateChannel = UpdateChannelPinned }, func(n *Node) { n.RuntimeMode = "container" },
+	} {
+		copy := n
+		change(&copy)
+		if automaticTarget(copy, false, target, "") {
+			t.Fatal("ineligible node")
+		}
+	}
+}

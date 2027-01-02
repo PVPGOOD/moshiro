@@ -200,14 +200,15 @@ func (c *Console) ConfigureUpdater(webDir, adminWebDir string, onRestart func())
 	}
 	exePath, _ := os.Executable()
 	c.updater = updater.New(updater.Config{
-		CurrentVersion: buildinfo.Version,
-		RuntimeMode:    system.DetectRuntime().Mode,
-		BinaryPath:     exePath,
-		WebDir:         webDir,
-		AdminWebDir:    adminWebDir,
-		DBPath:         c.dbPath,
-		OnRestart:      onRestart,
-		AutoUpdate:     os.Getenv("MOSHIRO_AUTO_UPDATE") == "1",
+		CurrentVersion:  buildinfo.Version,
+		RuntimeMode:     system.DetectRuntime().Mode,
+		BinaryPath:      exePath,
+		WebDir:          webDir,
+		AdminWebDir:     adminWebDir,
+		DBPath:          c.dbPath,
+		OnRestart:       onRestart,
+		AutoUpdate:      os.Getenv("MOSHIRO_AUTO_UPDATE") == "1",
+		OnStableRelease: c.agentHub.SetStableRelease,
 	})
 }
 

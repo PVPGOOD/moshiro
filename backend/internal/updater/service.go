@@ -26,20 +26,21 @@ var (
 )
 
 type Config struct {
-	AutoUpdate     bool
-	CurrentVersion string
-	RuntimeMode    string
-	BinaryPath     string
-	BinaryName     string
-	WebDir         string
-	AdminWebDir    string
-	DBPath         string
-	ReleaseAPI     string
-	Workers        int
-	UpdateTimeout  time.Duration
-	Client         *http.Client
-	OnRestart      func()
-	Now            func() time.Time
+	AutoUpdate      bool
+	OnStableRelease func(string)
+	CurrentVersion  string
+	RuntimeMode     string
+	BinaryPath      string
+	BinaryName      string
+	WebDir          string
+	AdminWebDir     string
+	DBPath          string
+	ReleaseAPI      string
+	Workers         int
+	UpdateTimeout   time.Duration
+	Client          *http.Client
+	OnRestart       func()
+	Now             func() time.Time
 }
 
 type Service struct {
