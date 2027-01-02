@@ -152,6 +152,7 @@ func ScopeLabel(scope string) string {
 
 // Snapshot is the structured update status exposed to admins and agents.
 type Snapshot struct {
+	AutomaticUpdateLabel       string              `json:"automatic_update_label"`
 	State                      State               `json:"state"`
 	StateLabel                 string              `json:"state_label"`
 	CurrentVersion             string              `json:"current_version"`

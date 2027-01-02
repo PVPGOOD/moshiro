@@ -37,9 +37,6 @@ export function UpdateSection({
   onRefreshLogs?: () => void
   onSaveMirrorPolicy?: (input: { policy: string; mirror?: string; github_mirror?: string; agent_github_mirror?: string }) => Promise<boolean>
 }) {
-  const [silentUpdate, setSilentUpdate] = useState(() => {
-    try { return localStorage.getItem('moshiro_silent_update') === '1' } catch { return false }
-  })
   const [notesOpen, setNotesOpen] = useState(false)
   const [logsOpen, setLogsOpen] = useState(false)
   const [pullPolicy, setPullPolicy] = useState(update?.container_pull_policy || 'mirror')
@@ -61,11 +58,6 @@ export function UpdateSection({
       onRefreshLogs?.()
     }
   }, [update?.state])
-
-  function toggleSilent(checked: boolean) {
-    setSilentUpdate(checked)
-    try { localStorage.setItem('moshiro_silent_update', checked ? '1' : '0') } catch {}
-  }
 
   function toggleLogs() {
     const next = !logsOpen
@@ -112,7 +104,7 @@ export function UpdateSection({
         />
 
         <dl className="about-list">
-          <div><dt>当前版本</dt><dd>{currentVersion ? <code>{currentVersion}</code> : '—'}</dd></div>
+          <div><dt>后端版本</dt><dd>{currentVersion ? <code>{currentVersion}</code> : '—'}</dd></div>
           {update?.web_version && update.web_version !== currentVersion && (
             <div><dt>前端版本</dt><dd><code>{update.web_version}</code></dd></div>
           )}
@@ -129,6 +121,7 @@ export function UpdateSection({
               )}
             </dd>
           </div>
+          {update?.automatic_update_label && <div><dt>后端自动更新</dt><dd>{update.automatic_update_label}</dd></div>}
           <div><dt>上次检查</dt><dd>{update?.checked_at ? <time dateTime={update.checked_at}>{formatLocalTime(update.checked_at)}</time> : '尚未检查'}</dd></div>
           {update?.deadline_at && isActive && (
             <div><dt>超时兜底</dt><dd><time dateTime={update.deadline_at}>{formatLocalTime(update.deadline_at)}</time>（10 分钟未完成将自动取消或回退）</dd></div>
@@ -211,10 +204,6 @@ export function UpdateSection({
               {logsOpen ? '收起日志' : '更新日志'}
             </button>
           </div>
-          <label className="remember-field" style={{ margin: 0 }}>
-            <input type="checkbox" checked={silentUpdate} onChange={event => toggleSilent(event.target.checked)} />
-            <span>静默更新</span>
-          </label>
         </div>
 
         {logsOpen && (
@@ -320,7 +309,7 @@ export function UpdateSection({
           <div>
             <strong>Agent 更新建议</strong>
             <p className="about-hint">
-              {update?.agents_paused ? '已暂停向 Agent 推送更新。' : '检查更新时同步广播在线 Agent 静默更新。'}
+              {update?.agents_paused ? '已暂停向 Agent 推送更新。' : '后端升级成功后按节点策略通知更新。手动更新请前往节点页。'}
             </p>
           </div>
           <button type="button" className="button secondary" disabled={busy === 'agents'} onClick={() => onAction('agents')}>

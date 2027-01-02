@@ -99,3 +99,22 @@ func TestCheckAndApplyWithMockRelease(t *testing.T) {
 		t.Fatalf("unexpected status progression: %v", states)
 	}
 }
+
+func TestWebOnlyReleaseSkipsAutomaticUpdate(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{"tag_name": "v0.7.25", "assets": []map[string]string{
+			{"name": "moshiro-web-display.tar.gz", "browser_download_url": "https://example.com/display"},
+			{"name": "moshiro-web-admin.tar.gz", "browser_download_url": "https://example.com/admin"},
+			{"name": "SHA256SUMS", "browser_download_url": "https://example.com/sums"},
+		}})
+	}))
+	defer srv.Close()
+	var last Status
+	u := New(Config{CurrentVersion: "v0.7.24", APIBase: srv.URL, HTTPClient: srv.Client(), OnStatus: func(st Status) { last = st }})
+	if err := u.CheckAndApply(t.Context(), false, ""); err != nil || last.State != "idle" || last.TargetVersion != "" {
+		t.Fatalf("latest: %+v %v", last, err)
+	}
+	if err := u.CheckAndApply(t.Context(), false, "v0.7.25"); err == nil || last.State != "failed" {
+		t.Fatalf("explicit target: %+v %v", last, err)
+	}
+}

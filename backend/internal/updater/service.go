@@ -102,7 +102,7 @@ func New(cfg Config) *Service {
 	s.syncRuntimeMirrorsLocked()
 	s.reconcileWebOverlayLocked()
 	s.hydrateReleaseNotesLocked()
-	if cfg.AutoUpdate && cfg.RuntimeMode == "managed" && cfg.OnRestart != nil {
+	if s.automaticEnabled() {
 		s.automaticTimer = time.AfterFunc(time.Minute, s.automaticCheck)
 	}
 	if s.isContainerMode() {
@@ -150,9 +150,19 @@ func (s *Service) triggerMode() string {
 	return "native"
 }
 
+func (s *Service) automaticEnabled() bool {
+	return s.cfg.AutoUpdate && s.cfg.RuntimeMode == "managed" && s.cfg.OnRestart != nil
+}
+
 func (s *Service) snapshotViewLocked() update.Snapshot {
 	snap := s.snapshot
 	snap.StateLabel = snap.State.Label()
+	snap.AutomaticUpdateLabel = "未开启"
+	if s.isContainerMode() {
+		snap.AutomaticUpdateLabel = "由容器平台管理"
+	} else if s.automaticEnabled() {
+		snap.AutomaticUpdateLabel = "已开启，每 15 分钟检查一次"
+	}
 	snap.WebVersion = s.effectiveWebVersionLocked()
 	if snap.UpdateScope != "" {
 		snap.UpdateScopeLabel = update.ScopeLabel(snap.UpdateScope)
@@ -198,6 +208,9 @@ func (s *Service) Status() update.Snapshot {
 func (s *Service) Advisory() update.Advisory {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.isWebOnlyUpdateLocked() || s.checksumURL == "" {
+		return update.Advisory{Paused: s.snapshot.AgentsPaused}
+	}
 	return update.Advisory{
 		TargetVersion: s.snapshot.TargetVersion,
 		ReleaseURL:    s.snapshot.ReleaseURL,
@@ -284,7 +297,7 @@ func (s *Service) Check(ctx context.Context) (update.Snapshot, error) {
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.snapshot.TargetVersion != rel.TagName {
+	if s.snapshot.TargetVersion != rel.TagName || s.downloadURL != downloadURL || s.checksumURL != checksumURL || s.webDisplayURL != webDisplayURL || s.webAdminURL != webAdminURL {
 		s.downloadedPath, s.webDisplayCached, s.webAdminCached = "", "", ""
 	}
 	s.snapshot.CheckedAt = now
@@ -302,11 +315,32 @@ func (s *Service) Check(ctx context.Context) (update.Snapshot, error) {
 	s.checksumURL = checksumURL
 	s.publishedAt = rel.PublishedAt
 
-	hasBinary := downloadURL != ""
-	hasWeb := webDisplayURL != "" || webAdminURL != ""
-	if hasWeb && !hasBinary {
+	webOnly := rel.webOnly()
+	s.snapshot.UpdateScope = update.ScopeFull
+	if webOnly {
 		s.snapshot.UpdateScope = update.ScopeWeb
-		s.snapshot.UpdateScopeLabel = update.ScopeLabel(update.ScopeWeb)
+		s.snapshot.AssetName = ""
+	}
+	s.snapshot.UpdateScopeLabel = update.ScopeLabel(s.snapshot.UpdateScope)
+	var missing string
+	switch {
+	case strings.TrimSpace(rel.TagName) == "":
+		missing = "版本号"
+	case !webOnly && !s.isContainerMode() && downloadURL == "":
+		missing = asset
+	case (webOnly || !s.isContainerMode()) && checksumURL == "":
+		missing = "SHA256SUMS"
+	case !webOnly && !s.isContainerMode() && s.cfg.WebDir != "" && webDisplayURL == "":
+		missing = "moshiro-web-display.tar.gz"
+	case !webOnly && !s.isContainerMode() && s.cfg.AdminWebDir != "" && webAdminURL == "":
+		missing = "moshiro-web-admin.tar.gz"
+	}
+	if missing != "" {
+		s.downloadedPath, s.webDisplayCached, s.webAdminCached = "", "", ""
+		s.downloadURL, s.webDisplayURL, s.webAdminURL, s.checksumURL = "", "", "", ""
+		return s.failLocked(fmt.Errorf("发行包不完整，缺少 %s", missing))
+	}
+	if webOnly {
 		if update.CompareVersions(rel.TagName, s.effectiveWebVersionLocked()) > 0 {
 			hasCachedWeb := (webDisplayURL == "" || fileExists(s.webDisplayCached)) &&
 				(webAdminURL == "" || fileExists(s.webAdminCached))
@@ -322,9 +356,6 @@ func (s *Service) Check(ctx context.Context) (update.Snapshot, error) {
 		}
 		return s.snapshotViewLocked(), nil
 	}
-
-	s.snapshot.UpdateScope = update.ScopeFull
-	s.snapshot.UpdateScopeLabel = update.ScopeLabel(update.ScopeFull)
 
 	if !s.isContainerMode() && s.downloadedPath != "" {
 		if _, err := os.Stat(s.downloadedPath); err == nil && s.snapshot.TargetVersion == rel.TagName && update.CompareVersions(rel.TagName, s.cfg.CurrentVersion) > 0 {
@@ -461,7 +492,7 @@ func (s *Service) startApply(automaticTarget string) (update.Snapshot, error) {
 		}
 	}
 	if hasCached {
-		s.transitionLocked(update.StateApplying, "正在替换二进制")
+		s.transitionLocked(update.StateApplying, "正在准备安装文件")
 	} else {
 		s.transitionLocked(update.StateDownloading, "正在下载发行包")
 	}
@@ -562,7 +593,7 @@ func (s *Service) downloadAndVerify(dlCtx context.Context, dlURL, csURL, asset s
 	return archivePath, nil
 }
 
-func (s *Service) replaceWebAsset(ctx context.Context, stage, url, csURL, assetName, targetDir, extractName string) error {
+func (s *Service) prepareWebAsset(ctx context.Context, stage, url, csURL, assetName, targetDir, extractName string) error {
 	if targetDir == "" || url == "" {
 		return nil
 	}
@@ -584,10 +615,13 @@ func (s *Service) replaceWebAsset(ctx context.Context, stage, url, csURL, assetN
 	if err := extractDirTarGz(archive, extracted); err != nil {
 		return err
 	}
-	return ReplaceDir(targetDir, extracted)
+	if !dirHasIndex(extracted) {
+		return fmt.Errorf("%s 缺少 index.html", assetName)
+	}
+	return nil
 }
 
-func (s *Service) autoRollbackNative(replacedBin, replacedWeb, replacedAdmin, backedUpDB bool, cause error) (update.Snapshot, error) {
+func (s *Service) autoRollbackNative(replacedWeb, replacedAdmin bool, cause error) (update.Snapshot, error) {
 	s.mu.Lock()
 	s.transitionLocked(update.StateRollingBack, "安装失败或超时，正在自动回退到上一版本")
 	s.mu.Unlock()
@@ -603,16 +637,11 @@ func (s *Service) autoRollbackNative(replacedBin, replacedWeb, replacedAdmin, ba
 			rbErrs = append(rbErrs, "web: "+err.Error())
 		}
 	}
-	if replacedBin {
-		if err := RollbackBinary(s.cfg.BinaryPath); err != nil {
-			rbErrs = append(rbErrs, "binary: "+err.Error())
-		}
+	// The new backend has not started. Restoring SQLite here would discard live writes.
+	if err := RollbackBinary(s.cfg.BinaryPath); err != nil {
+		rbErrs = append(rbErrs, "binary: "+err.Error())
+	} else {
 		ClearPendingUpdate(s.cfg.BinaryPath)
-	}
-	if backedUpDB {
-		if err := RollbackSQLite(s.cfg.DBPath); err != nil {
-			rbErrs = append(rbErrs, "db: "+err.Error())
-		}
 	}
 	_ = os.RemoveAll(s.stagingDir())
 
@@ -634,7 +663,7 @@ func (s *Service) autoRollbackNative(replacedBin, replacedWeb, replacedAdmin, ba
 func (s *Service) installArchive(ctx context.Context, archivePath, webURL, adminWebURL, csURL, targetVersion string) (update.Snapshot, error) {
 	stage := s.stagingDir()
 	s.mu.Lock()
-	s.transitionLocked(update.StateApplying, "正在替换二进制")
+	s.transitionLocked(update.StateApplying, "正在准备安装文件")
 	s.mu.Unlock()
 
 	if err := ctx.Err(); err != nil {
@@ -645,32 +674,40 @@ func (s *Service) installArchive(ctx context.Context, archivePath, webURL, admin
 	if err := extractBinary(archivePath, s.cfg.BinaryName, newBin); err != nil {
 		return s.fail(err)
 	}
-	backedUpDB := false
+	if err := s.prepareWebAsset(ctx, stage, webURL, csURL, "moshiro-web-display.tar.gz", s.cfg.WebDir, "web-display-new"); err != nil {
+		return s.fail(fmt.Errorf("准备展示端失败: %w", err))
+	}
+	if err := s.prepareWebAsset(ctx, stage, adminWebURL, csURL, "moshiro-web-admin.tar.gz", s.cfg.AdminWebDir, "web-admin-new"); err != nil {
+		return s.fail(fmt.Errorf("准备管理端失败: %w", err))
+	}
+	if err := ctx.Err(); err != nil {
+		return s.fail(err)
+	}
 	if s.cfg.DBPath != "" {
 		if err := BackupSQLite(ctx, s.cfg.DBPath); err != nil {
 			return s.fail(fmt.Errorf("backup database: %w", err))
 		}
-		backedUpDB = true
 	}
 	if err := ReplaceBinary(s.cfg.BinaryPath, newBin); err != nil {
 		return s.fail(err)
 	}
-	_ = MarkPendingUpdate(s.cfg.BinaryPath, targetVersion)
-
-	replacedWeb := false
-	if err := s.replaceWebAsset(ctx, stage, webURL, csURL, "moshiro-web-display.tar.gz", s.cfg.WebDir, "web-display-new"); err != nil {
-		return s.autoRollbackNative(true, false, false, backedUpDB, err)
+	if err := MarkPendingUpdate(s.cfg.BinaryPath, targetVersion); err != nil {
+		return s.autoRollbackNative(false, false, err)
 	}
-	if s.cfg.WebDir != "" && webURL != "" {
-		replacedWeb = true
-	}
-
-	if err := s.replaceWebAsset(ctx, stage, adminWebURL, csURL, "moshiro-web-admin.tar.gz", s.cfg.AdminWebDir, "web-admin-new"); err != nil {
-		return s.autoRollbackNative(true, replacedWeb, false, backedUpDB, err)
-	}
+	replacedWeb := s.cfg.WebDir != "" && webURL != ""
 	replacedAdmin := s.cfg.AdminWebDir != "" && adminWebURL != ""
+	if replacedWeb {
+		if err := ReplaceDir(s.cfg.WebDir, filepath.Join(stage, "web-display-new")); err != nil {
+			return s.autoRollbackNative(false, false, err)
+		}
+	}
+	if replacedAdmin {
+		if err := ReplaceDir(s.cfg.AdminWebDir, filepath.Join(stage, "web-admin-new")); err != nil {
+			return s.autoRollbackNative(replacedWeb, false, err)
+		}
+	}
 	if err := ctx.Err(); err != nil {
-		return s.autoRollbackNative(true, replacedWeb, replacedAdmin, backedUpDB, err)
+		return s.autoRollbackNative(replacedWeb, replacedAdmin, err)
 	}
 	_ = os.RemoveAll(stage)
 
@@ -821,6 +858,7 @@ func (s *Service) Rollback() (update.Snapshot, error) {
 	if err := RollbackBinary(s.cfg.BinaryPath); err != nil {
 		return s.fail(err)
 	}
+	ClearPendingUpdate(s.cfg.BinaryPath)
 	if err := RollbackDir(s.cfg.WebDir); err != nil {
 		return s.fail(err)
 	}

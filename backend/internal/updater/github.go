@@ -316,3 +316,25 @@ func writeExecutable(r io.Reader, dst string) error {
 	}
 	return closeErr
 }
+
+// Only the two standalone web archives and their checksum list form a web release.
+func (r githubRelease) webOnly() bool {
+	if len(r.Assets) != 3 {
+		return false
+	}
+	var display, admin, sums bool
+	for _, a := range r.Assets {
+		if a.BrowserDownloadURL == "" {
+			return false
+		}
+		switch a.Name {
+		case "moshiro-web-display.tar.gz":
+			display = true
+		case "moshiro-web-admin.tar.gz":
+			admin = true
+		case "SHA256SUMS":
+			sums = true
+		}
+	}
+	return display && admin && sums
+}

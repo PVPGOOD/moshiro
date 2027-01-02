@@ -63,6 +63,7 @@ export type PolicyOption = {
 }
 
 export type UpdateSnapshot = {
+  automatic_update_label?: string
   state: UpdateState
   state_label?: string
   current_version: string

@@ -135,6 +135,10 @@ func (u *Updater) apply(ctx context.Context, force bool, targetVersion string) e
 		u.emit(Status{State: "failed", Progress: 0, TargetVersion: targetVersion, Message: err.Error()})
 		return err
 	}
+	if targetVersion == "" && rel.webOnly() {
+		u.emit(Status{State: "idle", Message: "本次仅发布前端资源，未更新 Agent"})
+		return nil
+	}
 	if !force && !isNewerVersion(u.cfg.CurrentVersion, rel.TagName) {
 		u.emit(Status{State: "up_to_date", Progress: 100, TargetVersion: rel.TagName, Message: "当前已是最新版本"})
 		return nil
@@ -475,4 +479,26 @@ func parseSemver(v string) ([3]int, bool) {
 		out[i] = n
 	}
 	return out, true
+}
+
+// Only the two standalone web archives and their checksum list form a web release.
+func (r releaseInfo) webOnly() bool {
+	if len(r.Assets) != 3 {
+		return false
+	}
+	var display, admin, sums bool
+	for _, a := range r.Assets {
+		if a.BrowserDownloadURL == "" {
+			return false
+		}
+		switch a.Name {
+		case "moshiro-web-display.tar.gz":
+			display = true
+		case "moshiro-web-admin.tar.gz":
+			admin = true
+		case "SHA256SUMS":
+			sums = true
+		}
+	}
+	return display && admin && sums
 }
