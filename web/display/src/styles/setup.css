@@ -1,0 +1,87 @@
+.setup-pending {
+  min-block-size: 100svh;
+  display: grid;
+  place-items: center;
+  padding: 1.25rem;
+}
+
+.setup-pending-card {
+  inline-size: min(100%, 25rem);
+  min-inline-size: 0;
+  padding: 1.125rem clamp(1rem, 5vw, 1.75rem) 2.5rem;
+  text-align: center;
+  background: var(--md-sys-color-surface);
+  border-radius: var(--md-sys-shape-lg);
+  box-shadow: var(--md-sys-elevation-1);
+}
+
+.setup-pending-card header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font: 600 1.0625rem/1.2 var(--md-sys-typescale-display);
+  letter-spacing: -0.025em;
+}
+
+.setup-pending-card button {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  min-block-size: 44px;
+  margin-inline-end: -0.625rem;
+  padding-inline: 0.625rem;
+  border: 0;
+  border-radius: var(--md-sys-shape-sm);
+  background: transparent;
+  color: var(--md-sys-color-on-surface-variant);
+  font: 500 0.8125rem/1.4 var(--md-sys-typescale-font);
+  cursor: pointer;
+}
+
+.setup-pending-card button:hover:enabled {
+  color: var(--md-sys-color-on-surface);
+  background: var(--md-sys-color-surface-container-low);
+}
+
+.setup-pending-card button:disabled { cursor: wait; }
+@media (prefers-reduced-motion: no-preference) {
+  .setup-pending-card button:disabled svg { animation: setup-check 850ms linear infinite; }
+}
+@keyframes setup-check { to { transform: rotate(1turn); } }
+
+.setup-illustration {
+  position: relative;
+  max-inline-size: 18rem;
+  margin: 1rem auto 1.25rem;
+}
+
+.setup-illustration::before {
+  content: '';
+  position: absolute;
+  inset: -10% -4%;
+  background: radial-gradient(circle, var(--md-sys-color-outline) 0.85px, transparent 1px) center / 12px 12px;
+  mask-image: radial-gradient(ellipse, black, transparent 72%);
+}
+
+.setup-illustration svg { position: relative; display: block; inline-size: 100%; }
+.setup-wires { color: var(--md-sys-color-outline); }
+.setup-server { fill: var(--md-sys-color-surface); }
+.setup-clock {
+  color: var(--md-sys-color-warning);
+  fill: var(--md-sys-color-warning-container);
+}
+
+.setup-pending-card h1 {
+  margin: 0;
+  font: 500 clamp(1.0625rem, 5vw, 1.25rem)/1.45 var(--md-sys-typescale-display);
+  letter-spacing: -0.02em;
+  text-wrap: balance;
+}
+
+.setup-pending-card p {
+  margin: 0.5rem 0 0;
+  color: var(--md-sys-color-on-surface-variant);
+  font-size: 0.84375rem;
+  line-height: 1.65;
+  text-wrap: pretty;
+}

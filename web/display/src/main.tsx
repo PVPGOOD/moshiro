@@ -7,6 +7,7 @@ import { formatBytesRate, formatRangeReadout, resolveTimeRange, type ProbeMetric
 import { DiagDetailView } from './components/DiagDetailView'
 import { NodeCard } from './components/NodeCard'
 import { NodeDetailView } from './components/NodeDetailView'
+import { SetupPending } from './components/SetupPending'
 import { TaskDetailView } from './components/TaskDetailView'
 import { backendTone, formatBytes } from './format'
 import {
@@ -85,12 +86,19 @@ function App() {
     applyTheme(next)
   }
 
-  const refresh = useCallback(async (signal?: AbortSignal) => {
+  const activeRefresh = useRef<AbortController | null>(null)
+  const refresh = useCallback(async () => {
+    if (activeRefresh.current) return
+    const controller = new AbortController()
+    activeRefresh.current = controller
+    const { signal } = controller
+    const timeout = window.setTimeout(() => controller.abort(), 15000)
     setRefreshing(true)
     try {
       const hRes = await fetch('/api/v1/display/healthz', { signal })
       if (!hRes.ok) throw new Error('health')
       const health = await hRes.json()
+      if (activeRefresh.current !== controller) return
       if (health.status !== 'ok') throw new Error('health')
       setBackendState(health.state)
       setBackendLabel(health.state_label)
@@ -111,12 +119,14 @@ function App() {
       if (tRes.ok) setTasksData((await tRes.json()) as TasksResponse)
       if (dRes.ok) setDiagTasksData((await dRes.json()) as DiagTasksResponse)
     } catch {
-      if (!signal?.aborted) {
+      if (activeRefresh.current === controller) {
         setBackendState('offline')
         setBackendLabel('连接失败')
       }
     } finally {
-      if (!signal?.aborted) {
+      window.clearTimeout(timeout)
+      if (activeRefresh.current === controller) {
+        activeRefresh.current = null
         setRefreshing(false)
         setInitialLoaded(true)
       }
@@ -124,18 +134,21 @@ function App() {
   }, [])
 
   useEffect(() => {
-    const controller = new AbortController()
-    void refresh(controller.signal)
-
-    const timer = window.setInterval(() => {
-      void refresh(controller.signal)
-      setRefreshTick(v => v + 1)
-    }, backendState === 'initializing' ? 5000 : 30000)
+    void refresh()
     return () => {
-      controller.abort()
-      window.clearInterval(timer)
+      activeRefresh.current?.abort()
+      activeRefresh.current = null
     }
-  }, [refresh, backendState === 'initializing'])
+  }, [refresh])
+
+  const waitingForSetup = backendState === 'initializing'
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      void refresh()
+      setRefreshTick(v => v + 1)
+    }, waitingForSetup ? 5000 : 30000)
+    return () => window.clearInterval(timer)
+  }, [refresh, waitingForSetup])
 
   const streamEnabled = !['checking', 'initializing', 'offline'].includes(backendState)
   useEffect(() => {
@@ -448,11 +461,17 @@ function App() {
     setHistoryRetrySeq(v => v + 1)
   }
 
-  if (backendState === 'initializing') {
-    return <main className="display-frame"><div className="empty-card" role="status">
-      <h1>{backendLabel}</h1>
-      <p>设置完成后，此页面会自动显示监测数据。</p>
-    </div></main>
+  if (backendState === 'checking' || waitingForSetup) {
+    return (
+      <>
+        <div ref={bgRef} className="bg-layer" hidden aria-hidden="true" />
+        {backendState === 'checking' ? (
+          <main className="setup-pending" role="status"><p className="muted-note">{backendLabel}…</p></main>
+        ) : (
+          <SetupPending label={backendLabel} refreshing={refreshing} onRefresh={() => void refresh()} />
+        )}
+      </>
+    )
   }
 
   return (
