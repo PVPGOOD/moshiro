@@ -461,9 +461,11 @@ func TestConfigSyncAckAndAdminOverview(t *testing.T) {
 	// Update node bumps config_version -> pending sync until ack arrives.
 	v4 := "203.0.113.10"
 	v6 := "2001:db8::10"
+	interval := 90
 	upd, err := svc.UpdateNode(ctx, enrolled.NodeID, UpdateNodeInput{
-		ProbeHostV4: &v4,
-		ProbeHostV6: &v6,
+		UpdateCheckIntervalMin: &interval,
+		ProbeHostV4:            &v4,
+		ProbeHostV6:            &v6,
 	})
 	if err != nil {
 		t.Fatalf("UpdateNode: %v", err)

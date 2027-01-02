@@ -359,6 +359,15 @@ func (h *Hub) configPayload(node Node, nodeMap map[int64]Node, tasks []Task) Con
 			}
 		}
 	}
+	cfg := nodeConfig(node)
+	cfg.UpdatePaused = h.isUpdatePaused()
+	cfg.PeerGrants = grants
+	cfg.ProbeSchedules = schedules
+	return cfg
+}
+
+// 节点配置版本只跟踪本机设置，全局暂停和探测任务独立同步。
+func nodeConfig(node Node) ConfigSyncPayload {
 	cpuFreqOn := node.CPUFreqEnabled
 	hp := node.HealthProbeSec
 	return ConfigSyncPayload{
@@ -381,10 +390,7 @@ func (h *Hub) configPayload(node Node, nodeMap map[int64]Node, tasks []Task) Con
 		UpdateChannel:          node.UpdateChannel,
 		UpdatePinnedVersion:    node.UpdatePinnedVersion,
 		UpdateDownloadBase:     node.UpdateDownloadBase,
-		UpdatePaused:           h.isUpdatePaused(),
 		Paused:                 node.Paused,
-		PeerGrants:             grants,
-		ProbeSchedules:         schedules,
 	}
 }
 
@@ -424,8 +430,19 @@ func (h *Hub) queueConfig(id int64) {
 	h.pending[id] = true
 }
 
-func (h *Hub) PushConfig(ctx context.Context, node Node) {
-	h.syncConfig(ctx, map[int64]bool{node.ID: true}, true)
+func (h *Hub) syncNodeEdit(ctx context.Context, before, after Node) {
+	if before.Disabled != after.Disabled && after.Disabled {
+		h.Disconnect(after.ID)
+	}
+	peers := before.Disabled != after.Disabled || before.ProbeHost != after.ProbeHost ||
+		before.ProbeHostV4 != after.ProbeHostV4 || before.ProbeHostV6 != after.ProbeHostV6 ||
+		before.ProbePort != after.ProbePort || before.MaxBandwidthMB != after.MaxBandwidthMB ||
+		!slices.Equal(before.Protocols, after.Protocols)
+	local := before.ConfigVersion != after.ConfigVersion || before.Disabled != after.Disabled
+	if !peers && !local {
+		return
+	}
+	h.syncConfig(ctx, map[int64]bool{after.ID: local}, peers)
 }
 
 func (h *Hub) SyncNodes(ctx context.Context, ids ...int64) {
@@ -465,17 +482,19 @@ func configTargets(tasks []Task, changed map[int64]bool, peers bool) map[int64]b
 		return changed
 	}
 	targets := make(map[int64]bool, len(changed))
-	for id := range changed {
-		targets[id] = true
+	for id, local := range changed {
+		if local {
+			targets[id] = true
+		}
 	}
 	for _, t := range tasks {
 		if !t.Enabled {
 			continue
 		}
-		if changed[t.TargetAgentID] {
+		if _, ok := changed[t.TargetAgentID]; ok {
 			targets[t.SourceAgentID] = true
 		}
-		if t.Bidirectional && changed[t.SourceAgentID] {
+		if _, ok := changed[t.SourceAgentID]; ok && t.Bidirectional {
 			targets[t.TargetAgentID] = true
 		}
 	}

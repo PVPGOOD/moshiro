@@ -782,14 +782,9 @@ func (c *Console) buildMCPServer() *mcp.Server {
 				if v, ok := args["disabled"].(bool); ok {
 					in.Disabled = &v
 				}
-				updated, err := c.agents.UpdateNode(ctx, id, in)
+				updated, err := c.agents.UpdateNodeAndSync(ctx, id, in, c.agentHub)
 				if err != nil {
 					return nil, err
-				}
-				if updated.Disabled {
-					c.agentHub.Disconnect(updated.ID)
-				} else {
-					c.agentHub.PushConfig(ctx, updated)
 				}
 				_ = c.audit.Record(ctx, nil, auditEvent{Action: "agent_updated", Actor: "key:" + key.Name, Target: updated.Name, Detail: updated.StateLabel})
 				return updated, nil

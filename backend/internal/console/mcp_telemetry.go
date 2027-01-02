@@ -1023,12 +1023,9 @@ func (c *Console) registerMCPTelemetryTools(srv *mcp.Server) {
 					n := int(v)
 					in.HealthProbeSec = &n
 				}
-				updated, err := c.agents.UpdateNode(ctx, nodeID, in)
+				updated, err := c.agents.UpdateNodeAndSync(ctx, nodeID, in, c.agentHub)
 				if err != nil {
 					return nil, err
-				}
-				if c.agentHub != nil && !updated.Disabled {
-					c.agentHub.PushConfig(ctx, updated)
 				}
 				_ = c.audit.Record(ctx, nil, auditEvent{Action: "mcp_collect_policy_updated", Actor: "key:" + key.Name, Target: nodeName})
 				return map[string]any{

@@ -483,7 +483,7 @@ func (c *Console) updateAgent(r *http.Request) (httpx.Result, error) {
 	if err := httpx.DecodeJSON(r, &input, 4096); err != nil {
 		return httpx.Result{}, err
 	}
-	updated, err := c.agents.UpdateNode(r.Context(), id, input)
+	updated, err := c.agents.UpdateNodeAndSync(r.Context(), id, input, c.agentHub)
 	if err != nil {
 		switch {
 		case errors.Is(err, agent.ErrBadInput):
@@ -495,11 +495,6 @@ func (c *Console) updateAgent(r *http.Request) (httpx.Result, error) {
 		default:
 			return httpx.Result{}, err
 		}
-	}
-	if updated.Disabled {
-		c.agentHub.Disconnect(updated.ID)
-	} else {
-		c.agentHub.PushConfig(r.Context(), updated)
 	}
 	_ = c.audit.Record(r.Context(), nil, auditEvent{
 		Action: "agent_updated",

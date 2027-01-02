@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"reflect"
 	"strings"
 	"time"
 )
@@ -484,162 +485,172 @@ type UpdateNodeInput struct {
 }
 
 func (s *Service) UpdateNode(ctx context.Context, id int64, input UpdateNodeInput) (Node, error) {
-	cur, err := s.GetNode(ctx, id)
+	return s.UpdateNodeAndSync(ctx, id, input, nil)
+}
+
+func (s *Service) UpdateNodeAndSync(ctx context.Context, id int64, input UpdateNodeInput, hub *Hub) (Node, error) {
+	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return Node{}, err
 	}
-	name := cur.Name
+	defer tx.Rollback()
+	cur, err := scanNode(tx.QueryRowContext(ctx, `SELECT `+selectNodeCols+` FROM agent_nodes WHERE id = ?`, id), time.Now().UTC())
+	if errors.Is(err, sql.ErrNoRows) {
+		return Node{}, ErrNotFound
+	}
+	if err != nil {
+		return Node{}, err
+	}
+	next := cur
 	if input.Name != nil {
-		name = strings.TrimSpace(*input.Name)
-		if name == "" || len(name) > 64 {
+		next.Name = strings.TrimSpace(*input.Name)
+		if next.Name == "" || len(next.Name) > 64 {
 			return Node{}, ErrBadInput
 		}
 	}
-	region := cur.Region
 	if input.Region != nil {
-		region = strings.TrimSpace(*input.Region)
+		next.Region = strings.TrimSpace(*input.Region)
 	}
-	host := cur.ProbeHost
 	if input.ProbeHost != nil {
-		host = strings.TrimSpace(*input.ProbeHost)
+		next.ProbeHost = strings.TrimSpace(*input.ProbeHost)
 	}
-	hostV4 := cur.ProbeHostV4
 	if input.ProbeHostV4 != nil {
-		hostV4 = strings.TrimSpace(*input.ProbeHostV4)
+		next.ProbeHostV4 = strings.TrimSpace(*input.ProbeHostV4)
 	}
-	hostV6 := cur.ProbeHostV6
 	if input.ProbeHostV6 != nil {
-		hostV6 = strings.TrimSpace(*input.ProbeHostV6)
+		next.ProbeHostV6 = strings.TrimSpace(*input.ProbeHostV6)
 	}
-	port, hb, bw, conc := cur.ProbePort, cur.HeartbeatSec, cur.MaxBandwidthMB, cur.MaxConcurrency
 	if input.ProbePort != nil {
-		port = *input.ProbePort
+		next.ProbePort = *input.ProbePort
 	}
 	if input.HeartbeatSec != nil {
-		hb = *input.HeartbeatSec
+		next.HeartbeatSec = *input.HeartbeatSec
 	}
 	if input.MaxBandwidthMB != nil {
-		bw = *input.MaxBandwidthMB
+		next.MaxBandwidthMB = *input.MaxBandwidthMB
 	}
 	if input.MaxConcurrency != nil {
-		conc = *input.MaxConcurrency
+		next.MaxConcurrency = *input.MaxConcurrency
 	}
-	port, hb, bw, conc = clampDefaults(port, hb, bw, conc)
-	telSample, telReport, lightReport := cur.TelemetrySampleSec, cur.TelemetryReportSec, cur.LightReportSec
+	next.ProbePort, next.HeartbeatSec, next.MaxBandwidthMB, next.MaxConcurrency = clampDefaults(next.ProbePort, next.HeartbeatSec, next.MaxBandwidthMB, next.MaxConcurrency)
 	if input.TelemetrySampleSec != nil {
-		telSample = *input.TelemetrySampleSec
+		next.TelemetrySampleSec = *input.TelemetrySampleSec
 	}
 	if input.TelemetryReportSec != nil {
-		telReport = *input.TelemetryReportSec
+		next.TelemetryReportSec = *input.TelemetryReportSec
 	}
 	if input.LightReportSec != nil {
-		lightReport = *input.LightReportSec
+		next.LightReportSec = *input.LightReportSec
 	}
-	telSample, telReport, lightReport = clampFreqDefaults(telSample, telReport, lightReport)
-	cpuFreqOn := cur.CPUFreqEnabled
+	next.TelemetrySampleSec, next.TelemetryReportSec, next.LightReportSec = clampFreqDefaults(next.TelemetrySampleSec, next.TelemetryReportSec, next.LightReportSec)
 	if input.CPUFreqEnabled != nil {
-		cpuFreqOn = *input.CPUFreqEnabled
+		next.CPUFreqEnabled = *input.CPUFreqEnabled
 	}
-	procSampleSec := cur.ProcSampleSec
 	if input.ProcSampleSec != nil {
-		procSampleSec = *input.ProcSampleSec
-		if procSampleSec < 0 {
-			procSampleSec = 0
-		} else if procSampleSec > 3600 {
-			procSampleSec = 3600
+		next.ProcSampleSec = *input.ProcSampleSec
+		if next.ProcSampleSec < 0 {
+			next.ProcSampleSec = 0
+		} else if next.ProcSampleSec > 3600 {
+			next.ProcSampleSec = 3600
 		}
 	}
-	procTopK := cur.ProcTopK
 	if input.ProcTopK != nil {
-		procTopK = *input.ProcTopK
-		if procTopK < 1 {
-			procTopK = 1
-		} else if procTopK > 50 {
-			procTopK = 50
+		next.ProcTopK = *input.ProcTopK
+		if next.ProcTopK < 1 {
+			next.ProcTopK = 1
+		} else if next.ProcTopK > 50 {
+			next.ProcTopK = 50
 		}
 	}
-	healthProbeSec := cur.HealthProbeSec
 	if input.HealthProbeSec != nil {
-		healthProbeSec = *input.HealthProbeSec
-		if healthProbeSec < 0 {
-			healthProbeSec = 0
-		} else if healthProbeSec > 0 && healthProbeSec < 30 {
-			healthProbeSec = 30
-		} else if healthProbeSec > 3600 {
-			healthProbeSec = 3600
+		next.HealthProbeSec = *input.HealthProbeSec
+		if next.HealthProbeSec < 0 {
+			next.HealthProbeSec = 0
+		} else if next.HealthProbeSec > 0 && next.HealthProbeSec < 30 {
+			next.HealthProbeSec = 30
+		} else if next.HealthProbeSec > 3600 {
+			next.HealthProbeSec = 3600
 		}
 	}
 
-	protocols := cur.Protocols
 	if len(input.Protocols) > 0 {
-		protocols = sanitizeProtocols(input.Protocols)
+		next.Protocols = sanitizeProtocols(input.Protocols)
 	}
-	protocolsJSON, _ := json.Marshal(protocols)
+	protocolsJSON, _ := json.Marshal(next.Protocols)
 
-	autoUpdate := cur.AutoUpdate
 	if input.AutoUpdate != nil {
-		autoUpdate = *input.AutoUpdate
+		next.AutoUpdate = *input.AutoUpdate
 	}
-	updInterval := cur.UpdateCheckIntervalMin
 	if input.UpdateCheckIntervalMin != nil {
-		updInterval = clampUpdateInterval(*input.UpdateCheckIntervalMin)
+		next.UpdateCheckIntervalMin = clampUpdateInterval(*input.UpdateCheckIntervalMin)
 	}
-	updChannel := cur.UpdateChannel
 	if input.UpdateChannel != nil {
-		updChannel = sanitizeUpdateChannel(*input.UpdateChannel)
+		next.UpdateChannel = sanitizeUpdateChannel(*input.UpdateChannel)
 	}
-	updPinned := cur.UpdatePinnedVersion
 	if input.UpdatePinnedVersion != nil {
-		updPinned = strings.TrimSpace(*input.UpdatePinnedVersion)
+		next.UpdatePinnedVersion = strings.TrimSpace(*input.UpdatePinnedVersion)
 	}
-	updBase := cur.UpdateDownloadBase
 	if input.UpdateDownloadBase != nil {
-		updBase = strings.TrimRight(strings.TrimSpace(*input.UpdateDownloadBase), "/")
+		next.UpdateDownloadBase = strings.TrimRight(strings.TrimSpace(*input.UpdateDownloadBase), "/")
 	}
-	paused := cur.Paused
 	if input.Paused != nil {
-		paused = *input.Paused
+		next.Paused = *input.Paused
 	}
-	disabled := cur.Disabled
 	if input.Disabled != nil {
-		disabled = *input.Disabled
+		next.Disabled = *input.Disabled
 	}
-	autoInt, pausedInt, disabledInt := boolToInt(autoUpdate), boolToInt(paused), boolToInt(disabled)
+	autoInt, pausedInt, disabledInt := boolToInt(next.AutoUpdate), boolToInt(next.Paused), boolToInt(next.Disabled)
+	if input.ResetDisplayFields {
+		next.DisplayFields = nil
+	} else if input.DisplayFields != nil {
+		next.DisplayFields = input.DisplayFields
+	}
+	if reflect.DeepEqual(cur, next) {
+		return cur, nil
+	}
 	displayFieldsJSON := ""
-	if !input.ResetDisplayFields {
-		if input.DisplayFields != nil {
-			if b, err := json.Marshal(input.DisplayFields); err == nil {
-				displayFieldsJSON = string(b)
-			}
-		} else if cur.DisplayFields != nil {
-			if b, err := json.Marshal(cur.DisplayFields); err == nil {
-				displayFieldsJSON = string(b)
-			}
+	if next.DisplayFields != nil {
+		b, err := json.Marshal(next.DisplayFields)
+		if err != nil {
+			return Node{}, err
 		}
+		displayFieldsJSON = string(b)
 	}
-	nextConfigVersion := cur.ConfigVersion + 1
-	if nextConfigVersion <= 0 {
-		nextConfigVersion = 1
+	if !reflect.DeepEqual(nodeConfig(cur), nodeConfig(next)) {
+		next.ConfigVersion++
+		next.ConfigSyncError = ""
 	}
 	nowStr := time.Now().UTC().Format(time.RFC3339)
-	_, err = s.db.ExecContext(ctx, `
+	_, err = tx.ExecContext(ctx, `
 		UPDATE agent_nodes SET
 			name = ?, region = ?, probe_host = ?, probe_host_v4 = ?, probe_host_v6 = ?, probe_port = ?, protocols_json = ?,
 			heartbeat_sec = ?, telemetry_sample_sec = ?, telemetry_report_sec = ?, light_report_sec = ?, cpu_freq_enabled = ?, proc_sample_sec = ?, proc_top_k = ?, health_probe_sec = ?, max_bandwidth_mb = ?, max_concurrency = ?,
 			auto_update = ?, update_check_interval_min = ?, update_channel = ?, update_pinned_version = ?, update_download_base = ?,
-			config_version = ?, config_sync_error = '',
+			config_version = ?, config_sync_error = ?,
 			paused = ?, disabled = ?, display_fields_json = ?, updated_at = ?
 		WHERE id = ?
-	`, name, region, host, hostV4, hostV6, port, string(protocolsJSON), hb, telSample, telReport, lightReport, boolToInt(cpuFreqOn), procSampleSec, procTopK, healthProbeSec, bw, conc,
-		autoInt, updInterval, updChannel, updPinned, updBase,
-		nextConfigVersion, pausedInt, disabledInt, displayFieldsJSON, nowStr, id)
+	`, next.Name, next.Region, next.ProbeHost, next.ProbeHostV4, next.ProbeHostV6, next.ProbePort, string(protocolsJSON),
+		next.HeartbeatSec, next.TelemetrySampleSec, next.TelemetryReportSec, next.LightReportSec, boolToInt(next.CPUFreqEnabled),
+		next.ProcSampleSec, next.ProcTopK, next.HealthProbeSec, next.MaxBandwidthMB, next.MaxConcurrency,
+		autoInt, next.UpdateCheckIntervalMin, next.UpdateChannel, next.UpdatePinnedVersion, next.UpdateDownloadBase,
+		next.ConfigVersion, next.ConfigSyncError, pausedInt, disabledInt, displayFieldsJSON, nowStr, id)
 	if err != nil {
 		if strings.Contains(err.Error(), "UNIQUE") {
 			return Node{}, ErrConflict
 		}
 		return Node{}, err
 	}
-	return s.GetNode(ctx, id)
+	updated, err := scanNode(tx.QueryRowContext(ctx, `SELECT `+selectNodeCols+` FROM agent_nodes WHERE id = ?`, id), time.Now().UTC())
+	if err != nil {
+		return Node{}, err
+	}
+	if err = tx.Commit(); err != nil {
+		return Node{}, err
+	}
+	if hub != nil {
+		hub.syncNodeEdit(ctx, cur, updated)
+	}
+	return updated, nil
 }
 
 func (s *Service) RotateToken(ctx context.Context, origin string, id int64) (CreatedNode, error) {

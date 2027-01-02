@@ -111,8 +111,8 @@ func TestOfflineAndStaleConfig(t *testing.T) {
 	if _, err = svc.Enroll(ctx, origin, EnrollInput{Token: created.Install.Token}); err != nil {
 		t.Fatal(err)
 	}
-	region := "new"
-	if _, err = svc.UpdateNode(ctx, id, UpdateNodeInput{Region: &region}); err != nil {
+	paused := true
+	if _, err = svc.UpdateNode(ctx, id, UpdateNodeInput{Paused: &paused}); err != nil {
 		t.Fatal(err)
 	}
 	ack := func(v int, reason string) {
@@ -133,5 +133,60 @@ func TestOfflineAndStaleConfig(t *testing.T) {
 	ack(3, "future")
 	if n, err := svc.GetNode(ctx, id); err != nil || n.ConfigAppliedVersion != 2 || n.ConfigSyncState != ConfigSyncSynced || !n.ProbeReady {
 		t.Fatal("stale ack overrode current state")
+	}
+}
+
+func TestConfigVersionTracksNodeSettings(t *testing.T) {
+	ctx := t.Context()
+	svc := New(openTestDB(t))
+	hub := NewHub(svc, nil)
+	const origin = "https://example.com"
+	created, err := svc.CreateNode(ctx, origin, CreateNodeInput{Name: "config", Protocols: []string{ProtocolTCP}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := created.Node.ID
+	if _, err := svc.Enroll(ctx, origin, EnrollInput{Token: created.Install.Token}); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.RecordConfigAck(ctx, id, ConfigAckPayload{ConfigVersion: 1, Error: "busy"}); err != nil {
+		t.Fatal(err)
+	}
+	save := func(in UpdateNodeInput, version int, reason string) Node {
+		t.Helper()
+		n, err := svc.UpdateNodeAndSync(ctx, id, in, hub)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if n.ConfigVersion != version || n.ConfigSyncError != reason {
+			t.Fatalf("version=%d error=%q, want %d %q", n.ConfigVersion, n.ConfigSyncError, version, reason)
+		}
+		return n
+	}
+	name, region, addr := " config ", "new", "203.0.113.1"
+	save(UpdateNodeInput{Name: &name, Protocols: []string{"raw-tcp", "tcp"}}, 1, "busy")
+	n := save(UpdateNodeInput{Region: &region, DisplayFields: &DisplayTelemetryFields{CPU: true}}, 1, "busy")
+	if n.Region != region || n.DisplayFields == nil || !n.DisplayFields.CPU {
+		t.Fatal("display settings lost")
+	}
+	save(UpdateNodeInput{ResetDisplayFields: true, ProbeHostV4: &addr}, 1, "busy")
+	paused, base := true, "https://example.com/"
+	save(UpdateNodeInput{Paused: &paused, UpdateDownloadBase: &base}, 2, "")
+	if err := svc.RecordConfigAck(ctx, id, ConfigAckPayload{ConfigVersion: 2}); err != nil {
+		t.Fatal(err)
+	}
+	n = save(UpdateNodeInput{Paused: &paused, UpdateDownloadBase: &base}, 2, "")
+	if n.ConfigSyncState != ConfigSyncSynced {
+		t.Fatal("repeated save invalidated ack")
+	}
+	paused = false
+	save(UpdateNodeInput{Paused: &paused}, 3, "")
+}
+
+func TestAddressOnlySyncTargetsSenders(t *testing.T) {
+	tasks := []Task{{Enabled: true, SourceAgentID: 1, TargetAgentID: 2}, {Enabled: true, SourceAgentID: 2, TargetAgentID: 3, Bidirectional: true}}
+	got := configTargets(tasks, map[int64]bool{2: false}, true)
+	if len(got) != 2 || !got[1] || !got[3] {
+		t.Fatalf("targets=%v", got)
 	}
 }
